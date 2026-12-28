@@ -6,7 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Process
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -102,10 +103,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -124,7 +123,7 @@ private fun check(on: Boolean) = if (on) MenuTrailing.Checked else MenuTrailing.
  * keeps it calm. Solid mode keeps the web's opaque .cv-bottom with its soft fade.
  */
 @Composable
-fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, cards: List<PendingCard>, rec: DeskRecord? = null, askSeen: Boolean = false, onAsk: () -> Unit) {
+fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, cards: List<PendingCard>, rec: DeskRecord? = null, askSeen: Boolean = false, voice: PcVoice = rememberPcVoice(vm), hideStep: Boolean = false, onAsk: () -> Unit) {
     val p = LocalTeleply.current
     val solid = LocalGlassMode.current == GlassMode.Solid
     Column(Modifier.fillMaxWidth()) {
@@ -138,7 +137,7 @@ fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: Work
             val saved = remember(ws.saved) { json(ws.saved) }
             // Only the bars above the card animate their height: the animation clips, and would cut the card's shadow.
             Column(Modifier.fillMaxWidth().animateContentSize()) {
-                if (rec != null) DeskAbove(rec, s, vm, chat, raw, askSeen, onAsk)
+                if (rec != null) DeskAbove(rec, s, vm, chat, raw, askSeen, onAsk, hideStep)
                 else {
                     // Its card is on the screen: said there, and not a second time here.
                     if (!askSeen || cards.isEmpty()) AskBar(s, cards, raw, saved, chat, vm, onAsk)
@@ -151,7 +150,7 @@ fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: Work
                 unsent(chat.submissions, System.currentTimeMillis()).filter { !keptThere(it, rec) }.take(2).forEach { androidx.compose.runtime.key(it.request) { UnsentBar(it, chat, vm) } }
                 CommandBar(chat.submissions.firstOrNull { it.label != RemovedLabel }, chat, vm)
             }
-            ComposerCard(s, vm, chat, ws, raw, saved, rec)
+            ComposerCard(s, vm, chat, ws, raw, saved, rec, voice)
         }
     }
 }
@@ -448,7 +447,7 @@ internal fun Modifier.composerSurface(lift: Float): Modifier {
 
 /** The input card (spec 0.4 §4.3), 26dp corners: status line on top, attachments, the text, then ＋, the model and mode chips, voice and send. */
 @Composable
-private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, saved: JSONObject, rec: DeskRecord? = null) {
+private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, saved: JSONObject, rec: DeskRecord?, voice: PcVoice) {
     val p = LocalTeleply.current
     val controller = vm.composer
     val menus = LocalMenuHost.current
@@ -460,8 +459,10 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     var note by remember(chat.key) { mutableStateOf("") }
     var confirm by remember(ws.key) { mutableStateOf<JSONObject?>(null) }
     val pickers = rememberAttachPickers(vm) { note = it }
-    val voice = rememberPcVoice(vm)
-    val hasExtras = saved.rows("uploads") { it }.isNotEmpty() || saved.rows("references") { it }.isNotEmpty()
+    val readingFiles by vm.workspace.readingFiles.collectAsStateWithLifecycle()
+    val uploads = saved.rows("uploads") { it }
+    val filesReady = ws.key !in readingFiles && uploads.all { it.string("status") == "ready" }
+    val hasExtras = uploads.isNotEmpty() || saved.rows("references") { it }.isNotEmpty()
     val newPage = isNewPage(s.chat)
     // TextFieldValue keeps IME composition and selection across state emissions.
     var input by remember(chat.key) { mutableStateOf(TextFieldValue(chat.draft)) }
@@ -548,7 +549,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     }
     // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
     val reachable = chat.control.available || rec != null || sendsWhileAway(s.app, s.catalog)
-    val canSend = chat.ready && !checkingBranch && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
+    val canSend = filesReady && ws.key == chat.key && ws.ready && chat.ready && !checkingBranch && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
     val applyCodexPlan: (Boolean) -> Unit = { clearInput ->
         val current = raw.optJSONObject("settings") ?: JSONObject()
         val chosen = saved.optJSONObject("settings") ?: current
@@ -570,7 +571,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
         })
     }
     val send = {
-        if (canSend) {
+        if (canSend && chat.key == controller.state.value.key && chat.key == vm.workspace.state.value.key) {
             showSlashMenu = false
             if (codexCaps != null) {
                 when (val action = classifyCodexSlash(chat.draft.trim(), codexCaps, chat.control.running)) {
@@ -799,7 +800,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                 MicButton(vm, voice, s, { input.selection.min to input.selection.max }) { note = it }
                 if (!voice.active) SendButton(
                     plan.label, canSend, chat.submitting, send,
-                    onLongPress = if (plan.longPressQueues) ({ menus?.show(MenuRequest(sendAnchor.bounds, MenuPlacement.BelowEnd, "发送方式", width = 260.dp) { MenuRow("排队到这一轮结束后再发", { controller.send(true) }) }) }) else null,
+                    onLongPress = if (plan.longPressQueues) ({ menus?.show(MenuRequest(sendAnchor.bounds, MenuPlacement.BelowEnd, "发送方式", width = 260.dp) { MenuRow("排队到这一轮结束后再发", { if (chat.key == controller.state.value.key && chat.key == vm.workspace.state.value.key) controller.send(true) }) }) }) else null,
                     modifier = Modifier.menuAnchor(sendAnchor),
                 )
             }
@@ -1220,9 +1221,6 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
 // ---------------------------------------------------------------------------------------------
 // Attachments: the ＋ menu of both composers, and the tiles inside the card.
 
-/** Pictures a drop sends the photo way (the iPhone's list); any other file goes up as a file. */
-internal val DroppedPhotoTypes = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif")
-
 // An authority is a provider name, optionally qualified by Android's numeric user ID.
 // Reject escaped or ambiguous authorities before Android decodes them (including %2e and %40).
 private val externalProvider = Regex("(?:[0-9]+@)?([A-Za-z0-9_][A-Za-z0-9_.-]*)")
@@ -1238,7 +1236,7 @@ internal fun droppedUris(uris: List<String>, ownPackage: String): List<String> =
 internal fun <T> grantedAttachments(items: List<T>, hasGrant: (T) -> Boolean): List<T> =
     items.filter { runCatching { hasGrant(it) }.getOrDefault(false) }
 
-private fun Context.readableAttachments(external: List<String>): List<Uri> =
+internal fun Context.readableAttachments(external: List<String>): List<Uri> =
     grantedAttachments(external.map { Uri.parse(it).normalizeScheme() }) { uri ->
         checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
             PackageManager.PERMISSION_GRANTED
@@ -1256,7 +1254,7 @@ internal fun canAttachPhoneFiles(owner: ChatKey?, ws: WorkspaceState, chat: Comp
     return live.attachments && live.sendModes.isNotEmpty()
 }
 
-private fun ReaderViewModel.canAttach(owner: ChatKey?): Boolean =
+internal fun ReaderViewModel.canAttach(owner: ChatKey?): Boolean =
     canAttachPhoneFiles(owner, workspace.state.value, composer.state.value, state.value.catalog, state.value.chat?.kind == "side_chat")
 
 /** Bind the drag to the draft that accepted it, even if the conversation changes before release. */
@@ -1273,18 +1271,19 @@ fun attachDropModifier(vm: ReaderViewModel, owner: ChatKey?, onHover: (Boolean) 
             override fun onEnded(event: DragAndDropEvent) { destination = null; hover(false) }
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 hover(false)
-                if (!vm.canAttach(destination)) return false
+                val owner = destination ?: return false
+                if (!vm.canAttach(owner)) return false
                 val drag = event.toAndroidDragEvent()
                 val clip = drag.clipData ?: return false
                 val items = droppedUris((0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.toString() }, context.packageName)
                 if (items.isEmpty()) return false
                 val grant = runCatching { activity?.requestDragAndDropPermissions(drag) }.getOrNull() ?: return false
-                val picks = context.readableAttachments(items).map { uri ->
-                    uri to (runCatching { context.contentResolver.getType(uri) }.getOrNull() in DroppedPhotoTypes)
-                }
-                val jobs = vm.workspace.importUris(context, picks)
-                vm.viewModelScope.launch { jobs.joinAll() }.invokeOnCompletion { grant.release() }
-                return jobs.isNotEmpty()
+                val picks = context.readableAttachments(items)
+                if (picks.size != clip.itemCount) vm.workspace.attachmentNote(owner,
+                    newLabel("部分文件没有读取权限，请重新选择", "Some files have no read permission. Select them again."))
+                if (picks.isEmpty()) { grant.release(); return false }
+                vm.readingPicks.resolve(vm, context, owner, picks, photos = true).invokeOnCompletion { grant.release() }
+                return true
             }
         }
     }
@@ -1309,41 +1308,72 @@ fun BoxScope.AttachDropHint() {
 
 /** The phone's pickers for ＋, remembered by the composer so a result still arrives after the menu closed. */
 @Stable
-class AttachPickers internal constructor(private val start: () -> Unit, private val photoPicker: () -> Unit, private val filePicker: () -> Unit, private val cameraApp: () -> Unit) {
-    fun photo() { start(); photoPicker() }
-    fun file() { start(); filePicker() }
-    fun camera() { start(); cameraApp() }
+class AttachPickers internal constructor(private val photoPicker: () -> Unit, private val filePicker: () -> Unit, private val cameraApp: () -> Unit) {
+    fun photo() = photoPicker()
+    fun file() = filePicker()
+    fun camera() = cameraApp()
 }
 
+/** Fixed registry names let an outstanding result reach a re-created composer. Its destination is
+ * captured before launch. A refresh, rotation or another chat being on screen cannot retarget it. */
 @Composable
 fun rememberAttachPickers(vm: ReaderViewModel, onNote: (String) -> Unit): AttachPickers {
     val context = LocalContext.current
-    var pickerKey by remember { mutableStateOf<ChatKey?>(null) }
+    val registry = checkNotNull(LocalActivityResultRegistryOwner.current).activityResultRegistry
+    val inbox = remember(vm) { vm.readingPicks }
+    val note by rememberUpdatedState(onNote)
+    var savedOwner by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     var shot by rememberSaveable { mutableStateOf<Uri?>(null) }
-    fun picked(uris: List<Uri>, image: Boolean) {
-        if (!vm.canAttach(pickerKey)) return
+    val activeOwner = vm.workspace.state.value.key
+    val launchers = remember(registry, vm) {
+        object {
+            lateinit var photo: ActivityResultLauncher<PickVisualMediaRequest>
+            lateinit var file: ActivityResultLauncher<Array<String>>
+            lateinit var camera: ActivityResultLauncher<Uri>
+        }
+    }
+    fun finish(): ChatKey? {
+        val restored = savedOwner
+        savedOwner = null
+        return inbox.finish() ?: restored?.let { ChatKey(it[0], it[1], it[2], it[3]) }
+    }
+    fun picked(uris: List<Uri>, photos: Boolean) {
+        val destination = finish() ?: return
         val items = droppedUris(uris.map { it.toString() }, context.packageName)
-        vm.workspace.importUris(context, context.readableAttachments(items).map { it to image })
+        val allowed = context.readableAttachments(items)
+        if (allowed.size != uris.size) note(newLabel("部分文件没有读取权限，请重新选择", "Some files have no read permission. Select them again."))
+        if (allowed.isNotEmpty()) inbox.resolve(vm, context, destination, allowed, photos)
     }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PICK_MOST)) { picked(it, true) }
-    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it, false) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val uri = shot
-        shot = null
-        // The URI here came from captureUri, never from the camera's result intent.
-        if (ok && uri != null && vm.canAttach(pickerKey)) vm.workspace.importUri(context, uri, true)
+    DisposableEffect(registry, vm) {
+        launchers.photo = registry.register("teleply.attach.photos", ActivityResultContracts.PickMultipleVisualMedia(PICK_MOST)) { picked(it, true) }
+        launchers.file = registry.register("teleply.attach.documents", ActivityResultContracts.OpenMultipleDocuments()) { picked(it, false) }
+        launchers.camera = registry.register("teleply.attach.camera", ActivityResultContracts.TakePicture()) { ok ->
+            val uri = shot
+            shot = null
+            val destination = finish()
+            if (ok && uri != null && destination != null) inbox.receive(vm, context, destination, listOf(uri to true))
+        }
+        onDispose {
+            launchers.photo.unregister()
+            launchers.file.unregister()
+            launchers.camera.unregister()
+        }
     }
-    return remember(vm, photo, document, camera) {
-        AttachPickers(
-            { pickerKey = vm.workspace.state.value.key },
-            { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            { document.launch(arrayOf("*/*")) },
-            {
-                runCatching { PlatformFiles.captureUri(context).also { shot = it; camera.launch(it) } }
-                    .onFailure { shot = null; onNote("这台手机没有可用的相机") }
-            },
-        )
+    fun start(launch: () -> Unit) {
+        val owner = activeOwner ?: return
+        if (!vm.canAttach(owner) || !inbox.start(owner)) return
+        savedOwner = arrayListOf(owner.scope, owner.device, owner.chat, owner.app)
+        try { launch() } catch (_: Exception) {
+            finish()
+            note(if (shot != null) "这台手机没有可用的相机" else "无法打开选择器")
+            shot = null
+        }
     }
+    return AttachPickers(
+        { start { launchers.photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } },
+        { start { launchers.file.launch(arrayOf("*/*")) } },
+        { start { PlatformFiles.captureUri(context).also { shot = it; launchers.camera.launch(it) } } },
+    )
 }
 
 /** ＋ (web newAddMenu, spec 4.3 and 4.4): the camera, the phone's photos and files, the computer's files, references. */
@@ -1356,10 +1386,12 @@ fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm
     val live = catalog.capsAt(app, raw)
     if (caps.attachments) {
         val phoneReady = ready && vm.canAttach(vm.workspace.state.value.key)
-        GuideTip("image", "点手机照片就能加图片。")
-        MenuRow("拍照", pickers::camera, icon = TeleplyIcons.Camera, enabled = phoneReady)
-        MenuRow("手机照片", pickers::photo, icon = TeleplyIcons.Image, enabled = phoneReady)
-        MenuRow("手机文件", pickers::file, icon = TeleplyIcons.File, enabled = phoneReady)
+        val zh = LocalConfiguration.current.locales[0].language == "zh"
+        GuideTip("image", if (zh) "可多选照片和视频，录音从手机文件添加。" else "Choose photos and videos together. Add recordings from Files.")
+        MenuRow(if (zh) "拍照" else "Camera", pickers::camera, icon = TeleplyIcons.Camera, enabled = phoneReady)
+        MenuRow(if (zh) "照片和视频" else "Photos and videos", pickers::photo, icon = TeleplyIcons.Image, enabled = phoneReady)
+        MenuRow(if (zh) "手机文件" else "Files", pickers::file, icon = TeleplyIcons.File,
+            detail = if (zh) "录音、视频等 · 每个最多 64 MiB" else "Audio, video and more · 64 MiB each", enabled = phoneReady)
         MenuRow("从电脑选择文件", { vm.workspace.panel("remote") }, icon = TeleplyIcons.Window, enabled = ready)
         MenuRow("引用对话", { vm.workspace.panel("chat") }, icon = TeleplyIcons.Chat, enabled = ready)
     }
@@ -1403,13 +1435,29 @@ fun Attachments(saved: JSONObject, vm: ReaderViewModel, app: String = "", raw: J
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         uploads.forEach { row ->
-            val status = when (row.string("status")) { "ready" -> null; "uploading", "checking" -> "上传中"; else -> "上传失败" }
             val image = row.optBoolean("image")
-            Tile(if (image) TeleplyIcons.Image else TeleplyIcons.File, row.string("name"), status, status == "上传失败", "移除附件 ${row.string("name")}", row.string("preview").ifBlank { null }, { looking = it }, fileMark = if (image) null else row.string("name")) { vm.workspace.removeUpload(row.string("local")) }
+            val name = row.string("name")
+            val media = PhoneKind.entries.firstOrNull { it.name == row.string("media") } ?: phoneKind("", name, image)
+            val failed = row.string("status") !in setOf("ready", "uploading", "checking")
+            val status = when (row.string("status")) {
+                "ready" -> null
+                "uploading", "checking" -> newLabel("上传中", "Uploading")
+                else -> row.string("error").ifBlank { newLabel("上传失败", "Upload failed") }
+            }
+            val caption = listOfNotNull(media.takeIf { !image }?.label(), status).joinToString(" · ").ifEmpty { null }
+            Tile(if (image) TeleplyIcons.Image else TeleplyIcons.File, name, caption, failed,
+                newLabel("移除附件 $name", "Remove $name"), row.string("preview").takeIf { image && it.isNotBlank() },
+                { looking = it }, fileMark = if (image) null else name) {
+                if (ws == null || ws.key == vm.workspace.state.value.key) {
+                    vm.readingPicks.forget(row.string("local"))
+                    vm.workspace.removeUpload(row.string("local"))
+                }
+            }
         }
         refs.forEach { ref ->
             val name = ref.string("name").ifBlank { ref.string("title") }
-            Tile(if (ref.string("kind") == "skill") TeleplyIcons.Skill else if (ref.string("kind") == "chat") TeleplyIcons.Chat else TeleplyIcons.Folder, name, null, false, "移除引用 $name") { vm.workspace.removeReference(ref.string("id")) }
+            val media = phoneKind("", name, false).takeIf { ref.string("kind") == "file" && it != PhoneKind.File }
+            Tile(if (ref.string("kind") == "skill") TeleplyIcons.Skill else if (ref.string("kind") == "chat") TeleplyIcons.Chat else TeleplyIcons.Folder, name, media?.label(), false, newLabel("移除引用 $name", "Remove $name"), fileMark = media?.let { name }) { vm.workspace.removeReference(ref.string("id")) }
         }
     }
     looking?.let { PhotoViewer(it) { looking = null } }
@@ -1465,7 +1513,7 @@ fun SendButton(label: String, enabled: Boolean, submitting: Boolean, onClick: ()
         modifier.minimumInteractiveComponentSize().size(40.dp)
             .pressScale(interaction, 0.88f)
             .clip(CircleShape)
-            .background(if (enabled) p.accent else p.control)
+            .background(if (enabled && !submitting) Color.Black else p.control)
             .then(
                 if (onLongPress != null) Modifier.combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onLongClickLabel = "按住可排队", onLongClick = onLongPress, onClick = onClick)
                 else Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
@@ -1473,7 +1521,7 @@ fun SendButton(label: String, enabled: Boolean, submitting: Boolean, onClick: ()
             .semantics { contentDescription = label; if (submitting) stateDescription = "提交中" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(TeleplyIcons.Send, contentDescription = null, tint = if (enabled) p.onAccent else p.muted, modifier = Modifier.size(20.dp).graphicsLayer { alpha = if (submitting) 0.5f else 1f })
+        Icon(TeleplyIcons.Send, contentDescription = null, tint = if (enabled && !submitting) Color(0xFFE7BF43) else p.muted, modifier = Modifier.size(20.dp).graphicsLayer { alpha = if (submitting) 0.5f else 1f })
     }
 }
 

@@ -223,6 +223,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     val jobs=NewChatJobs(viewModelScope,store)
     /** 遥应二代: what is going on on the computer, pushed by it; an older computer has none of it ([DeskState.on]). */
     val desk=DeskLink(viewModelScope)
+    internal val directoryQuota = DirectoryQuota(viewModelScope, now)
     private val bumps = ChatBumps(mutable, desk.state, viewModelScope, now)
     /** Does something there; when it did not work, one line says why. */
     fun onDesk(work:suspend DeskLink.() -> DeskOutcome) { viewModelScope.launch { desk.work().let { if(!it.ok && it.text.isNotEmpty()) notice(it.text) } } }
@@ -264,6 +265,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
         workspace.created={ job -> jobCreated(job) }
         workspace.adopted={ job -> jobs.adopt(job) }
+        workspace.restored={ job -> if (jobs.current(job.request)==job) jobs.drop(job) }
         jobs.settle={ job -> if(isNewPage(state.value.chat) && state.value.chat?.id==job.preview) finishJob(job) }
     }
     fun switchSource(app:String) = operation { g ->
@@ -305,7 +307,8 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         desk.bind(linked,api,foreground,if(linked==null) "" else "${s.origin} ${s.scope} $linked")
         desk.look(if(key!=null && !newPage) chatKey(Chat(key.chat,"",app=key.app)) else "")
         pollList(foreground && s.screen==Screen.Chats && s.device!=null && !s.expired)
-        pollDevices(foreground && s.screen==Screen.Devices && s.account!=null && !s.fixture)
+        pollDevices(foreground && s.account != null && !s.fixture && !s.expired)
+        directoryQuota.bind(s, api, foreground && !s.expired)
         // The live connection stays while the page reads (older messages, a search): it used to drop on every progress
         // bar and come back with a fresh read of the computer. A new conversation's page has no state yet: drafts only.
         composer.bind(key,api,foreground && !newPage,s.fixture) { frame ->
@@ -640,18 +643,51 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val account = service.account()
         commit(g) { (if (it.device?.id == device.id) it.leaveDevice() else it).copy(account=account) }
     }
-    // --- 我的电脑 is read again every 15 s while it is shown (web account page), quietly.
+    // Account state also powers the switcher over a list or a live conversation.
     private var devicePoll: Job? = null
+    private var observedOwner: List<String>? = null
+    private val lastReachable = mutableMapOf<String, Long>()
+    private fun recordReachable(account: Account) {
+        val at = now()
+        lastReachable.keys.retainAll(account.devices.map { it.id }.toSet())
+        account.devices.filter { it.connectable }.forEach { lastReachable[it.id] = at }
+    }
+    internal fun lastOnline(device: Computer): Long? = if (device.connectable) null else lastReachable[device.id]
+    private var presenceAt: Long? = null
+    private var checkingPresence = false
+    internal suspend fun refreshDevicePresence() {
+        val before = state.value
+        if (before.account == null) return
+        val service = api ?: return
+        if (devicePoll?.isActive != true || before.fixture || before.expired || checkingPresence ||
+            presenceAt?.let { now() - it in 0L..2999L } == true) return
+        checkingPresence = true
+        try {
+            val fresh = service.account()
+            currentCoroutineContext().ensureActive()
+            if (api !== service || devicePoll?.isActive != true) return
+            mutable.update { it.applyPresence(before, fresh) }
+            if (state.value.account == fresh) recordReachable(fresh)
+            presenceAt = now()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* A lost request is not proof that any computer disconnected. */ }
+        finally { checkingPresence = false }
+    }
     private fun pollDevices(on: Boolean) {
-        if (!on) { devicePoll?.cancel(); devicePoll = null; return }
+        val current = state.value
+        val owner = current.account?.let { listOf(current.origin, current.scope, it.email) }
+        if (owner != observedOwner) {
+            observedOwner = owner
+            lastReachable.clear()
+            presenceAt = null
+            current.account?.let(::recordReachable)
+        }
+        if (!on) { devicePoll?.cancel(); devicePoll = null; presenceAt = null; return }
         if (devicePoll?.isActive == true) return
         devicePoll = viewModelScope.launch {
             while (isActive) {
                 delay(15_000)
-                val s = state.value
-                if (s.busy || s.screen != Screen.Devices || s.account == null) continue
-                val account = try { api?.account() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: continue
-                mutable.update { if (it.screen == Screen.Devices && it.origin == s.origin) it.copy(account=account) else it }
+                refreshDevicePresence()
             }
         }
     }
@@ -886,7 +922,10 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             when {
                 ready == null -> notice("文件还没准备好，请再点一次")
                 !target.current(desk.state.value) -> notice("成果已变化，请重新选择")
-                workspace.state.value.pane == null -> workspace.openMade(owner, target.file) { target.current(desk.state.value) }
+                workspace.state.value.pane == null -> {
+                    val answer = if (now.newer) null else now.messages.lastOrNull { it.role == "assistant" || it.role == "user" }
+                    workspace.openMade(owner, target.file, answer) { target.current(desk.state.value) }
+                }
             }
         }
     }
@@ -982,6 +1021,16 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
         if(fromReading && s.chats.isEmpty()) operation { g -> loadChats(g) }
     }
+    internal fun switchNewSource(app:String) {
+        val s=workspace.state.value
+        if (!s.ready || s.busy || s.pane!="new" || s.key?.chat!="@new" || s.key.app==app ||
+            state.value.pendingNew!=null || state.value.newableApps()?.contains(app)!=true) return
+        val draft=JSONObject(s.saved)
+        if (draft.rows("uploads") { it.string("status") }.any { it=="uploading" || it=="checking" }) return
+        val words=workspace.carryNewWords(app)
+        startNew(app,text=words,switching=true)
+    }
+
     fun consumeNew() { mutable.update { it.copy(pendingNew=null) } }
 
     // --- New conversations under way (0.8, web new-chat-ui.js jobs): the sheet closes at once, the first message shows
@@ -1034,8 +1083,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     /** 恢复草稿: a first message that did not go back into the sheet, to change and send again (web restore). */
     fun restoreJob(job:NewJob) {
-        if(job.state!="failed") return
-        jobs.drop(job)
+        if(job.state!="failed" || jobs.current(job.request)!=job || state.value.newApp(job.app)!=job.app) return
         mutable.update { it.copy(jobSheet=null) }
         if(state.value.chat?.id==job.preview) back()
         startNew(job.app,restore=job)

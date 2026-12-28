@@ -2,37 +2,44 @@ package com.pocketagentdesk.teleply
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import java.nio.charset.CharacterCodingException
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One message takes this many files sent up from the phone (web files-ui.js MAX_PHONE). */
-const val PHONE_FILES = 10
-/** The photo picker lets this many be chosen at once; the room left decides how many go. */
-const val PICK_MOST = 10
+/** All attachments share this budget. Conversation/skill references use their own limits. */
+const val PHONE_FILES = 20
+const val PICK_MOST = PHONE_FILES
+
+internal fun JSONObject.fileReferences() = rows("references") { it.string("kind") }.count { it == "file" || it == "folder" }
+internal fun JSONObject.attachmentCount() = fileReferences() + (optJSONArray("uploads")?.length() ?: 0)
+internal fun attachmentLimitNote() = newLabel("每条消息最多 20 个附件", "Up to 20 attachments per message")
 
 internal data class PickPlan<T>(val take: List<Pair<T, Boolean>>, val note: String?)
 
-/** Which of several picks go (12-15): pictures while the agent has room, other files while fewer than ten. */
+/** Keep picker order and all previously selected attachments, including pending slots. */
 internal fun <T> pickPlan(picks: List<Pair<T, Boolean>>, images: Int, files: Int, maxImages: Int): PickPlan<T> {
     var imageRoom = (maxImages - images).coerceAtLeast(0)
-    var fileRoom = (PHONE_FILES - files).coerceAtLeast(0)
+    var room = (PHONE_FILES - images - files).coerceAtLeast(0)
     var skippedImages = 0
     var skippedFiles = 0
     val take = picks.filter { (_, image) ->
-        if (image) { if (imageRoom > 0) { imageRoom--; true } else { skippedImages++; false } }
-        else { if (fileRoom > 0) { fileRoom--; true } else { skippedFiles++; false } }
+        when {
+            image && imageRoom == 0 -> { skippedImages++; false }
+            room == 0 -> { skippedFiles++; false }
+            else -> { room--; if (image) imageRoom--; true }
+        }
     }
     val note = listOfNotNull(
-        if (skippedImages > 0) "这条消息最多 $maxImages 张图片，另外 $skippedImages 张没加" else null,
-        if (skippedFiles > 0) "这条消息最多从手机传 $PHONE_FILES 个文件，另外 $skippedFiles 个没加" else null,
-    ).joinToString("；").ifBlank { null }
+        if (skippedImages > 0) newLabel("最多 $maxImages 张图片，$skippedImages 张没加", "Image limit $maxImages. Skipped $skippedImages.") else null,
+        if (skippedFiles > 0) newLabel("最多 20 个附件，$skippedFiles 个没加", "Attachment limit 20. Skipped $skippedFiles.") else null,
+    ).joinToString(" ").ifBlank { null }
     return PickPlan(take, note)
 }
 
@@ -45,12 +52,13 @@ internal fun <T> pickPlan(picks: List<Pair<T, Boolean>>, images: Int, files: Int
 data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane:String?=null,val busy:Boolean=false,val error:String?=null,val data:String="{}",val saved:String="{}",val result:String="",val preview:ByteArray?=null,val previewFile:String?=null,val transfer:String="",val savingFile:Boolean=false,val savedUri:String?=null,val choices:String="{}",val choicesBusy:Boolean=false,val choicesError:String?=null,val cards:Map<String,String> = emptyMap(),val newData:String="{}",val newNote:String?=null,
                           /** 核对上次操作 reading the computer: the button waits; nothing else does. */
                           val checking:Boolean=false,
+                          val resolvingFile:String?=null,
                           /** A file being turned into PDF on the computer (PowerPoint, the old .doc and .ppt), and why there is no preview ([previewNote]). */
                           val converting:Boolean=false,val previewNote:String="",
                           /** Slash commands from GET /api/composer/commands?app=...&id=... for the current conversation. */
                           val commands:List<ComposerCommand> = emptyList(),val commandsLoaded:Boolean=false,
                           /** Local to this binding. Returning to the composer keeps it, changing computers clears it. */
-                          val newPlan:NewChatPlan?=null, val textPaging:TextPagingState=TextPagingState()) {
+                          val newCurrent:Set<String> = emptySet(), val newPlan:NewChatPlan?=null, val textPaging:TextPagingState=TextPagingState()) {
     /** One Claude button at a time: its click waits for the computer's window. */
     val pressing:Boolean get() = cards.values.any { it.startsWith("pressing:") }
 }
@@ -111,6 +119,16 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private val newIds=Mutex()
     private val active=mutableSetOf<ChatKey>()
     private val jobs=mutableListOf<Job>()
+    private val transferSlots = Semaphore(2)
+    private val resolving = mutableMapOf<ChatKey, Int>()
+    private val resolvingOwners = MutableStateFlow<Set<ChatKey>>(emptySet())
+    internal val readingFiles = resolvingOwners.asStateFlow()
+    internal fun resolvingFiles(k: ChatKey, delta: Int) {
+        val count = (resolving[k] ?: 0) + delta
+        if (count > 0) resolving[k] = count else resolving.remove(k)
+        resolvingOwners.value = resolving.keys.toSet()
+    }
+    internal fun attachmentNote(k: ChatKey, message: String) = update(k) { it.copy(error = message) }
     private val uploadJobs=mutableMapOf<String,Job>()
     private val cache=mutableMapOf<ChatKey,String>()
     private val modes=mutableMapOf<ChatKey,Boolean>()
@@ -120,7 +138,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private val prefetchedCatalogs=mutableSetOf<String>()
     private val DeepSeekListsFreshMs=86_400_000L
     private val ClaudeListFreshMs=600_000L
-    private val NewListsFreshMs=86_400_000L
+    internal var restored: (NewJob) -> Unit = {}
     private fun isFresh(name:String,ms:Long)=catalogReadAt[name]?.let { System.currentTimeMillis()-it<ms }==true
     internal fun cachedDeepSeekModels():JSONObject?=key?.device?.let { catalogs["deepseek-models|$it"] }
     private val lists=mutableMapOf<ChatKey,JSONObject>()
@@ -144,6 +162,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun update(k:ChatKey,f:(WorkspaceState)->WorkspaceState) { if(valid(k)) mutable.update(f) }
     fun bind(next:ChatKey?,service:ReadApi?,synthetic:Boolean) {
         if(key==next && api===service) return
+        linkRead?.cancel()
+        if(carry?.second!=next) carry=null
         read?.cancel();choiceRead?.cancel();commandRead?.cancel();newReads.values.forEach { it.cancel() };newReads.clear();jobs.forEach { it.cancel() };jobs.clear();val g=++generation
         key=next;api=service;fixture=synthetic;mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}",commands=next?.let { commandCache[it] }.orEmpty(),commandsLoaded=next!=null && next in commandCache)
         if(next==null) return
@@ -180,12 +200,37 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         update(k) { it.copy(saved=j.toString()) }
         mutex.withLock { if(synthetic) demo[k]=j.toString() else store.detail(k,"workspace",j.toString()) }
     }
+    private var carry:Pair<ChatKey,ChatKey>?=null
+
+    /** The target sheet appends the words. Retire the source only after that write succeeds.
+     * Upload tokens, references and the accompanying text always stay with the original draft. */
+    internal fun carryNewWords(app:String):String {
+        val source=key ?: return ""
+        val draft=saved(source)
+        val words=if (draft.hasNewExtras()) "" else draft.string("first_message")
+        carry=if(words.isBlank()) null else source to source.copy(app=app)
+        return words
+    }
+
     /** Drafts stay editable while a pane reads its lists; only a create or action in flight holds them. */
     fun edit(field:String,value:String) {
         val k=key ?: return;if(!state.value.ready || state.value.busy && k in active) return
         val j=saved(k).put(field,value);cache[k]=j.toString();update(k) { it.copy(saved=j.toString()) }
         val synthetic=fixture
-        launchSafe { try { mutex.withLock { if(synthetic) demo[k]=j.toString() else store.detail(k,"workspace",j.toString()) } } catch(_:Exception) { update(k) { it.copy(ready=false,error="交互草稿保存失败") } } }
+        val source=carry?.takeIf { field=="first_message" && it.second==k }?.first
+        if(source!=null) carry=null
+        launchSafe { try { mutex.withLock {
+            if(synthetic) demo[k]=j.toString() else store.detail(k,"workspace",j.toString())
+            if(source!=null) {
+                val old=saved(source)
+                val words=old.string("first_message")
+                if(words.isNotBlank() && value.endsWith(words) && !old.hasNewExtras()) {
+                    val left=old.put("first_message","").toString()
+                    if(synthetic) demo[source]=left else store.detail(source,"workspace",left)
+                    cache[source]=left
+                }
+            }
+        } } catch(_:Exception) { update(k) { it.copy(ready=false,error="交互草稿保存失败") } } }
     }
     /** A file page keeps the file's text in [WorkspaceState.result]: it goes with the page, not into the status line. */
     fun close() { saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(textPaging=TextPagingState(),pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
@@ -202,12 +247,18 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun openNew() {
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new") return
+        newReads.values.forEach { it.cancel() }
+        newReads.clear()
+        update(k) { it.copy(newCurrent=emptySet()) }
         loadNewFolders()
-        val info = catalog().info(k.app)
-        if (info.caps.newPermissionOptions || (!info.legacy && "model" in info.caps.settings)) loadNewModels()
+        if (catalog().info(k.app).legacy) loadNewModels()
+        if (k.app=="deepseek") loadNewPermissions()
         launchSafe { try { ensureNewId(k,service) } catch(e:CancellationException) { throw e } catch(_:Exception) { /* asked again on 创建并发送 */ } }
     }
-    fun loadNewFolders() = loadNewList("folders") { k,service -> service.detail(k.device,"chat/folders",mapOf("app" to k.app)) }
+    fun loadNewFolders() {
+        if (key?.let { !catalog().info(it.app).legacy } == true) return loadNewModels()
+        loadNewList("folders") { k,service -> service.detail(k.device,"chat/folders",mapOf("app" to k.app)) }
+    }
     /** The models a new conversation may start on; the computer answers from what its menus showed before (cheap). */
     fun loadNewModels() = loadNewList("models") { k,service -> service.detail(k.device,"chat/new/options",mapOf("app" to k.app)) }
     fun loadNewPermissions() {
@@ -219,25 +270,24 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun loadNewList(name:String,read:suspend (ChatKey,ReadApi)->JSONObject) {
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new" || newReads[name]?.isActive==true) return
-        val freshKey="new|${k.scope}|${k.device}|${k.app}|${name}"
-        if(name in listOf("models","permissions") && lists[k]?.has(name)==true && isFresh(freshKey,NewListsFreshMs)) return
         val synthetic=fixture
         newReads[name]=launchSafe {
             try {
                 val value=read(k,service)
+                currentCoroutineContext().ensureActive()
                 if(!valid(k)) return@launchSafe
                 val next=JSONObject((lists[k] ?: JSONObject()).toString()).put(name,value)
                 if (name == "models" && k.app != "deepseek") {
                     next.put("permissions", value.optJSONObject("permissions"))
                 }
+                if (name=="models" && !catalog().info(k.app).legacy) next.put("folders",newProjects(value))
                 lists[k]=next
-                if(name in listOf("models","permissions")) catalogReadAt[freshKey]=System.currentTimeMillis()
-                update(k) { it.copy(newData=next.toString(),newNote=if(name=="folders") null else it.newNote) }
+                update(k) { it.copy(newData=next.toString(),newCurrent=it.newCurrent+name) }
                 if(!synthetic) mutex.withLock { store.detail(k,"new_lists",next.toString()) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 val what=when(name) { "folders" -> "项目文件夹";"models" -> "模型列表";else -> "权限选项" }
-                if(valid(k)) update(k) { it.copy(newNote="电脑上的${what}这次没读到：${e.message ?: "没有回应"}，先用手机上记着的") }
+                if(valid(k)) update(k) { it.copy(newNote=newLabel("电脑上的${what}这次没读到，点此重试：","Could not load $name. Tap to retry. ")+(e.message ?: newLabel("没有回应","No response"))) }
             }
         }
     }
@@ -394,13 +444,24 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     }
     fun addReference(reference:JSONObject) {
         val k=key ?: return
-        launchSafe { val j=saved(k);val refs=j.rows("references") { it };if(refs.none { it.string("id")==reference.string("id") && it.string("kind")==reference.string("kind") }) persist(k,j.put("references",JSONArray(refs+reference))) }
+        launchSafe {
+            val j = saved(k)
+            val refs = j.rows("references") { it }
+            if (refs.any { it.string("id") == reference.string("id") && it.string("kind") == reference.string("kind") }) return@launchSafe
+            if (reference.string("kind") in setOf("file", "folder") && j.attachmentCount() >= PHONE_FILES) {
+                attachmentNote(k, attachmentLimitNote())
+                return@launchSafe
+            }
+            persist(k, j.put("references", JSONArray(refs + reference)))
+        }
     }
     fun removeReference(id:String) { val k=key ?: return;val j=saved(k);launchSafe { persist(k,j.put("references",JSONArray(j.rows("references") { it }.filter { it.string("id")!=id }))) } }
     fun sendExtras():JSONObject {
         val k=key ?: error("没有活动会话")
         require(state.value.ready) { "附件和设置仍在恢复，请稍候" }
         val j=saved(k);val uploads=j.rows("uploads") { it }
+        require(k !in resolving) { newLabel("正在读取附件，请稍候", "Reading attachments. Please wait.") }
+        require(j.attachmentCount() <= PHONE_FILES) { attachmentLimitNote() }
         require(uploads.filter { it.optBoolean("image") }.sumOf { it.optJSONObject("meta")?.optLong("original_size") ?: 0 } <= 50L*1024*1024) { "图片合计不能超过50MB" }
         require(uploads.none { it.string("status")!="ready" }) { "存在未完成或失败的附件，请重选或移除后再发送" }
         return JSONObject().put("attachments",JSONArray(uploads.filter { it.optBoolean("image") }.map { it.getJSONObject("meta").getString("id") }))
@@ -451,53 +512,106 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k = key ?: return emptyList()
         if (!state.value.ready || picks.isEmpty()) return emptyList()
         val uploads = saved(k).rows("uploads") { it }
-        val plan = pickPlan(picks, uploads.count { it.optBoolean("image") }, uploads.count { !it.optBoolean("image") }, catalog().params(k.app).maxImages)
+        val plan = pickPlan(picks, uploads.count { it.optBoolean("image") }, uploads.count { !it.optBoolean("image") } + saved(k).fileReferences(), catalog().params(k.app).maxImages)
         plan.note?.let { note -> update(k) { it.copy(error = note) } }
         return plan.take.mapNotNull { (uri, image) -> importUri(context, uri, image) }
     }
 
-    fun importUri(context:Context,uri:Uri,image:Boolean): Job? {
-        val k=key ?: return null;val service=api ?: return null;val synthetic=fixture
-        if(!state.value.ready) return null
-        val local=UUID.randomUUID().toString()
-        val job=launchSafe {
-            var file=java.io.File.createTempFile("selected-",".upload",context.cacheDir)
+    fun importUri(context: Context, uri: Uri, image: Boolean): Job? =
+        importPhoneFile(context, uri, image, null)
+
+    internal fun importPhoneFile(context: Context, uri: Uri, imageHint: Boolean, selected: PhoneFile?): Job? {
+        val k = key ?: return null
+        val service = api ?: return null
+        val synthetic = fixture
+        if (!state.value.ready) return null
+        val local = UUID.randomUUID().toString()
+        val params = catalog().params(k.app)
+        val before = saved(k)
+        val uploads = before.rows("uploads") { it }
+        val image = selected?.image ?: imageHint
+        if (before.attachmentCount() >= PHONE_FILES || image && uploads.count { it.optBoolean("image") } >= params.maxImages) {
+            attachmentNote(k, if (before.attachmentCount() >= PHONE_FILES) attachmentLimitNote()
+                else newLabel("最多 ${params.maxImages} 张图片", "Up to ${params.maxImages} images"))
+            return null
+        }
+        val slot = JSONObject().put("local", local).put("name", selected?.name ?: newLabel("文件", "File"))
+            .put("image", image).put("media", selected?.kind?.name).put("status", "uploading")
+        // Reserve in picker order even when called from an existing Main.immediate coroutine.
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                // Reserve the slot before asynchronous provider queries can reorder picks or let a second batch overfill it.
-                val params=catalog().params(k.app)
-                val before=saved(k);val uploads=before.rows("uploads") { it }
-                require(!image || uploads.count { it.optBoolean("image") }<params.maxImages) { "最多${params.maxImages}张图片" }
-                require(image || uploads.count { !it.optBoolean("image") }<PHONE_FILES) { "最多从手机传 $PHONE_FILES 个文件" }
-                persist(k,before.put("uploads",JSONArray(uploads+JSONObject().put("local",local).put("name","文件").put("image",image).put("status","uploading"))),synthetic)
-                var name=withContext(Dispatchers.IO) { context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "文件" }
-                val current=saved(k)
-                val pending=current.rows("uploads") { it }.firstOrNull { it.string("local")==local } ?: return@launchSafe
-                pending.put("name",name)
-                persist(k,current,synthetic)
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        file.outputStream().use { out -> val buffer=ByteArray(65536);var count=0L
-                            while(true) { currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;count+=n;checkUploadSize(count, image, params.maxImageBytes.toLong());out.write(buffer,0,n) }
+                persist(k, before.put("uploads", JSONArray(uploads + slot)), synthetic)
+                val info = selected ?: withContext(Dispatchers.IO) {
+                    val file = context.describePhoneFile(uri, imageHint)
+                    if (imageHint && file.kind == PhoneKind.File) file.copy(kind = PhoneKind.Image) else file
+                }
+                val current = saved(k)
+                val pending = current.rows("uploads") { it }.find { it.string("local") == local } ?: return@launch
+                pending.put("name", info.name).put("image", info.image).put("media", info.kind.name)
+                persist(k, current, synthetic)
+                info.checkSize(params.maxImageBytes.toLong())
+                transferSlots.withPermit {
+                    var file = java.io.File.createTempFile("selected-", ".upload", context.cacheDir)
+                    var name = info.name
+                    try {
+                        withContext(Dispatchers.IO) {
+                            if (selected != null) require(context.readableAttachments(listOf(uri.toString())).isNotEmpty()) {
+                                newLabel("读取权限已过期，请重新选择", "Read permission expired. Select the file again.")
+                            }
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                file.outputStream().use { out -> copyPhoneFile(input, out, info.image, params.maxImageBytes.toLong()) }
+                            } ?: error(newLabel("无法读取附件，请重新选择", "Cannot read attachment. Select again."))
+                            if (info.image) {
+                                val header = ByteArray(16)
+                                val size = file.inputStream().use { it.read(header) }
+                                require(!mediaSignature(header, size)) {
+                                    newLabel("媒体类型不符，请从手机文件重新选择", "Media type mismatch. Choose it from Files.")
+                                }
+                                shrinkForUpload(context, file, name)?.let { (shrunk, shrunkName) ->
+                                    file.delete()
+                                    file = shrunk
+                                    name = shrunkName
+                                }
+                            }
                         }
-                    } ?: error("无法读取所选文件，请重新选择")
+                        if (info.image) withContext(Dispatchers.IO) { photoPreview(context, file) }?.let { preview ->
+                            val j = saved(k)
+                            val row = j.rows("uploads") { it }.find { it.string("local") == local }
+                            if (valid(k) && row != null) {
+                                row.put("preview", preview)
+                                persist(k, j, synthetic)
+                            } else dropPhotoPreview(preview)
+                        }
+                        currentCoroutineContext().ensureActive()
+                        val target = if (k.chat == "@new") ensureNewId(k, service) else k.chat
+                        val meta = service.uploadStream(k.device, target, name, file.length(), info.image, k.chat == "@new") { file.inputStream() }
+                        if (valid(k)) {
+                            val j = saved(k)
+                            j.rows("uploads") { it }.find { it.string("local") == local }?.put("status", "ready")?.put("meta", meta)
+                            persist(k, j, synthetic)
+                        }
+                    } finally { file.delete() }
                 }
-                if(image) withContext(Dispatchers.IO) { shrinkForUpload(context,file,name) }?.let { (shrunk,shrunkName) ->
-                    file.delete()
-                    file=shrunk
-                    name=shrunkName
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (valid(k)) {
+                    val j = saved(k)
+                    val message = when (e) {
+                        is SecurityException -> newLabel("没有读取权限，请重新选择", "Read access denied. Select again.")
+                        is java.io.FileNotFoundException -> newLabel("文件不可用，请重新选择", "File unavailable. Select again.")
+                        else -> e.message ?: newLabel("上传失败", "Upload failed")
+                    }
+                    j.rows("uploads") { it }.find { it.string("local") == local }?.put("status", "failed")?.put("error", message)
+                    attachmentNote(k, message)
+                    try { persist(k, j, synthetic) }
+                    catch (failure: CancellationException) { throw failure }
+                    catch (_: Exception) { update(k) { it.copy(ready = false, error = newLabel("草稿保存失败", "Could not save draft")) } }
                 }
-                // A picture shows itself in its tile (10-27): its preview is made before the upload and goes with the row.
-                if(image) withContext(Dispatchers.IO) { photoPreview(context,file) }?.let { preview ->
-                    val j=saved(k);val row=j.rows("uploads") { it }.firstOrNull { it.string("local")==local }
-                    if(valid(k) && row!=null) { row.put("preview",preview);persist(k,j,synthetic) } else dropPhotoPreview(preview)
-                }
-                val target=if(k.chat=="@new") ensureNewId(k,service) else k.chat
-                val meta=service.uploadStream(k.device,target,name,file.length(),image,k.chat=="@new") { file.inputStream() }
-                if(valid(k)) { val j=saved(k);j.rows("uploads") { it }.firstOrNull { it.string("local")==local }?.put("status","ready")?.put("meta",meta);persist(k,j,synthetic) }
-            } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { if(valid(k)) { val j=saved(k);j.rows("uploads") { it }.firstOrNull { it.string("local")==local }?.put("status","failed")?.put("error",e.message ?: "上传失败");persist(k,j,synthetic);update(k) { it.copy(error=e.message) } } }
-            finally { file.delete() }
-        };jobs+=job;uploadJobs[local]=job
+            }
+        }
+        jobs += job
+        uploadJobs[local] = job
         return job
     }
     fun removeUpload(local:String) {
@@ -542,31 +656,52 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         update(k) { it.copy(busy=true,error=null) }
         launchSafe {
             try {
-                val rid=ensureNewId(k,service);val j=saved(k);require(valid(k)) { "来源已切换，未提交" }
+                val rid=ensureNewId(k,service);val j=saved(k);require(valid(k) && api===service && state.value.ready) { "来源已切换，未提交" }
                 val snap=catalog();val caps=snap.info(k.app).caps
+                require(caps.new) { newLabel("请重选主助手","Choose an available assistant.") }
+                require(snap.allowsNewAttachments(k.app) || !j.hasNewExtras()) {
+                    newLabel("此助手不支持附带材料，请检查草稿","This assistant does not support attachments. Review the draft.")
+                }
+                val options=state.value.firstOptions(snap)
                 val extras=if (snap.allowsNewAttachments(k.app)) sendExtras() else JSONObject()
                 val text=firstMessage(j.string("first_message"),snap)
                 val references=extras.optJSONArray("references") ?: JSONArray()
                 val images=if (!snap.allowsNewAttachments(k.app)) emptyList() else j.rows("uploads") { it }.filter { it.optBoolean("image") }.mapNotNull { it.optJSONObject("meta") }
                 require(text.isNotBlank() || images.isNotEmpty() || references.length()>0) { "请输入首条消息" }
                 // No folder is 无项目, as the sheet shows it; sources without new_projectless need a workspace.
-                val folder=j.string("folder");val projectless=caps.newProjectless && (j.string("projectless")=="1" || folder.isBlank())
-                require(folder.isNotBlank() || projectless) { "${snap.name(k.app)} 要选一个工作区" }
+                val folder=j.string("folder").takeIf { options.folder.isEmpty() }.orEmpty();val projectless=options.folder.isEmpty() && caps.newProjectless && (j.string("projectless")=="1" || folder.isBlank())
+                require(folder.isNotBlank() || projectless || options.folder.isNotEmpty()) { "${snap.name(k.app)} 要选一个工作区" }
+                if (folder.isNotBlank() && (k.app=="deepseek" || k.app=="antigravity") && state.value.pane=="new") {
+                    val current=if (snap.info(k.app).legacy) "folders" else "models"
+                    require(current in state.value.newCurrent && JSONObject(state.value.newData).optJSONObject("folders")
+                        ?.rows("items") { it.string("path") }?.contains(folder)==true) {
+                        newLabel("请从电脑现有的工作区中选择","Choose an existing workspace on this computer.")
+                    }
+                }
                 val body=JSONObject().put("request_id",rid).put("app",k.app).put("folder",if(projectless) "" else folder).put("text",text)
                     .put("attachments",extras.optJSONArray("attachments") ?: JSONArray()).put("references",references)
                 if(projectless) body.put("projectless",true)
-                val model=j.string("new_model");if(model.isNotBlank()) body.put("settings",JSONObject().put("model",model).put("effort",j.string("new_effort").ifBlank { null } ?: JSONObject.NULL))
-                if(snap.allowsNewPermission(k.app) && j.string("new_permission").isNotBlank()) body.put("permission",j.string("new_permission")).put("permission_confirmed",j.optBoolean("permission_confirmed"))
+                // Older custom integrations can start a basic job directly without opening a sheet.
+                if (state.value.pane==null && !snap.info(k.app).legacy && k.app!="antigravity" &&
+                    newChoiceFields.none { it!="new_permission" && j.has(it) }) {
+                    if (snap.allowsNewPermission(k.app) && options.permission.isNotEmpty())
+                        body.put("permission",options.permission).put("permission_confirmed",false)
+                } else options.applyTo(body)
                 val name=JSONObject(state.value.newData).optJSONObject("folders")?.rows("items") { it }?.find { it.string("path")==folder }?.string("name")
-                val job=NewJob(rid,k.app,if(projectless) "" else folder,projectless,if(projectless) "" else name?.ifBlank { null } ?: folder.substringAfterLast('/').substringAfterLast('\\'),text,
+                val job=NewJob(rid,k.app,if(projectless) "" else folder,projectless,if(options.folder.isNotEmpty()) options.folder else if(projectless) "" else name?.ifBlank { null } ?: folder.substringAfterLast('/').substringAfterLast('\\'),text,
                     references=references.toString(),images=JSONArray(images).toString(),body=body.toString(),pending=JSONObject().put("state","creating").put("message","正在创建对话…").toString())
                 // The sheet starts afresh: same source, project and picks; the words, files and request id go with the job.
-                j.rows("uploads") { it }.forEach { dropPhotoPreview(it.string("preview")) }
-                persist(k,JSONObject(j.toString()).apply { listOf("new_id","first_message","uploads","references").forEach { remove(it) } })
+                val fresh=JSONObject(j.toString()).apply {
+                    listOf("new_id","first_message","uploads","references","new_folder","new_mode","new_speed").forEach { remove(it) }
+                    if (j.optBoolean("permission_confirmed")) clearPermission()
+                }
+                // No suspension between consuming the draft and handing it to the job tracker.
+                keepNew(k,fresh)
                 update(k) { it.copy(newPlan=null) }
                 created(job)
+                j.rows("uploads") { it }.forEach { dropPhotoPreview(it.string("preview")) }
             } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { update(k) { it.copy(error="还没发出，草稿还在："+(e.message ?: "请稍后再试")) } }
+            catch(e:Exception) { update(k) { it.copy(error=newLabel("还没发出，草稿还在：","Not sent. Draft kept. ")+(e.message ?: newLabel("请稍后再试","Try again later."))) } }
             finally { active.remove(k);update(k) { it.copy(busy=false) } }
         }
     }
@@ -576,17 +711,85 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      */
     fun restoreNew(job:NewJob) {
         val k=key ?: return
-        if(k.chat!="@new" || k.app!=job.app) return
-        update(k) { it.copy(newPlan=null) }
+        if(k.chat!="@new" || k.app!=job.app || job.state!="failed" || !state.value.ready || k in active) return
+        val j=saved(k)
+        val conflict=j.hasNewExtras() || j.string("first_message").isNotEmpty()
+        if (conflict) {
+            update(k) { it.copy(result=newLabel("已保留现有草稿。处理后可从列表再次恢复。","Existing draft kept. Restore the failed message later from the list.")) }
+            return
+        }
+        val body=JSONObject(job.body)
+        val settings=body.optJSONObject("settings") ?: JSONObject()
+        newChoiceFields.forEach { j.remove(it) }
+        j.put("first_message",job.text).put("folder",job.folder).put("projectless",if(job.projectless) "1" else "")
+            .put("references",JSONArray(job.references)).put("uploads",JSONArray())
+            .put("new_folder",body.string("new_folder")).put("new_permission",body.string("permission"))
+            .put("new_model",settings.string("model")).put("new_effort",settings.string("effort"))
+            .put("new_speed",settings.string("speed")).put("new_mode",when {
+                settings.optBoolean("goal") -> "goal"
+                settings.optBoolean("managed") -> "managed"
+                else -> settings.string("mode")
+            })
+        j.remove("new_id")
+        update(k) { it.copy(newPlan=null,result=if(JSONArray(job.images).length()>0)
+            newLabel("照片没有跟着恢复，请重新添加","Add the photos again.") else "") }
+        keepNew(k,j) { restored(job) }
+    }
+
+    private fun keepNew(k:ChatKey,j:JSONObject,done:()->Unit={}) {
+        val value=j.toString()
+        val synthetic=fixture
+        cache[k]=value
+        update(k) { it.copy(saved=value,error=null) }
         launchSafe {
-            saved(k).rows("uploads") { it }.forEach { dropPhotoPreview(it.string("preview")) }
-            val j=saved(k).put("first_message",job.text).put("folder",job.folder).put("projectless",if(job.projectless) "1" else "")
-                .put("references",JSONArray(job.references)).put("uploads",JSONArray())
-            j.remove("new_id")
-            persist(k,j)
-            if(JSONArray(job.images).length()>0) update(k) { it.copy(newNote="照片没有跟着恢复，请重新添加") }
+            mutex.withLock { if(synthetic) demo[k]=value else store.detail(k,"workspace",value) }
+            done()
         }
     }
+
+    private fun JSONObject.clearPermission() {
+        remove("new_permission")
+        remove("new_permission_name")
+        remove("permission_confirmed")
+    }
+
+    private fun updateNew(change: JSONObject.(NewChatOptions)->Unit) {
+        val k=key ?: return
+        val s=state.value
+        if (k.chat!="@new" || !s.ready || s.busy || k in active) return
+        val j=saved(k)
+        j.change(s.firstOptions(catalog()))
+        keepNew(k,j)
+    }
+
+    internal fun resetNewChoices() = updateNew { newChoiceFields.forEach { remove(it) } }
+
+    internal fun selectNewModel(id:String) = updateNew { options ->
+        val row=options.models.find { it.string("id")==id }
+        if (row==null && id.isNotEmpty()) return@updateNew
+        put("new_model",id).put("new_model_label",row?.string("label"))
+        remove("new_effort")
+        remove("new_speed")
+    }
+
+    internal fun selectNewEffort(level:String) = updateNew { options ->
+        if (options.efforts.none { it.string("id")==level }) return@updateNew
+        put("new_model",options.model?.string("id")).put("new_effort",level)
+        if (options.mode=="goal") remove("new_mode")
+    }
+
+    internal fun toggleNewFast() = updateNew { options ->
+        if (options.offersFast) put("new_model",options.model?.string("id")).put("new_speed",if(options.fast) "standard" else "fast")
+    }
+
+    internal fun toggleNewMode(mode:String) = updateNew { options ->
+        if (mode !in listOf("plan","managed","goal") || !options.offers(mode)) return@updateNew
+        if (mode==options.mode) remove("new_mode") else {
+            put("new_mode",mode)
+            if (mode=="plan" && options.app=="claude") clearPermission()
+        }
+    }
+
     /** Loads slash commands for the current existing conversation from `GET /api/composer/commands?app=...&id=...`. */
     fun loadCommands(force:Boolean=false) {
         val k=key ?: return;val service=api ?: return
@@ -618,17 +821,37 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k=key ?: return;launchSafe { persist(k,saved(k).put("settings",settings).put("expected_settings",expected));update(k) { it.copy(result=note) } }
     }
     /** 项目 of a new conversation: a folder, or 无项目. Chosen skills belong to the old folder and are dropped (web). */
-    fun chooseFolder(path:String,projectless:Boolean) {
+    fun chooseFolder(path:String,projectless:Boolean) = destination(path,projectless,"")
+
+    internal fun chooseNewFolder(name:String) {
+        if (state.value.firstOptions(catalog()).offers("create_folder") && folderIssue(name)==null)
+            destination("",false,name)
+    }
+
+    private fun destination(path:String,projectless:Boolean,name:String) {
         val k=key ?: return;if(!state.value.ready || k in active) return
         val j=saved(k)
-        if(j.string("folder")==path && (j.string("projectless")=="1")==projectless) return
+        if(j.string("new_folder")==name && j.string("folder")==path && (j.string("projectless")=="1")==projectless) return
         read?.cancel();generation++
         update(k) { it.copy(data="{}",busy=false,error=null) }
+        j.put("new_folder",name.ifEmpty { null })
         j.put("folder",path).put("projectless",if(projectless) "1" else "")
         j.put("references",JSONArray(j.rows("references") { it }.filter { it.string("kind")!="skill" }))
-        launchSafe { persist(k,j) }
+        keepNew(k,j)
     }
-    fun setNewPermission(option:JSONObject) { val k=key ?: return;launchSafe { persist(k,saved(k).put("new_permission",option.string("value")).put("new_permission_name",option.string("name")).put("permission_confirmed",option.optBoolean("confirm"))) } }
+
+    /** Legacy extension menus pass an already-confirmed option. New sheets confirm explicitly. */
+    fun setNewPermission(option:JSONObject,confirmed:Boolean=false) = updateNew { options ->
+        val value=option.string("value")
+        if (value.isEmpty()) clearPermission() else {
+            val row=options.permissions.find { it.string("value")==value } ?: return@updateNew
+            val legacyConfirmed=options.app !in setOf("codex","claude","deepseek","antigravity") &&
+                option.optBoolean("confirm") && !row.optBoolean("danger")
+            if (dangerousNew(row) && !confirmed && !legacyConfirmed) return@updateNew
+            put("new_permission",value).put("new_permission_name",row.string("name"))
+                .put("permission_confirmed",dangerousNew(row))
+        }
+    }
     /**
      * 核对上次操作: what became of an action whose reply was lost, read back from the computer; nothing is sent again.
      * A Codex answer has a receipt, DeepSeek's model and permission are read back. A Claude press has neither, and the
@@ -810,6 +1033,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         file(JSONObject(reference.toString()).put("id",reference.string("download_id")).put("reference",reference))
     }
     private var linkRead:Job?=null
+    private var linkRequest = 0L
     /**
      * A file an answer links to (web reading-ui.js referencedFile; user 10-27, as on the iPhone): its page, to look at,
      * save or share, found by its path among the files the computer lists for this conversation (the files its
@@ -817,20 +1041,32 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      */
     fun openLinkedFile(path:String) = openListedFile(path, null)
 
-    internal fun openMade(owner: ChatKey, made: DeskMade, current: () -> Boolean) {
+    internal fun openMade(owner: ChatKey, made: DeskMade, answer: Message? = null, current: () -> Boolean) {
         if (!valid(owner) || !state.value.ready || !current()) return
-        if (made.more) panel("files") else openListedFile(made.path, current)
+        if (made.more) { panel("files"); return }
+        val ref = made.answerReference(answer)
+        when {
+            ref == null -> openListedFile(made.path, current)
+            ref.state == "missing" -> {
+                linkRead?.cancel()
+                update(owner) { it.copy(error = "文件已移动或删除") }
+            }
+            else -> openAnswerFile(ref)
+        }
     }
 
     private fun openListedFile(path: String, madeCurrent: (() -> Boolean)?) {
         val k=key ?: return;val service=api ?: return
         val page = generation
-        update(k) { it.copy(error=null) }
+        if (madeCurrent != null && state.value.resolvingFile == path && linkRead?.isActive == true) return
+        val request = ++linkRequest
         linkRead?.cancel()
+        update(k) { it.copy(error=null, resolvingFile=if (madeCurrent != null) path else null) }
         linkRead=launchSafe {
             try {
                 val listed=service.detail(k.device,"chat/files",mapOf("app" to k.app,"id" to k.chat))
-                if(!valid(k) || page != generation) return@launchSafe
+                currentCoroutineContext().ensureActive()
+                if(!valid(k) || page != generation || request != linkRequest) return@launchSafe
                 if (madeCurrent != null && !madeCurrent()) {
                     update(k) { it.copy(error="成果已变化，请重新选择") }
                     return@launchSafe
@@ -841,13 +1077,16 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 val match = if (madeCurrent != null) listedMadeFile(items, path)
                     else items.find { normalizePath(it.string("path"))==normalizePath(path) } ?: items.find { looseFilePath(it.string("path"))==looseFilePath(path) }
                 when {
-                    match==null || match.string("id").isBlank() -> update(k) { it.copy(error="这个文件不在电脑列出的对话文件里，现在打不开；电脑端更新后再试") }
+                    match==null || match.string("id").isBlank() -> update(k) { it.copy(error=if (madeCurrent != null)
+                        "对话里没有可用的文件链接，请让助手重新附上文件。" else "这个文件不在电脑列出的对话文件里，现在打不开；电脑端更新后再试") }
                     match.string("state")=="missing" -> update(k) { it.copy(error="文件已移动或删除") }
                     // Its page goes back to the conversation, not to the list of files.
                     else -> file(JSONObject(match.toString()).put("linked",true))
                 }
             } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { if(valid(k) && page == generation) update(k) { it.copy(error=e.message ?: "没读到电脑上的对话文件，请稍后再试") } }
+            catch(e:Exception) { if(valid(k) && page == generation && request == linkRequest && currentCoroutineContext().isActive)
+                update(k) { it.copy(error=e.message ?: "没读到电脑上的对话文件，请稍后再试") } }
+            finally { if(request == linkRequest) update(k) { it.copy(resolvingFile=null) } }
         }
     }
     /**
@@ -1025,6 +1264,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      * only without it as the failure page, which can still offer the answer's same-named PDF.
      */
     fun file(file:JSONObject) {
+        linkRead?.cancel()
         val k=key ?: return;val service=api ?: return;saveJob?.cancel();read?.cancel();val g=++generation
         update(k) { it.copy(textPaging=TextPagingState(),pane="file",busy=true,data=file.toString(),error=null,preview=null,previewFile=null,result="",transfer="",savedUri=null,savingFile=false,converting=false,previewNote="") }
         read=launchSafe { try {

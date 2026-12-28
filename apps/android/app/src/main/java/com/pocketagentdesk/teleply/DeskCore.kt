@@ -17,6 +17,10 @@ data class DeskQuestion(
     val id: String, val header: String = "", val text: String = "", val options: List<DeskOption> = emptyList(),
     val multi: Boolean = false, val freeText: Boolean = false, val secret: Boolean = false,
 )
+data class DeskHand(val value: String, val label: String, val confirm: Boolean, val optionKey: String)
+data class DeskPermission(val pick: DeskPick, val was: String)
+data class DeskReceipt(val id: String, val key: String, val permission: DeskPermission)
+
 /**
  * A question, an approval or a finished plan. [qid] is the question itself; [id] this very wording of it, sent back with an
  * answer so that nobody answers something he did not read. [skip]: the assistant went on without an answer and is done; with
@@ -26,9 +30,9 @@ data class DeskCard(
     val id: String, val qid: String, val app: String = "", val kind: String = "question", val title: String = "", val body: String = "",
     val detail: String = "", val cwd: String = "", val questions: List<DeskQuestion> = emptyList(), val nav: List<DeskOption> = emptyList(),
     val progress: String = "", val textWhere: String = "none", val answerable: Boolean = true, val since: Long = 0, val again: Boolean = false,
-    val skip: String = "", val sending: String = "",
+    val skip: String = "", val sending: String = "", val hand: DeskHand? = null,
 )
-data class DeskStep(val text: String, val state: String)
+data class DeskStep(val text: String, val state: String, val reportedAt: Long = 0)
 data class DeskPlan(val done: Int, val total: Int, val items: List<DeskStep> = emptyList()) {
     val count: StepCount get() = if (items.isEmpty()) StepCount(minOf(done, total), 0, 0, if (done < total) done + 1 else 0, total) else stepCount(items.map { it.state })
 }
@@ -53,7 +57,7 @@ fun stepWord(state: String, working: Boolean = true): String = when (stepState(s
 /** Words the assistant has not taken in yet. [moment]: step (it reads them in this turn), after (when the turn is over), held (left over from a stopped turn). */
 data class DeskQueued(val id: String, val rid: String, val text: String, val moment: String, val why: String = "", val can: Set<String> = emptySet())
 /** [n] is the position in the wire array, even when a malformed entry before it was dropped.
- * [open] is desktop permission. The phone always goes through the conversation's file list. */
+ * [open] is desktop permission. The phone needs an ID supplied with this answer or in its conversation's file list. */
 data class DeskMade(
     val name: String, val path: String, val kind: String, val size: Long = 0, val open: Boolean = false,
     val count: Int = 0, val n: Int = 0,
@@ -67,6 +71,8 @@ data class DeskRecord(
     val step: String = "", val plan: DeskPlan? = null, val latest: String = "", val cards: List<DeskCard> = emptyList(),
     val canStop: Boolean = true, val stopping: Boolean = false, val set: Map<String, DeskPick> = emptyMap(), val want: Map<String, DeskPick> = emptyMap(),
     val queue: List<DeskQueued> = emptyList(), val seen: Boolean = true, val made: List<DeskMade> = emptyList(),
+    val unverified: Boolean = false, val stopUnconfirmed: Boolean = false, val verifiedAt: Long = 0,
+    val supportsTurnStop: Boolean = false,
 ) {
     val active: Boolean get() = state == "waiting" || state == "running"
     /** It is over, and something about it waits for a word: a finished plan, a question it went on without. */
@@ -76,7 +82,10 @@ data class DeskRecord(
     /** What was chosen last, whether the assistant has it already or not. */
     fun pick(what: String): DeskPick? = want[what] ?: set[what]
 }
-data class DeskItem(val key: String, val app: String, val title: String = "", val matter: String = "", val at: Long = 0, val line: String = "") {
+data class DeskItem(val key: String, val app: String, val title: String = "", val matter: String = "", val at: Long = 0, val line: String = "",
+    val created: Long = 0, val folder: String = "", val model: String = "", val effort: String = "",
+    val oldNames: List<String> = emptyList(), val parent: String = "", val by: String = "", val kind: String = "",
+) {
     val id: String get() = key.substringAfter(':')
 }
 /** [rank] keeps the three parts of the list apart: what waits, what is pinned, the rest. [items]: the first eight, the most urgent first. */
@@ -103,6 +112,27 @@ private fun JSONObject.picks(key: String): Map<String, DeskPick> = optJSONObject
 }.orEmpty()
 
 private fun parseDeskOption(j: JSONObject) = DeskOption(j.string("key"), j.string("label"), j.string("description"), j.optBoolean("danger") || j.optBoolean("remembers"), j.optBoolean("selected"))
+private fun parseHand(j: JSONObject): DeskHand? {
+    val hand = j.optJSONObject("hand") ?: return null
+    if (j.string("kind") != "approval" || !j.optBoolean("answerable")) return null
+    val question = j.objects("questions").singleOrNull() ?: return null
+    if (question.optBoolean("multi") || question.optBoolean("secret")) return null
+    val key = hand.opt("option_key") as? String ?: return null
+    val once = question.objects("options").singleOrNull { it.opt("key") == key } ?: return null
+    if (once.optBoolean("remembers") || once.optBoolean("danger")) return null
+    return DeskHand(hand.opt("value") as? String ?: return null, hand.opt("label") as? String ?: return null,
+        hand.opt("confirm") as? Boolean ?: return null, key)
+        .takeIf { it.value.isNotBlank() && it.label.isNotBlank() && key.isNotBlank() }
+}
+
+internal fun DeskReply.permission(): DeskPermission? {
+    val p = data.optJSONObject("permission") ?: return null
+    val label = p.opt("label") as? String ?: return null
+    val value = p.opt("value") as? String ?: return null
+    if (label.isBlank() || value.isBlank()) return null
+    return DeskPermission(DeskPick(value, label, p.string("when")), p.opt("was") as? String ?: "")
+}
+
 fun parseDeskCard(j: JSONObject): DeskCard = DeskCard(
     id = j.string("id"), qid = j.string("qid"), app = j.string("app"), kind = j.string("kind").ifBlank { "question" }, title = j.string("title"),
     body = j.string("body"), detail = j.string("detail"), cwd = j.string("cwd"),
@@ -110,7 +140,7 @@ fun parseDeskCard(j: JSONObject): DeskCard = DeskCard(
         q.optBoolean("multi"), q.optBoolean("allow_free_text"), q.optBoolean("secret")) },
     nav = j.objects("nav").map(::parseDeskOption), progress = j.string("progress"), textWhere = j.string("free_text_where").ifBlank { "none" },
     answerable = j.optBoolean("answerable", true), since = j.optLong("since"), again = j.optBoolean("again"),
-    skip = j.string("skip"),
+    skip = j.string("skip"), hand = parseHand(j),
 )
 private fun JSONArray.madeFiles(): List<DeskMade> = buildList {
     for (n in 0 until length()) {
@@ -135,15 +165,19 @@ fun parseDeskRecord(j: JSONObject): DeskRecord? {
         key = key, app = app, id = j.string("id").ifBlank { key.substringAfter(':') }, v = j.optLong("v"), title = j.string("title"), thing = j.string("object"), matter = j.string("matter"),
         cwd = j.string("cwd"), folder = j.string("folder"), turn = j.string("turn"), state = j.string("state").ifBlank { "idle" }, started = j.optLong("started"), ended = j.optLong("ended"),
         step = j.string("step"), latest = j.string("latest"),
-        plan = j.optJSONObject("plan")?.let { p -> DeskPlan(p.optInt("done"), p.optInt("total"), p.objects("items").map { DeskStep(it.string("text"), it.string("state")) }) }?.takeIf { it.total > 0 },
+        plan = j.optJSONObject("plan")?.let { p -> DeskPlan(p.optInt("done"), p.optInt("total"), p.objects("items").map { DeskStep(it.string("text"), it.string("state"), it.optLong("reported_at")) }) }?.takeIf { it.total > 0 },
         cards = j.objects("cards").map(::parseDeskCard).filter { it.qid.isNotBlank() },
         canStop = j.optBoolean("can_stop", true), stopping = j.optBoolean("stopping"), set = j.picks("set"), want = j.picks("want"),
         queue = j.objects("queue").map { q -> DeskQueued(q.string("id"), q.string("rid"), q.string("text"), q.string("when").ifBlank { "after" }, q.string("why"), q.optJSONArray("can")?.strings().orEmpty().toSet()) },
+        unverified = j.optBoolean("unverified"), stopUnconfirmed = j.optBoolean("stop_unconfirmed"),
+        verifiedAt = j.optLong("verified_at"), supportsTurnStop = j.has("stop_unconfirmed") || j.has("verified_at"),
         seen = j.optBoolean("seen", true), made = j.optJSONArray("made")?.madeFiles().orEmpty(),
     )
 }
 fun parseDeskItem(j: JSONObject): DeskItem? = j.string("key").takeIf { ':' in it }?.let { key ->
-    DeskItem(key, j.string("app").ifBlank { key.substringBefore(':') }, j.string("title"), j.string("matter"), j.optLong("at"), j.string("line"))
+    DeskItem(key, j.string("app").ifBlank { key.substringBefore(':') }, j.string("title"), j.string("matter"), j.optLong("at"), j.string("line"),
+        j.optLong("created"), j.string("folder"), j.string("model"), j.string("effort"), j.optJSONArray("old_names")?.strings().orEmpty(),
+        j.string("parent"), j.string("by"), j.string("kind"))
 }
 fun parseDeskRow(j: JSONObject): DeskRow? {
     val items = j.objects("items").mapNotNull(::parseDeskItem)
@@ -204,11 +238,13 @@ data class DeskClicks(
 
     /** The computer's record came: what it says itself needs no help any more. */
     fun follow(rec: DeskRecord, previous: DeskRecord? = null): DeskClicks {
-        val again = rec.cards.filter { it.again }.map { it.qid }.toSet()
+        val again = rec.cards.filter { card ->
+            card.again || card.qid in answered && previous?.cards?.none { it.qid == card.qid && it.id == card.id } == true
+        }.map { it.qid }.toSet()
         val left = picked[rec.key]?.filterNot { (what, p) -> rec.pick(what)?.value == p.value }
         return copy(
             answered = if (again.isEmpty()) answered else answered - again,
-            halted = if (rec.stopping || !rec.works || previous != null && previous.turn != rec.turn) halted - rec.key else halted,
+            halted = if (rec.stopping || rec.stopUnconfirmed || !rec.works || previous != null && previous.turn != rec.turn) halted - rec.key else halted,
             picked = if (left == null) picked else if (left.isEmpty()) picked - rec.key else picked + (rec.key to left),
             seen = if (rec.seen || rec.active) seen - rec.key else seen,
         )

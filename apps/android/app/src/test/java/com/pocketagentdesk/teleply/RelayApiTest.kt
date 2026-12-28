@@ -157,6 +157,25 @@ class RelayApiTest {
         }
     }
 
+    @Test fun mediaStreamsUseGenericReferencesForThreadAndDraft() = runTest {
+        for (draft in listOf(false, true)) {
+            val name = if (draft) "memo.m4a" else "movie.mov"
+            val bytes = byteArrayOf(0, 1, 2, 3)
+            response("""{"id":"item","kind":"file","upload":"token"}""")
+            val result = api.uploadStream(device, "target", name, bytes.size.toLong(), false, draft) {
+                bytes.inputStream()
+            }
+            val upload = server.takeRequest()
+            val url = upload.requestUrl!!
+            assertEquals("/d/$device/api/files/upload", url.encodedPath)
+            assertEquals(name, url.queryParameter("name"))
+            assertEquals("target", url.queryParameter(if (draft) "draft" else "id"))
+            assertNull(url.queryParameter(if (draft) "id" else "draft"))
+            assertArrayEquals(bytes, upload.body.readByteArray())
+            assertEquals("token", result.getString("upload"))
+        }
+    }
+
     @Test fun sourceIdentityUploadAndDownloadStayDeviceBound()=runTest {
         val ds=api.forSource("deepseek")
         response("""{"app":"deepseek","id":"chat","messages":[]}""");ds.history(device,"chat")

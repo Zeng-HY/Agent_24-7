@@ -60,8 +60,12 @@ class ReaderDeviceTest:ReaderUiScenarios() {
     }
     @Test fun fixtureSettingsNeverEnablesRealBackgroundWatch() {
         launch();fixtureList();compose.onNodeWithContentDescription("打开导航").performClick()
-        compose.onNodeWithContentDescription("设置").performClick()
-        compose.onNodeWithText("后台会话检查").performScrollTo().assertIsOff().assertIsNotEnabled()
+        compose.onNode(hasContentDescription("设置") or hasContentDescription("Settings")).performClick()
+        compose.onNode(hasText("通知") or hasText("Notifications")).performScrollTo().performClick()
+        compose.onNodeWithText("推送通知").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("本地示例不连接真实服务。").performScrollTo().assertExists()
+        compose.onNodeWithText("后台会话检查").assertDoesNotExist()
+        org.junit.Assert.assertTrue(vm.state.value.fixture)
     }
     @Test fun documentPickerCancelPreservesOrdinaryDraft() {
         launch();fixtureList();compose.onNodeWithText("原生阅读示例").performClick()

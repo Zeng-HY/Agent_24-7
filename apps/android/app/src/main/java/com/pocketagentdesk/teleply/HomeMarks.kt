@@ -1,41 +1,31 @@
 package com.pocketagentdesk.teleply
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-internal val HomeInk = Color(0xFF0B0B0E)
-internal val HomeOrange = Color(0xFFFF9038)
+internal val HomeGold = Color(0xFFE7BF43)
 
 @Composable
 internal fun HomePin(tint: Color) {
-    Canvas(Modifier.size(13.dp).rotate(35f).semantics { contentDescription = "已置顶" }) {
+    Canvas(Modifier.size(13.dp).rotate(35f).semantics { contentDescription = homeText("已置顶", "Pinned") }) {
         val w = size.width
         drawRect(tint, Offset(.24f * w, .06f * w), Size(.52f * w, .12f * w))
         drawRect(tint, Offset(.32f * w, .18f * w), Size(.36f * w, .34f * w))
@@ -46,71 +36,75 @@ internal fun HomePin(tint: Color) {
 
 @Composable
 internal fun HomeDot(modifier: Modifier = Modifier) {
-    Box(modifier.size(9.dp).background(Color(0xFF3984FF), CircleShape)
-        .semantics { contentDescription = "未读" })
+    Box(modifier.size(6.dp).background(LocalTeleply.current.text, CircleShape)
+        .semantics { contentDescription = homeText("未读", "Unread") })
+}
+
+
+@Composable
+internal fun Modifier.homeGlass(): Modifier {
+    val p = LocalTeleply.current
+    return shadow(5.dp, CircleShape).background(if (p.dark) p.control else p.page, CircleShape)
+        .border(.5.dp, p.text.copy(alpha = .12f), CircleShape).clip(CircleShape)
 }
 
 @Composable
-private fun Assistant(app: String, black: Boolean) {
-    val catalog = LocalAgentCatalog.current
-    val agent = catalog.info(app)
-    val tint = when {
-        agent.icon.key == "codex" -> if (black) Color.White else HomeInk
-        black -> parseHexColor(agent.colorDark) ?: Color.White
-        else -> parseHexColor(agent.color) ?: HomeInk
+internal fun HomeButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, click: () -> Unit) {
+    val p = LocalTeleply.current
+    Box(modifier.size(48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = click),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, label, Modifier.size(22.dp), if (enabled) p.text else p.muted)
     }
-    Icon(sourceMarkVector(agent), sourceName(app, catalog), Modifier.size(if (black) 19.dp else 17.dp), tint)
 }
 
-/** Neutral paper for a text result. Its marks do not imply a file format or a fabricated preview. */
 @Composable
-internal fun HomePaper(member: HomeMember, stacked: Boolean) {
-    val shape = RoundedCornerShape(4.dp)
-    val paper = Modifier.size(42.dp, 53.dp).shadow(3.dp, shape).background(Color.White, shape)
-        .border(0.5.dp, Color(0x28141820), shape)
-    Box(Modifier.size(48.dp, 56.dp).testTag("home-paper"), contentAlignment = Alignment.Center) {
-        if (stacked) Box(Modifier.offset(3.dp, (-3).dp).rotate(5f).then(paper))
-        Canvas(paper.padding(6.dp)) {
-            for ((index, width) in listOf(.68f, 1f, .83f, .94f, .67f, .84f).withIndex()) {
-                drawRect(if (index == 0) HomeInk else Color(0xFFBAC0CE),
-                    Offset(0f, size.height * index / 6f), Size(size.width * width, 2.5.dp.toPx()))
+internal fun HomeDisc(member: HomeMember, now: Long, small: Boolean = false) {
+    val p = LocalTeleply.current
+    val waiting = member.status == HomeStatus.Waiting
+    val checking = member.status == HomeStatus.Checking
+    val stopping = member.rec?.stopping == true
+    val count = member.rec?.plan?.count?.takeIf { it.total > 0 }
+    val part = if (checking || stopping) null else member.part
+    val text = when {
+        waiting -> "?"
+        checking -> "–"
+        stopping -> ""
+        count != null -> count.short
+        member.started in 1..now -> {
+            val minutes = (now - member.started) / 60000
+            when {
+                minutes < 1 -> ""
+                minutes < 60 -> homeText("${minutes}分", "${minutes}m")
+                else -> homeText("${minutes / 60}时", "${minutes / 60}h")
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).offset(5.dp, 3.dp).size(25.dp)
-            .shadow(3.dp, CircleShape).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
-            Assistant(member.item.app, false)
-        }
-        if (member.kind == DeskWords.New) HomeDot(Modifier.align(Alignment.TopStart).offset((-4).dp, (-3).dp)
-            .background(LocalTeleply.current.page, CircleShape).padding(2.dp).size(12.dp))
+        else -> ""
     }
-}
-
-@Composable
-internal fun HomeDisc(member: HomeMember) {
-    val waiting = member.kind == DeskWords.Waiting
-    Box(Modifier.size(36.dp).background(Color(0xFF232327), CircleShape), contentAlignment = Alignment.Center) {
-        Assistant(member.item.app, true)
-        if (waiting) Box(Modifier.matchParentSize().border(2.dp, HomeOrange, CircleShape))
-        else if (member.part == null) CircularProgressIndicator(Modifier.size(33.dp),
-            color = Color.White, trackColor = Color.Transparent, strokeWidth = 2.dp)
+    val description = when {
+        waiting -> homeText("等你回答", "Waiting for you")
+        checking -> member.line("")
+        stopping -> homeText("正在停下", "Stopping")
+        else -> homeText("正在做", "Working") + " $text"
     }
-}
-
-/** Invert only the unfilled portion. Text crosses the edge without a second text or accessibility node. */
-@Composable
-internal fun Modifier.homeProgress(member: HomeMember): Modifier {
-    val part = member.part
-    val fill by animateFloatAsState(part ?: 1f, tween(1000, easing = LinearEasing), label = "完成进度")
-    return clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x223A3A45), RoundedCornerShape(24.dp))
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawRect(HomeInk)
-            drawContent()
-            if (part != null) {
-                val edge = (size.width * fill).coerceIn(48.dp.toPx().coerceAtMost(size.width), size.width)
-                val tail = Size(size.width - edge, size.height)
-                drawRect(Color.White, Offset(edge, 0f), tail, blendMode = BlendMode.Difference)
-                drawRect(Color(0xFFE6E6EB), Offset(edge, 0f), tail, blendMode = BlendMode.Darken)
-            }
+    val angle = if (!waiting && !checking && part == null && !rememberReducedMotion()) {
+        rememberInfiniteTransition(label = "work").animateFloat(0f, 360f,
+            infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "ring")
+    } else null
+    val size = if (small) 19.dp else 48.dp
+    val surface = if (waiting) p.text else if (p.dark) p.control else p.page
+    Box(Modifier.size(size).then(if (small) Modifier else Modifier.shadow(4.dp, CircleShape))
+        .background(surface, CircleShape).semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        if (!waiting) Canvas(Modifier.matchParentSize()) {
+            val stroke = Stroke((if (small) 2.dp else 2.7.dp).toPx(), cap = StrokeCap.Round)
+            val radius = (this.size.minDimension - stroke.width) / 2
+            drawCircle(p.text.copy(alpha = .12f), radius, style = stroke)
+            drawArc(if (checking) p.muted else HomeGold, -90f + (angle?.value ?: 0f),
+                360f * (part ?: .28f), false, Offset(stroke.width / 2, stroke.width / 2),
+                Size(2 * radius, 2 * radius), style = stroke)
         }
+        if (stopping && !checking && !waiting) Icon(TeleplyIcons.Stop, null, Modifier.size(18.dp), p.text)
+        else if (!small || waiting) Text(text, fontWeight = FontWeight.SemiBold,
+            fontSize = if (waiting && !small) 22.sp else if (text.length > 4) 10.sp else 13.sp,
+            color = if (waiting) p.page else p.text, maxLines = 1, softWrap = false)
+    }
 }

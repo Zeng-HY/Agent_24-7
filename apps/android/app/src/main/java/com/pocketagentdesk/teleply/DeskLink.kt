@@ -24,29 +24,45 @@ import org.json.JSONObject
 data class DeskState(
     val device: String = "", val offered: Boolean? = null, val late: Boolean = false, val down: Boolean = false,
     val book: DeskBook = DeskBook(), val clicks: DeskClicks = DeskClicks(), val open: String = "", val menus: Map<String, DeskChoices> = emptyMap(),
+    val receipts: Map<String, DeskReceipt> = emptyMap(), val uncertainStops: Map<String, String> = emptyMap(),
 ) {
     /** There is a picture of this computer to draw from. */
     val on: Boolean get() = offered == true && book.ready
-    fun record(key: String): DeskRecord? = if (on) book.live[key]?.let { clicks.over(it, open) } else null
+    fun record(key: String): DeskRecord? {
+        if (!on) return null
+        var rec = clicks.over(book.live[key] ?: return null, open)
+        if (uncertainStops[key] == rec.turn) rec = rec.copy(stopUnconfirmed = true)
+        val changing = clicks.picked[key]?.containsKey("permission") == true
+        receipts[key]?.takeUnless { changing }?.let { rec = rec.copy(want = rec.want + ("permission" to it.permission.pick)) }
+        if (rec.cards.none { it.hand != null }) return rec
+        return rec.copy(cards = rec.cards.map { card ->
+            if (changing || down || rec.unverified || rec.stopUnconfirmed || card.hand?.value == rec.pick("permission")?.value)
+                card.copy(hand = null) else card
+        })
+    }
     /** The same by the numbers the rest of the app goes by. */
     fun recordOf(key: ChatKey?): DeskRecord? = if (key == null || key.device != device) null else record("${key.app}:${key.chat}")
     fun choices(key: String): DeskChoices? = menus[key] ?: menus["app:" + key.substringBefore(':')]
 }
 
 /** What one says to a card: one answer, several, own words, or an answer to each question of a card that has several. */
-data class DeskSay(val option: String = "", val options: List<String>? = null, val text: String = "", val answers: Map<String, Pair<List<String>, String>>? = null, val pendingId: String? = null) {
+data class DeskSay(val option: String = "", val options: List<String>? = null, val text: String = "", val answers: Map<String, Pair<List<String>, String>>? = null, val pendingId: String? = null,
+    val hand: DeskHand? = null, val confirmed: Boolean = false) {
     fun into(body: JSONObject): JSONObject = body.apply {
-        if (answers != null) put("answers", JSONObject().apply { answers.forEach { (id, said) -> put(id, JSONObject().put("keys", JSONArray(said.first)).put("text", said.second)) } })
+        if (hand != null) {
+            put("permission", hand.value).put("option_key", hand.optionKey)
+            if (hand.confirm) put("confirmed", confirmed)
+        } else if (answers != null) put("answers", JSONObject().apply { answers.forEach { (id, said) -> put(id, JSONObject().put("keys", JSONArray(said.first)).put("text", said.second)) } })
         else if (options != null) { put("option_keys", JSONArray(options)); if (text.isNotBlank()) put("text", text) }
         else if (option.isNotEmpty()) put("option_key", option)
         else put("text", text)
     }
     /** The option that shows it is on its way. */
-    val mark: String get() = option.ifEmpty { options?.joinToString(",").orEmpty() }.ifEmpty { "text" }
+    val mark: String get() = hand?.let { "hand:" + it.value } ?: option.ifEmpty { options?.joinToString(",").orEmpty() }.ifEmpty { "text" }
 }
 
 /** [text]: what to say to the person when it did not work. [moment]: from when a choice counts. [rid]: the number words were sent under. */
-data class DeskOutcome(val ok: Boolean, val text: String = "", val reason: String = "", val moment: String = "", val rid: String = "")
+data class DeskOutcome(val ok: Boolean, val text: String = "", val reason: String = "", val moment: String = "", val rid: String = "", val permission: DeskPermission? = null)
 
 /**
  * The one connection to what is going on on the computer (GET /api/desk/feed), held while the app is in front, and what is
@@ -67,6 +83,8 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
     private var number = 0
     /** One reply keeps one number: a second tap after a lost answer is the same answer, not a second one. */
     private val requests = LinkedHashMap<String, String>()
+    private data class Check(val key: String, val pending: String, val before: String?, val hand: DeskHand)
+    private val checking = mutableMapOf<String, Check>()
     private var binding = 0
     private val queueActions = mutableSetOf<Pair<String, String>>()
     private val settling = HashMap<String, MutableSet<Job>>()
@@ -101,7 +119,7 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
         if (place != this.place) {
             silence(); this.place = place; front = false; rows = FirstRows
             mutable.value = DeskState(device = device.orEmpty())
-            binding++; requests.clear(); queueActions.clear(); settling.clear(); asked.clear(); warmed.clear(); unsaid.clear()
+            binding++; requests.clear(); checking.clear(); queueActions.clear(); settling.clear(); asked.clear(); warmed.clear(); unsaid.clear()
         }
         val now = foreground && !device.isNullOrEmpty() && api != null
         if (now == front) return
@@ -153,10 +171,28 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
                 clicks = clicks.copy(halted = stops)
             }
             for ((key, rec) in book.live) if (s.book.live[key] !== rec) clicks = clicks.follow(rec, s.book.live[key])
-            s.copy(offered = true, late = false, down = if (frame.name == "snapshot") false else s.down, book = book, clicks = clicks)
+            val receipts = s.receipts.filter { (key, receipt) ->
+                val value = book.live[key]?.pick("permission")?.value
+                value != null && (value == receipt.permission.pick.value || value == s.book.live[key]?.pick("permission")?.value)
+            }
+            val uncertain = if (frame.name == "snapshot") emptyMap() else s.uncertainStops.filter { (key, turn) ->
+                book.live[key]?.let { it.turn == turn && it.active && !it.stopping && !it.stopUnconfirmed } == true
+            }
+            s.copy(receipts = receipts, uncertainStops = uncertain, offered = true, late = false, down = if (frame.name == "snapshot") false else s.down, book = book, clicks = clicks)
         }
         lateTimer?.cancel()
         if (frame.name == "beat") return
+        // Reconcile an ambiguous compound action from a fresh record. Never replay an approval automatically.
+        val fresh = state.value.book
+        for ((qid, check) in checking.toMap()) {
+            val rec = fresh.live[check.key]
+            if (frame.name != "snapshot" && rec === before.book.live[check.key]) continue
+            if (rec?.unverified == true || rec?.stopUnconfirmed == true) continue
+            val card = rec?.cards?.find { it.qid == qid && it.id == check.pending }
+            if (card?.hand != check.hand || rec?.pick("permission")?.value != check.before) verify(check.key)
+            checking.remove(qid)
+            clearSending(qid)
+        }
         watched()
         val old = state.value.book.past()
         if (frame.name == "snapshot" || old != pastNow) { pastNow = old; past(target, old) }
@@ -176,6 +212,15 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
         askChoices(key)
         tellQuietly("look", JSONObject().put("key", key))
     }
+    fun verify(key: String) {
+        if (!front || !state.value.on) return
+        val rec = state.value.record(key)
+        val body = JSONObject().put("key", key)
+        if (rec?.stopUnconfirmed == true) body.put("verify_stop", true).put("turn", rec.turn)
+        tellQuietly("look", body)
+        if (state.value.down || key in state.value.uncertainStops) connect()
+    }
+
     /** It ended while somebody was looking at it: that is seen, everywhere. */
     private fun watched() { state.value.open.takeIf { it.isNotEmpty() && front }?.let(::seen) }
     fun seen(key: String) {
@@ -201,10 +246,15 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
         if (qid in s.clicks.sending || qid in s.clicks.answered) return DeskOutcome(false)
         val rec = s.record(key)
         val card = rec?.cards?.firstOrNull { it.qid == qid } ?: return DeskOutcome(false, "这个问题已经处理过了")
-        if (rec.stopping || !front || s.down) return DeskOutcome(false, if (s.down) "和电脑断开了" else "")
+        if (rec.stopping || rec.stopUnconfirmed || rec.unverified || !front || s.down) return DeskOutcome(false, if (s.down) "和电脑断开了" else "")
         if (card.id.isBlank() || say.pendingId != null && say.pendingId != card.id)
             return DeskOutcome(false, "这张卡片已经变了，请看最新的再答", "pending_changed")
         if (!card.answerable && !(say.option == "skip" && card.skip.isNotBlank())) return DeskOutcome(false, "请在电脑上回答")
+        val before = s.book.live[key]?.pick("permission")?.value
+        val hand = say.hand
+        if (hand != null && (hand != card.hand || card.kind != "approval" || say.pendingId != card.id ||
+                hand.confirm && !say.confirmed || rec.unverified || rec.stopUnconfirmed || hand.value == before ||
+                s.clicks.picked[key]?.containsKey("permission") == true)) return DeskOutcome(false)
         val owner = binding
         val body = say.into(JSONObject().put("key", key).put("qid", qid).put("pending_id", card.id))
         // Keep only a fingerprint for retries. A new version, even with the same numbered buttons, is a new decision.
@@ -213,24 +263,56 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
         if (requests.size > 128) requests.remove(requests.keys.first())
         mutable.update { it.copy(clicks = it.clicks.copy(sending = it.clicks.sending + (qid to say.mark))) }
         val reply = try { post("answer", body.put("request_id", request), s.device) }
-        finally { if (binding == owner) mutable.update { it.copy(clicks = it.clicks.copy(sending = it.clicks.sending - qid)) } }
+        catch (e: CancellationException) { if (binding == owner) clearSending(qid); throw e }
         if (binding != owner) return DeskOutcome(false)
         val current = state.value.book.live[key]?.cards?.firstOrNull { it.qid == qid }
         val same = current?.id == card.id && state.value.book.run == s.book.run
+        if (same && hand != null && (reply == null || reply.status in setOf(502, 503, 504))) {
+            checking[qid] = Check(key, card.id, before, hand)
+            if (front) connect()
+            return DeskOutcome(false, reason = "offline")
+        }
+        clearSending(qid)
+        val permission = reply?.permission()?.takeIf { it.pick.value == hand?.value && s.book.run == state.value.book.run }
+        if (permission != null && state.value.clicks.picked[key]?.containsKey("permission") != true) {
+            val live = state.value.book.live[key]?.pick("permission")?.value
+            if (live == before || live == permission.pick.value) {
+                val receipt = DeskReceipt(request, key, permission)
+                mutable.update { it.copy(receipts = it.receipts + (key to receipt)) }
+                scope.launch {
+                    delay(5000)
+                    mutable.update { if (it.receipts[key] == receipt) it.copy(receipts = it.receipts - key) else it }
+                }
+            }
+        }
+        if (reply?.reason == "busy") return DeskOutcome(false, reason = "busy")
+        if (reply != null && hand != null) requests.remove(fingerprint)
         if (reply != null && (reply.ok || reply.reason == "pending_gone")) {
             requests.remove(fingerprint)
             if (same && !(reply.ok && say.option.startsWith("nav:"))) away(qid)
-            return DeskOutcome(reply.ok, if (reply.ok) reply.data.string("text") else reply.words.ifBlank { "这个问题已经处理过了" }, reply.reason)
+            return DeskOutcome(reply.ok, if (reply.ok) reply.data.string("text") else if (card.kind == "approval") "" else reply.words.ifBlank { "这个问题已经处理过了" }, reply.reason, permission = permission)
         }
         if (same && reply?.reason == "pending_changed") {
             val fresh = reply.data.optJSONObject("card")?.let(::parseDeskCard)
-            if (fresh != null && fresh.qid == qid && fresh.id.isNotBlank()) mutable.update { now ->
+            if (fresh != null && fresh.qid.isNotBlank() && fresh.id.isNotBlank() && (fresh.qid == qid || state.value.book.live[key]?.cards?.none { it.qid == fresh.qid } == true)) mutable.update { now ->
                 val live = now.book.live[key] ?: return@update now
                 val cards = live.cards.map { if (it.qid == qid && it.id == card.id) fresh else it }
                 now.copy(book = now.book.copy(live = now.book.live + (key to live.copy(cards = cards))))
             }
         }
-        return DeskOutcome(false, reply?.words?.ifBlank { null } ?: "没收到回执，再点一次确认", reply?.reason ?: "offline")
+        return DeskOutcome(false, reply?.words?.ifBlank { null } ?: "没收到回执，再点一次确认", reply?.reason ?: "offline", permission = permission)
+    }
+    private fun clearSending(qid: String) {
+        mutable.update { it.copy(clicks = it.clicks.copy(sending = it.clicks.sending - qid)) }
+    }
+    suspend fun undo(receipt: DeskReceipt): DeskOutcome {
+        val key = receipt.key
+        val was = receipt.permission.was
+        val s = state.value
+        if (!front || s.down || was.isBlank() || s.receipts[key] != receipt ||
+            s.record(key)?.pick("permission")?.value != receipt.permission.pick.value) return DeskOutcome(false)
+        val label = s.choices(key)?.permissions?.find { it.value == was }?.label ?: was
+        return set(key, mapOf("permission" to DeskPick(was, label))).await()
     }
     private fun away(qid: String) {
         val mine = ++number
@@ -243,7 +325,8 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
      * several quick taps the last one counts. It is carried out in this order; a message waits for it ([settled]).
      */
     fun set(key: String, choice: Map<String, DeskPick>, confirmed: Boolean = false): Deferred<DeskOutcome> {
-        val mine = ++number; val target = device
+        val mine = ++number; val target = device; val owner = binding
+        if ("permission" in choice) mutable.update { it.copy(receipts = it.receipts - key) }
         mutable.update { s -> s.copy(clicks = s.clicks.copy(picked = s.clicks.picked + (key to s.clicks.picked[key].orEmpty() + choice.mapValues { DeskClicks.Picked(it.value.value, it.value.label, mine) }))) }
         fun drop() = mutable.update { s ->
             val left = s.clicks.picked[key].orEmpty().filterNot { (what, p) -> what in choice && p.number == mine }
@@ -252,11 +335,13 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
         val before = settling[key]?.toList().orEmpty()
         val job = scope.async {
             before.joinAll()          // one after the other: two of them on the way at once could arrive the wrong way round
+            if (binding != owner) return@async DeskOutcome(false)
             val now = state.value.clicks.picked[key].orEmpty()
             if (before.isNotEmpty() && choice.keys.all { (now[it]?.number ?: 0) > mine }) return@async DeskOutcome(true)      // chosen again meanwhile
             val body = JSONObject().put("key", key); choice.forEach { (what, pick) -> body.put(what, pick.value) }
             if (confirmed) body.put("confirmed", true)
             val reply = post("set", body, target)
+            if (binding != owner) return@async DeskOutcome(false)
             if (reply?.ok == true) {
                 // Taken: the record says so with the next push; until it is here the tap stands.
                 scope.launch { delay(HoldSetMs); drop() }
@@ -277,12 +362,14 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
         val s = state.value
         val rec = s.record(key) ?: return DeskOutcome(false)
         if (!front || s.down) return DeskOutcome(false, "和电脑断开了")
-        if (!rec.works || !rec.canStop || rec.stopping || expectedTurn != null && rec.turn != expectedTurn) return DeskOutcome(false)
+        if (rec.unverified || rec.stopUnconfirmed || !rec.works || !rec.canStop || rec.stopping || expectedTurn != null && rec.turn != expectedTurn) return DeskOutcome(false)
         val owner = binding
         val mine = ++number
         fun back() = mutable.update { if (it.clicks.halted[key] == mine) it.copy(clicks = it.clicks.copy(halted = it.clicks.halted - key)) else it }
         mutable.update { it.copy(clicks = it.clicks.copy(halted = it.clicks.halted + (key to mine))) }
-        val reply = try { post("stop", JSONObject().put("key", key), s.device) }
+        val reply = try { post("stop", JSONObject().put("key", key).apply {
+            if (rec.supportsTurnStop) put("turn", rec.turn)
+        }, s.device) }
         catch (e: CancellationException) { back(); throw e }
         if (owner != binding) return DeskOutcome(false)
         if (reply?.ok == true) {
@@ -290,6 +377,11 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
             return DeskOutcome(true, moment = reply.data.string("how"))
         }
         back()
+        if ((reply == null || reply.status in setOf(502, 503, 504)) &&
+            state.value.book.live[key]?.let { it.turn == rec.turn && it.active && !it.stopping } == true) {
+            mutable.update { it.copy(uncertainStops = it.uncertainStops + (key to rec.turn)) }
+            if (front) connect()
+        }
         return DeskOutcome(false, if (reply == null) "和电脑断开了，停止结果待确认" else reply.words.ifBlank { "没停下来，再点一次试试" }, reply?.reason ?: "offline")
     }
     /** Words the assistant has not taken in: give them to it now, or take them back. Left-over ones are sent by the computer itself. */
@@ -333,6 +425,16 @@ class DeskLink(private val scope: CoroutineScope, private val wall: () -> Long =
     }
     /** All conversations of a row, the newest first (a row itself carries at most eight). null: not to be had. */
     suspend fun thing(id: String): List<DeskItem>? = ask("thing", mapOf("id" to id))?.takeIf { it.ok }?.data?.rows("items") { it }?.mapNotNull(::parseDeskItem)
+
+    /** Search the full desktop index for older titles and models, even when their row is not loaded. */
+    internal suspend fun searchIndex(query: String): List<Chat> {
+        val term = query.trim().take(200)
+        if (term.isEmpty()) return emptyList()
+        val owner = binding
+        val reply = ask("find", mapOf("q" to term, "limit" to "100")) ?: return emptyList()
+        if (!reply.ok || owner != binding) return emptyList()
+        return parseIndexMatches(reply.data, term)
+    }
 
     companion object {
         const val FirstRows = 40; const val MoreRows = 40

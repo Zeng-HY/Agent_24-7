@@ -13,6 +13,10 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -119,11 +123,18 @@ import java.util.Locale
 private val ReadingWidth = 820.dp
 
 /**
- * The conversation page (spec 4.3). Messages scroll under the glass title bar and, since 0.4, under the glass input
- * card; the question and approval cards of all three sources sit in the timeline (user decision, differs from the web).
+ * Messages scroll under the title bar and composer. Simple live cards dock at the bottom.
+ * Long forms and older computers keep their timeline interactions.
  */
 @Composable
-fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
+fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?, directory: () -> Unit = {}) {
+    val theme = LocalTeleply.current
+    val palette = remember(theme) { readingPalette(theme) }
+    CompositionLocalProvider(LocalTeleply provides palette) { ReadingPage(s, vm, onBack, directory) }
+}
+
+@Composable
+private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?, directory: () -> Unit) {
     val p = LocalTeleply.current
     val density = LocalDensity.current
     val chatState = vm.composer.state.collectAsStateWithLifecycle()
@@ -313,11 +324,34 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     val drop = attachDropModifier(vm, openKey) { dropping = it }
     val running = rec?.works ?: chat.control.running
     val asking = cards.isNotEmpty()
-    // The steps under way: read above the end of the page they do not close when the assistant is through with them.
-    val under = if (running) rows.lastOrNull { it.lastGroup }?.groupKey.orEmpty() else ""
-    SideEffect { if (under.isNotEmpty()) folds.reading(under, restored && !reading.following) }
+    val progress = remember(s.messages, s.newer, running, asking, rec, rows) {
+        publicProgress(s.messages, rec, running && !asking && !s.newer)
+    }
+    // Activity is opt-in. Scrolling through older answers must not open the running log.
     val halves = remember(key) { HashMap<String, DeskHalf>() }
     var standing by remember(key) { mutableStateOf("") }
+    fun answerCard(record: DeskRecord, card: DeskCard, say: DeskSay) {
+        vm.onDesk {
+            val now = vm.state.value
+            if (openKey == null || vm.openKey(now) != openKey || s.visit != now.visit || now.expired ||
+                state.value.recordOf(openKey)?.key != record.key) DeskOutcome(false)
+            else answer(record.key, card.qid, say)
+        }
+    }
+    val voice = rememberPcVoice(vm)
+    val pinned = rec?.takeIf { !voice.active && (it.supportsTurnStop || it.cards.any { c -> c.hand != null }) && !it.stopping && !it.unverified && !it.stopUnconfirmed }
+        ?.cards?.let { all -> all.find { it.qid == standing } ?: all.firstOrNull() }
+        ?.takeIf { it.kind in setOf("approval", "question") && it.answerable && it.questions.singleOrNull()?.let { q ->
+            !q.multi && !q.freeText && !q.secret && q.options.isNotEmpty()
+        } == true }
+    val editable = s.catalog.capsAt(s.app, raw).sendModes.isNotEmpty()
+    val deskFeed = vm.desk.state.collectAsStateWithLifecycle()
+    val threadLayout by remember(deskFeed) {
+        derivedStateOf { deskFeed.value.book.order.firstOrNull()?.startsWith("thread:") == true }
+    }
+    ReadingFrame(s, vm, rec, sheets, editable, actions = {
+        ChatHeaderActions(s, vm, chat, raw, sheets, showMenu = threadLayout || rec != null, showContext = true)
+    }) {
     GlassScreen(
         Modifier.fillMaxSize().background(p.page).then(drop),
         topEdge = barHeight + 12.dp,
@@ -326,7 +360,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
             LazyColumn(
                 Modifier.fillMaxSize().testTag("messages"),
                 state = list,
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = barHeight + 4.dp, bottom = inputHeight + 16.dp),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = barHeight + 4.dp, bottom = inputHeight + 16.dp),
             ) {
                 item(key = "history-tools") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -357,21 +391,28 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     if (message.id != shownAbove) Reading { TimelineItem(message, row, busy, working, waiting, approving, itsPlan, sent, vm, folds, sheets, live, made) }
                 }
                 itemsIndexed(results, key = { _, target -> "made:${target.item.key}:${target.file.n}" }) { _, target ->
-                    Reading { GoldFileCard(target, vm) }
+                    Reading { GoldFileCard(target, vm, workspace.resolvingFile == target.file.path) }
                 }
                 item(key = "interactions") {
                     Reading {
                         Column(Modifier.fillMaxWidth().padding(top = if (cards.isEmpty()) 0.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            progress.visible(rows, folds)?.let { index ->
+                                val note = s.messages[index]
+                                Text(note.text, style = MaterialTheme.typography.bodyLarge, color = p.text,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("process-progress"))
+                                if (note.truncated) PillButton(expandLabel(note), { vm.expand(note) }, enabled = !s.busy,
+                                    style = PillStyle.Text, minHeight = 48.dp)
+                            }
                             if (rec == null) InlineCards(s.app, s.catalog, raw, saved, vm, workspace)
                             else {
                                 if (s.catalog.cardLayout(s.app) == "codex.v1") CodexCards(remember(raw) { answeredOnly(raw) }, saved, vm, workspace)
                                 // The one on the screen stays while it stands, whatever else is asked meanwhile.
                                 val card = rec.cards.firstOrNull { it.qid == standing } ?: rec.cards.firstOrNull()
                                 SideEffect { standing = card?.qid.orEmpty() }
-                                if (card != null) key(card.qid) {
+                                if (card != null && pinned == null) key(card.qid) {
                                     val told = remember(card.id, s.messages) { card.kind == "plan_choice" && saidAlready(card.detail, s.messages) }
                                     DeskCardView(if (told) card.copy(detail = "") else card, rec.cards.size - 1, s.catalog.name(s.app), halves.getOrPut(card.qid) { DeskHalf(card) },
-                                        { say -> vm.onDesk { answer(rec.key, card.qid, say) } }, vm.workspace::openOnComputer)
+                                        { say -> answerCard(rec, card, say) }, vm.workspace::openOnComputer)
                                 }
                             }
                         }
@@ -387,7 +428,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
         },
         overlay = {
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
-                ChatTopBar(s, vm, chat, raw, onBack, sheets, rec)
+                ChatTopBar(s, vm, chat, raw, onBack, directory, sheets, rec, threadLayout)
                 s.chat?.takeIf { it.parent.isNotBlank() && branchLabel(it.kind).isNotEmpty() }?.let { branch ->
                     CardRow("${branchLabel(branch.kind)} · 来自「${branch.parentTitle.ifBlank { branch.parent }}」›", {
                         vm.open(Chat(branch.parent, branch.parentTitle, app = branch.parentApp.ifBlank { s.app }))
@@ -413,13 +454,22 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     val info = list.layoutInfo; val end = info.viewportEndOffset - info.afterContentPadding
                     info.visibleItemsInfo.any { it.key == "interactions" && it.offset + it.size / 2 < end && it.offset + it.size > info.viewportStartOffset }
                 } }
-                InputArea(s, vm, chat, workspace, raw, cards, rec, askSeen) {
+                if (rec != null && pinned != null) {
+                    val limit = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.54f).dp
+                    Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).imePadding()
+                        .padding(horizontal = 8.dp, vertical = 8.dp).heightIn(max = limit).verticalScroll(rememberScrollState())) {
+                        DeskAbove(rec, s, vm, chat, raw, seen = true, onAsk = {})
+                        DeskCardView(pinned, rec.cards.size - 1, s.catalog.name(s.app), halves.getOrPut(pinned.qid) { DeskHalf(pinned) },
+                            { say -> answerCard(rec, pinned, say) }, vm.workspace::openOnComputer)
+                    }
+                } else InputArea(s, vm, chat, workspace, raw, cards, rec, askSeen, voice, hideStep = progress.replacesStep) {
                     scope.launch { list.animateScrollToItem(s.messages.size + lead + results.size) }
                 }
             }
             if (dropping) AttachDropHint()
         },
     )
+    }
     ChatSheetsHost(s, vm, chat, raw, sheets)
 }
 
@@ -471,6 +521,7 @@ private fun Reading(content: @Composable () -> Unit) {
 /** Sheets and pages the conversation page can open. */
 @Stable
 class ChatSheets(val canSideChat: () -> Boolean = { false }, val onSideChat: (String) -> Unit = {}) {
+    var details by mutableStateOf(false)
     var fork by mutableStateOf(false)
     var branches by mutableStateOf(false)
     var search by mutableStateOf(false)
@@ -487,55 +538,88 @@ class ChatSheets(val canSideChat: () -> Boolean = { false }, val onSideChat: (St
 // Title bar
 
 @Composable
-private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, onBack: (() -> Unit)?, sheets: ChatSheets, rec: DeskRecord? = null) {
+private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, onBack: (() -> Unit)?, directory: () -> Unit, sheets: ChatSheets, rec: DeskRecord?, threadLayout: Boolean) {
     val p = LocalTeleply.current
-    val menus = LocalMenuHost.current
-    val more = remember { MenuAnchor() }
-    val runtime = runtimeOf(s, raw)
-    val percent = runtime?.takeIf { it.string("context_state") == "available" && it.has("percent") }?.optDouble("percent")?.let { Math.round(it).toInt() }
-    val meta = listOf(s.chat?.folder.orEmpty().ifBlank { JSONObject(s.runtime.ifBlank { "{}" }).string("folder") }, sourceName(s.app, s.catalog)).filter { it.isNotBlank() }.joinToString(" · ")
+    val dismiss = rememberDismissInput()
+    val provisional = isNewPage(s.chat)
+    val title = rec?.title?.ifBlank { null } ?: s.chat?.title ?: readingLabel("对话", "Conversation")
+    val details = readingLabel("对话详情", "Conversation details")
+    val compacting = isCompacting(raw)
     Row(
         Modifier.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) TeleplyIconButton(TeleplyIcons.Back, "返回", onBack)
-        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-            Text(rec?.title?.ifBlank { null } ?: s.chat?.title ?: "对话", style = MaterialTheme.typography.chatTitle, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        if (onBack != null) {
+            // A legacy filtered list still needs a direct Back action. Keep the directory
+            // available on older machines without a live desk feed as well as modern threads.
+            if (threadLayout || rec == null) HomeButton(TeleplyIcons.Menu, homeText("打开导航", "Open directory"), Modifier.homeGlass(), click = directory)
+            if (!threadLayout) TeleplyIconButton(TeleplyIcons.Back, "返回", onBack, style = IconButtonStyle.Plain)
         }
-        // A new conversation's page has nothing to stop and no menu yet (web .new-provisional).
-        if (isNewPage(s.chat)) return@Row
+        val action = if (provisional) Modifier else Modifier.testTag("reading-details-open")
+            .clickable(role = Role.Button, onClickLabel = details) { dismiss(); sheets.details = true }
+        Row(Modifier.weight(1f).then(action).heightIn(min = 48.dp).padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            HomeLogo(s.app, 20.dp)
+            androidx.compose.foundation.text.BasicText(title,
+                Modifier.weight(1f, fill = false).semantics { heading() },
+                style = MaterialTheme.typography.chatTitle.copy(color = p.text, lineHeight = 20.sp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                    minFontSize = 14.sp, maxFontSize = 17.sp, stepSize = .5.sp))
+            if (!provisional) Icon(TeleplyIcons.ChevronDown, null, Modifier.size(15.dp), p.muted)
+        }
+        if (!provisional && !threadLayout && rec == null) {
+            ChatHeaderActions(s, vm, chat, raw, sheets, showMenu = true, showContext = false)
+        }
+        NewConversationButton(s, vm, Modifier.homeGlass())
+    }
+    // Keep the legacy stop target away from navigation, including at large font scales.
+    if (!provisional && rec == null) {
         val stopToken = raw.string("stop_token")
         val layout = s.catalog.cardLayout(s.app)
         val usesDesktopStop = layout == "claude.v1"
-        val compacting = isCompacting(raw)
         // 此刻能力（第二批设计 A1）：钩子没信任、助手没运行时不显示停止；Codex 停止只按本轮 turn_id 发，压缩中不可停。
         val canStop = s.catalog.capsAt(s.app, raw).stop && chat.control.running &&
             (!usesDesktopStop || stopToken.isNotBlank()) &&
             (layout != "codex.v1" || (chat.control.turn.isNotBlank() && !compacting))
-        if (canStop && rec == null) {          // with the computer's own record, 停下 is on the card of the running turn
+        if (canStop) {          // with the computer's own record, 停下 is on the card of the running turn
             val activeTurn = chat.control.turn
             StopPill("停止这一轮", enabled = chat.control.available && !chat.submitting, disabledReason = "暂时不能控制这个来源") {
                 if (usesDesktopStop) vm.workspace.action("claude/choose", JSONObject().put("token", stopToken), local = claudePress("stop"))
                 else vm.composer.stop(activeTurn)
             }
-            Spacer(Modifier.width(8.dp))
-        }
-        // 会话状态 opens from the capsule like a menu (spec 0.4 §4.3), from the ring or from the ⋯ menu.
-        val runtimePanel = { MenuRequest(more.bounds, MenuPlacement.BelowEnd, "会话状态", width = 300.dp) { RuntimePanel(vm, sheets) } }
-        CapsuleToolbar(Modifier.menuAnchor(more)) {
-            if (percent != null || compacting) ContextRing(percent, { menus?.show(runtimePanel()) }, compacting = compacting)
-            TeleplyIconButton(TeleplyIcons.More, "对话菜单", {
-                menus?.show(MenuRequest(more.bounds, MenuPlacement.BelowEnd, "对话菜单") { ChatMenu(s, vm, chat, sheets) { menus.showAfter(runtimePanel()) } })
-            }, style = IconButtonStyle.Plain)
         }
     }
 }
 
 @Composable
+private fun ChatHeaderActions(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject,
+                              sheets: ChatSheets, showMenu: Boolean, showContext: Boolean) {
+    val menus = LocalMenuHost.current
+    val more = remember { MenuAnchor() }
+    val runtime = runtimeOf(s, raw)
+    val percent = runtime?.takeIf { it.string("context_state") == "available" && it.has("percent") }?.optDouble("percent")?.let { Math.round(it).toInt() }
+    val compacting = isCompacting(raw)
+    val runtimePanel = { MenuRequest(more.bounds, MenuPlacement.BelowEnd, "会话状态", width = 300.dp) { RuntimePanel(vm, sheets) } }
+    Row(Modifier.menuAnchor(more), verticalAlignment = Alignment.CenterVertically) {
+        if (showContext && (percent != null || compacting)) {
+            ContextRing(percent, { menus?.show(runtimePanel()) }, compacting = compacting)
+        }
+        if (showMenu) TeleplyIconButton(TeleplyIcons.More, "对话菜单", {
+            menus?.show(MenuRequest(more.bounds, MenuPlacement.BelowEnd, "对话菜单") {
+                ChatMenu(s, vm, chat, sheets) { menus.showAfter(runtimePanel()) }
+            })
+        }, style = IconButtonStyle.Plain)
+    }
+}
+
+@Composable
 private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, sheets: ChatSheets, onRuntime: () -> Unit) {
+    if (!sheets.details && vm.desk.state.value.recordOf(vm.openKey(s)) != null)
+        MenuRow(readingLabel("对话详情", "Conversation details"), { sheets.details = true }, icon = TeleplyIcons.Text)
     val unconfirmed = chat.submissions.count { it.label in listOf("提交中", "送达状态待确认") }
     if (s.catalog.can(s.app) { it.open }) MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
     if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
@@ -602,14 +686,14 @@ fun runtimeOf(s: ReaderState, raw: JSONObject): JSONObject? {
 /** What a program put into the conversation, not the person: a background command is through, a helper has reported (chats.py machine_note). */
 internal fun isNote(m: Message) = m.role == "event" && "\"note\"" in m.details && runCatching { JSONObject(m.details).optBoolean("note") }.getOrDefault(false)
 /** What stands in the one line about how it got there, until that is unfolded. */
-private fun isProcess(m: Message) = m.role == "tool" || isNote(m) || m.role == "assistant" && m.phase in setOf("commentary", "thinking") && !m.kind.contains("question") && !m.kind.contains("approval")
+private fun isProcess(m: Message) = processReceipt(m) || m.role == "tool" || isNote(m) || m.role == "assistant" && m.phase in setOf("commentary", "thinking") && !m.kind.contains("question") && !m.kind.contains("approval")
 
 /**
  * What a timeline row takes from the rows around it, worked out once per page ([timelineRows]) instead of by each row
  * on every redraw: the role before it, and for a process step its run of steps ([groupKey] the run's fold, [first]
  * carries the header, [steps] in all, without the lines of [isNote]) and whether the run is the last thing after the latest message of yours.
  */
-data class TimelineRow(val previousRole: String = "", val groupKey: String = "", val first: Boolean = false, val steps: Int = 0, val lastGroup: Boolean = false)
+data class TimelineRow(val previousRole: String = "", val groupKey: String = "", val first: Boolean = false, val steps: Int = 0, val lastGroup: Boolean = false, val failed: Boolean = false)
 
 /** [runs]: step → the name its run was first seen with (StepFolds). */
 fun timelineRows(messages: List<Message>, runs: Map<String, String> = emptyMap()): List<TimelineRow> {
@@ -626,8 +710,10 @@ fun timelineRows(messages: List<Message>, runs: Map<String, String> = emptyMap()
         while (end < messages.lastIndex && isProcess(messages[end + 1])) end++
         val last = start > lastUser && quietAfter[end]
         val run = (start..end).firstNotNullOfOrNull { i -> runs[messages[i].id] ?: messages[i].aliases.firstNotNullOfOrNull(runs::get) } ?: messages[start].id
-        val steps = (start..end).count { !isNote(messages[it]) }
-        for (i in start..end) rows += TimelineRow(messages.getOrNull(i - 1)?.role.orEmpty(), run, i == start, steps, last)
+        val visible = (start..end).filterNot { processReceipt(messages[it]) }
+        val steps = visible.count { !isNote(messages[it]) }
+        val failed = visible.any { messages[it].status == "failed" }
+        for (i in start..end) rows += TimelineRow(messages.getOrNull(i - 1)?.role.orEmpty(), run, i == visible.firstOrNull(), steps, last, failed)
         start = end + 1
     }
     return rows
@@ -662,28 +748,30 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, work
         message.role == "task" -> TaskCard(message, live.raw.value, vm, live.workspace.value)
         message.role == "subagent" -> SubagentCard(message)
         plan != null -> CodexPlanCard(plan, live.chat.value, vm, live.workspace.value)
+        processReceipt(message) -> Unit
         isProcess(message) -> {
             // A run of process steps shares one fold; the first step carries the header.
             val groupKey = row.groupKey
-            // Running groups start open, finished ones folded; the reader's own choice wins (design language §8).
-            val open = folds.open(groupKey, working)
+            val open = folds.open(groupKey, working = false)
             Column(Modifier.fillMaxWidth().padding(top = if (row.first) 16.dp else 0.dp)) {
                 if (row.first) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { folds.turn(groupKey, !open) }
+                        Modifier.testTag("process-summary").clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { folds.turn(groupKey, !open) }
                             .semantics { stateDescription = if (open) "已展开" else "已收起" }
-                            .heightIn(min = 36.dp).padding(end = 8.dp),
+                            .heightIn(min = 48.dp).padding(end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(if (open) TeleplyIcons.ChevronDown else TeleplyIcons.ChevronRight, contentDescription = null, tint = p.muted, modifier = Modifier.size(16.dp))
+                        Icon(TeleplyIcons.Clock, contentDescription = null, tint = p.muted, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text((if (approving) "需要你批准" else if (waiting) "需要你回答" else if (working) "正在处理" else "处理过程") + if (row.steps > 0) " · ${row.steps} 步" else "", style = MaterialTheme.typography.process, color = if (waiting) p.askGo else p.muted)
+                        Text((if (approving) "需要你批准" else if (waiting) "需要你回答" else if (working) "正在处理" else "处理过程") + if (row.steps > 0) " · ${row.steps} 步" else "", style = MaterialTheme.typography.process, color = if (waiting) p.askGo else p.muted, modifier = Modifier.weight(1f, fill = false))
+                        if (row.failed) Icon(TeleplyIcons.Warning, readingLabel("失败", "Failed"), tint = p.error, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                        Icon(if (open) TeleplyIcons.ChevronDown else TeleplyIcons.ChevronRight, null, tint = p.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
                     }
                 }
                 if (open) {
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                        Box(Modifier.padding(start = 7.dp).width(3.dp).fillMaxHeight().background(p.line))
-                        Column(Modifier.weight(1f).padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) { ProcessStep(message, vm) }
+                        Box(Modifier.padding(start = 7.dp).width(1.dp).fillMaxHeight().background(p.line))
+                        Column(Modifier.weight(1f).padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) { ProcessStep(message, vm, busy) }
                     }
                 }
             }
@@ -705,27 +793,47 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, work
 }
 
 @Composable
-private fun ProcessStep(message: Message, vm: ReaderViewModel) {
+private fun ProcessStep(message: Message, vm: ReaderViewModel, busy: Boolean) {
     val p = LocalTeleply.current
-    if (message.role == "tool") {
-        val details = remember(message.details) { runCatching { JSONObject(message.details) }.getOrDefault(JSONObject()) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val mark = when (message.status) { "running" -> "◌"; "no_matches" -> "∅"; "completed" -> "✓"; else -> "·" }
-            Text("$mark " + details.string("title").ifBlank { message.text }, style = MaterialTheme.typography.process, color = p.text.copy(alpha = 0.85f), modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (message.status == "failed") Text("失败", style = MaterialTheme.typography.bodySmall, color = p.error, modifier = Modifier.padding(start = 8.dp))
+    val details = remember(message.details) { runCatching { JSONObject(message.details) }.getOrDefault(JSONObject()) }
+    val time = remember(message.details) { writtenAt(message)?.let { processTime((it * 1000).toLong()) } }
+    val tool = message.role == "tool"
+    val title = if (tool) details.string("title").ifBlank { message.text } else message.text
+    val failed = message.status == "failed"
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+        if (tool) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            when (message.status) {
+                "running" -> CurrentStepMark()
+                "completed" -> Icon(TeleplyIcons.Check, readingLabel("做完了", "Done"), Modifier.size(15.dp), tint = p.muted)
+                "failed" -> Icon(TeleplyIcons.Close, null, Modifier.size(16.dp), tint = p.error)
+                "no_matches" -> Text("∅", color = p.muted)
+                else -> Box(Modifier.size(6.dp).background(p.muted, CircleShape))
+            }
         }
-        details.rows("changes") { it }.forEach { change ->
-            val ref = change.string("ref")
-            Text(
-                "本轮差异：${change.string("path")}",
-                style = MaterialTheme.typography.process,
-                color = if (ref.isNotBlank()) p.accent else p.muted,
-                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).then(if (ref.isNotBlank()) Modifier.clickable { vm.workspace.diff(ref) } else Modifier).padding(vertical = 4.dp),
-            )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.process, color = if (failed) p.error else if (tool) p.text else p.muted)
+            if (tool && message.text.isNotBlank() && message.text != title) {
+                Text(message.text, style = MaterialTheme.typography.process, color = p.muted)
+            }
         }
-    } else {
-        Text(message.text, style = MaterialTheme.typography.process, color = p.muted)
+        if (failed) Text(readingLabel("失败", "Failed"), style = MaterialTheme.typography.note, color = p.error)
+        else if (time != null) Text(time, style = MaterialTheme.typography.note, color = p.muted)
     }
+    details.rows("changes") { it }.forEach { change ->
+        val ref = change.string("ref")
+        Text(
+            readingLabel("本轮差异：", "Changes: ") + change.string("path"),
+            style = MaterialTheme.typography.process,
+            color = if (ref.isNotBlank()) p.accent else p.muted,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).then(if (ref.isNotBlank()) Modifier.clickable(role = Role.Button) {
+                vm.workspace.diff(ref)
+            }.heightIn(min = 48.dp) else Modifier).padding(vertical = 8.dp),
+        )
+    }
+    if (!message.files.isNullOrEmpty()) PillButton(readingLabel("查看成果文件", "View files"), {
+        vm.workspace.panel("files"); vm.workspace.refresh("files", message.id)
+    }, style = PillStyle.Text, minHeight = 48.dp)
+    if (message.truncated) PillButton(expandLabel(message), { vm.expand(message) }, enabled = !busy, style = PillStyle.Text, minHeight = 48.dp)
 }
 
 /** Long-press position in root coordinates, for menus that open at the finger. */
@@ -768,7 +876,7 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
             ) {
                 CompositionLocalProvider(LocalContentColor provides p.onBubble) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (words.isNotBlank()) Markdown(words, linkColor = if (p.dark) p.accent else Color.White, codeBackground = if (p.dark) p.codeFill else Color.White.copy(alpha = 0.18f))
+                        if (words.isNotBlank()) Markdown(words, linkColor = p.onBubble, codeBackground = p.onBubble.copy(alpha = 0.08f))
                         if (pictures.isNotEmpty()) SentPictureGrid(pictures, load, if (menus != null) ({ openMenu(null) }) else null)
                         // A long message the page cut short: 展开全文 inside the bubble (web .bub.user .message-actions).
                         if (message != null && message.truncated && expand != null) BubbleButton(expandLabel(message), expand, enabled = !busy)
@@ -936,24 +1044,36 @@ private fun AnswerFileStrip(message: Message, made: List<DeskMade>) {
 
 @Composable
 private fun FileStripRow(file: FileRef) {
-    val p = LocalTeleply.current
     val uri = LocalUriHandler.current
     val opener = LocalAnswerPicture.current
     val mark = when (file.state) { "updated" -> " · 已更新"; "missing" -> " · 已删除"; else -> "" }
+    val detail = if (file.size > 0) fileSize(file.size) + mark else mark.removePrefix(" · ")
+    AnswerFileRow(file.name, detail, open = {
+        if (file.picture && opener != null) opener(file) else uri.openUri(itemLink(file))
+    }) {
+        if (file.picture) FileStripThumb(file) else FileTypeIcon(file.name, 30.dp)
+    }
+}
+
+/** Attachments and the result of the newest turn have one touch target and the same size. */
+@Composable
+internal fun AnswerFileRow(name: String, detail: String, modifier: Modifier = Modifier,
+                           loading: Boolean = false, open: () -> Unit, icon: @Composable () -> Unit) {
+    val p = LocalTeleply.current
+    val title = name.ifBlank { "文件" }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).background(p.panel)
-            .clickable(role = Role.Button) { if (file.picture && opener != null) opener(file) else uri.openUri(itemLink(file)) }
-            .semantics { contentDescription = "打开 ${file.name.ifBlank { "文件" }}" }.padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp)).background(p.panel)
+            .clickable(enabled = !loading, role = Role.Button, onClick = open)
+            .semantics { contentDescription = "打开 $title" }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-            if (file.picture) FileStripThumb(file)
-            else FileTypeIcon(file.name, 30.dp)
+            if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = p.muted, strokeWidth = 2.dp)
+            else icon()
         }
-        // The name whole, on as many lines as it needs: two files of a job often differ only in their last words.
         Column(Modifier.weight(1f)) {
-            Text(file.name.ifBlank { "文件" }, style = MaterialTheme.typography.bodyMedium, color = p.text)
-            if (file.size > 0 || mark.isNotBlank()) Text((if (file.size > 0) fileSize(file.size) else "") + (if (file.size > 0) mark else mark.removePrefix(" · ")), style = MaterialTheme.typography.labelSmall, color = p.muted)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = p.text)
+            if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.labelSmall, color = p.muted)
         }
     }
 }

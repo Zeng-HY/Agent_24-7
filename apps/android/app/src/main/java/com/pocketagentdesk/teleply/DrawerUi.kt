@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -62,23 +63,40 @@ fun WorkspaceDrawer(s: ReaderState, vm: ReaderViewModel, onClose: () -> Unit, wi
         folds = if (key in folds) folds - key else folds + key
         context.getSharedPreferences(FoldPrefs, Context.MODE_PRIVATE).edit().putStringSet("folds", folds).apply()
     }
+    val desk by vm.desk.state.collectAsState()
+    val modern = desk.on && desk.device == s.device?.id && desk.book.order.any { it.startsWith("thread:") }
+    var sources by remember(s.device?.id) { mutableStateOf(false) }
+    var panel by remember(s.scope, s.device?.id) { mutableStateOf("") }
+    val current = s.chat?.let { "${s.app}:${it.id}" }
     // Each opening plays the sources' arrival again (web lbrRowIn).
     var serial by remember { mutableIntStateOf(0) }
     LaunchedEffect(opening) { if (opening) serial++ }
     val tree = remember(s.tree) { runCatching { JSONObject(s.tree) }.getOrDefault(JSONObject()) }
+    val assistants = rememberAssistantOrder(s)
+    val treeApps = remember(tree) { tree.rows("apps") { it } }
+    val order = assistants.visible(treeApps.map { it.string("app") }, s.catalog.order)
+    val apps = remember(treeApps, order) { treeApps.sortedBy { order.indexOf(it.string("app")) } }
     Column(Modifier.width(width).fillMaxSize().testTag("sidebar").windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("电脑遥控", style = MaterialTheme.typography.sheetTitle, color = p.text, modifier = Modifier.weight(1f).semantics { heading() })
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { panel = "settings" },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(TeleplyIcons.Window, null, Modifier.size(20.dp), p.text)
+                Text(s.device?.label ?: homeText("我的电脑", "Computers"), Modifier.weight(1f, false).semantics { heading() },
+                    color = p.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(TeleplyIcons.ChevronDown, homeText("切换电脑", "Switch computer"), Modifier.size(16.dp), p.muted)
+            }
             TeleplyIconButton(TeleplyIcons.Close, "关闭导航", onClose)
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("sidebar-tree"), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
+        if (modern && !sources) {
+            HomeDirectory(s, desk, vm, current, opening, onClose, { sources = true }, Modifier.weight(1f))
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("sidebar-tree"), contentPadding = PaddingValues(start = 8.dp, bottom = 12.dp)) {
+            if (modern) item { PillButton(homeText("返回目录", "Directory"), { sources = false }, style = PillStyle.Text) }
             s.treeError?.let { error -> item(key = "error") { NoteBar(error, NoteTone.Error, Modifier.clip(TeleplyShape.Card), action = "重试", onAction = vm::retrySources) } }
-            val apps = tree.rows("apps") { it }
             if (apps.isEmpty() && s.treeError == null) item(key = "loading") { Text(if (s.device == null) "先选择一台电脑" else "读取中…", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(12.dp)) }
             apps.forEachIndexed { n, group ->
                 val app = group.string("app")
                 val appKey = "app:$app"
-                val appOpen = appKey !in folds
+                val appOpen = appKey !in folds || opening && app == s.app && current != null
                 item(key = appKey) {
                     Arrive(n + 1, serial, Modifier.drawerItem(this)) { TreeApp(app, group.string("name").ifBlank { sourceName(app, s.catalog) }, appOpen) { toggle(appKey) } }
                 }
@@ -88,7 +106,10 @@ fun WorkspaceDrawer(s: ReaderState, vm: ReaderViewModel, onClose: () -> Unit, wi
                     projects.forEach { project ->
                         // Sources start open, projects folded (web sidebar): a project is kept open once opened.
                         val key = "project:$app:${project.string("key")}"
-                        val open = "open:$key" in folds
+                        val selectedProject = opening && app == s.app && current != null && project.rows("items") { it }.any { row ->
+                            row.string("id") == s.chat?.id || row.rows("branches") { it.string("id") }.contains(s.chat?.id)
+                        }
+                        val open = "open:$key" in folds || selectedProject
                         val name = project.string("name")
                         val projectless = project.optBoolean("projectless")
                         item(key = key) {
@@ -106,12 +127,14 @@ fun WorkspaceDrawer(s: ReaderState, vm: ReaderViewModel, onClose: () -> Unit, wi
                                     val auto = chat.branches.any { (it.id == s.chat?.id && s.app == app) || it.status in setOf("running", "waiting") }
                                     var expanded by remember(auto) { mutableStateOf(auto) }
                                     Column(Modifier.drawerItem(this)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            TreeChat(chat, row.string("place"), chat.id == s.chat?.id && chat.app == s.app, Modifier.weight(1f)) { onClose(); vm.open(chat) }
+                                        val selected = chat.id == s.chat?.id && chat.app == s.app
+                                        Row(Modifier.fillMaxWidth().directorySelection(selected, p.page).padding(end = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            TreeChat(chat, row.string("place"), selected, Modifier.weight(1f)) { onClose(); vm.open(chat) }
                                             if (count > 0) PillButton(if (expanded) "▾ $count" else "▸ $count", { expanded = !expanded }, style = PillStyle.Text)
                                         }
                                         if (expanded) chat.branches.forEach { branch ->
-                                            TreeChat(branch, branch.step, branch.id == s.chat?.id && app == s.app, Modifier.padding(start = 16.dp), tag = branchLabel(branch.kind)) {
+                                            TreeChat(branch.copy(app = branch.app.ifBlank { app }), branch.step, branch.id == s.chat?.id && app == s.app, Modifier.padding(start = 16.dp).directorySelection(branch.id == s.chat?.id && app == s.app, p.page), tag = branchLabel(branch.kind)) {
                                                 onClose(); vm.open(branch.copy(app = branch.app.ifBlank { app }, parentTitle = chat.title))
                                             }
                                         }
@@ -133,19 +156,19 @@ fun WorkspaceDrawer(s: ReaderState, vm: ReaderViewModel, onClose: () -> Unit, wi
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val (dot, text) = when {
-                s.fixture -> p.amber to "示例模式，未连接电脑"
-                s.expired -> p.error to "登录已失效"
-                s.device == null -> p.muted to "没有选择电脑"
-                s.error != null -> p.amber to "${s.device.label} · 连接有问题"
-                else -> p.success to "${s.device.label} · 已连接"
+        InlineUsage(s, vm)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            HomeButton(TeleplyIcons.Archive, homeText("已归档对话", "Archived chats"), Modifier.homeGlass(), enabled = s.device != null) { panel = "archive" }
+            if (s.screen == Screen.Reading) {
+                HomeButton(TeleplyIcons.Text, homeText("返回首页", "Back to home")) { onClose(); vm.back() }
             }
-            Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
-            Spacer(Modifier.width(10.dp))
-            Text(text, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.weight(1f), maxLines = 2)
-            TeleplyIconButton(TeleplyIcons.Settings, "设置", { onClose(); vm.settings() })
+            Spacer(Modifier.weight(1f))
+            HomeButton(TeleplyIcons.Settings, homeText("设置", "Settings"), Modifier.homeGlass()) { panel = "settings" }
         }
+    }
+    when (panel) {
+        "archive" -> ArchivedSheet(vm) { panel = "" }
+        "settings" -> HomeQuick(s, vm, { panel = "" }) { onClose(); vm.settings() }
     }
 }
 
@@ -185,7 +208,7 @@ private fun TreeApp(app: String, name: String, open: Boolean, onToggle: () -> Un
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        SourceMark(app)
+        HomeLogo(app, 22.dp)
         Text(name, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Chevron(open)
     }
@@ -223,8 +246,8 @@ private fun TreeProject(name: String, projectless: Boolean, open: Boolean, modif
 private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modifier, tag: String = "", onClick: () -> Unit) {
     val p = LocalTeleply.current
     Box(
-        modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (current) p.selected else Color.Transparent)
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+            .semantics { this.selected = current }
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -235,12 +258,12 @@ private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modi
                     modifier = Modifier.background(p.selected, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp))
                 Spacer(Modifier.width(6.dp))
             }
-            Column(Modifier.weight(1f)) {
-                Text(chat.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = if (current) p.onSelected else p.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (place.isNotBlank()) Text(place, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            val ago = agoLabel(chat.updated)
-            if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"), color = p.muted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+            HomeLogo(chat.app, 17.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(chat.title, Modifier.weight(1f).semantics {
+                if (place.isNotBlank()) stateDescription = place
+            }, color = p.text, fontSize = 15.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -249,7 +272,7 @@ private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modi
 @Composable
 private fun StatusDot(running: Boolean, modifier: Modifier = Modifier) {
     val p = LocalTeleply.current
-    val color = if (running) p.success else p.amber
+    val color = if (running) HomeGold else p.text
     val still = rememberReducedMotion()
     Box(modifier.size(7.dp).semantics { contentDescription = if (running) "运行中" else "等待你处理" }, contentAlignment = Alignment.Center) {
         if (running && !still) {

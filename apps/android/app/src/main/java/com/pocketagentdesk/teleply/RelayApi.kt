@@ -29,7 +29,7 @@ internal const val FileUploadLimit = 64L * 1024 * 1024
 internal fun checkUploadSize(size: Long, image: Boolean, imageLimit: Long = 20L * 1024 * 1024) {
     require(size > 0) { "文件是空的" }
     require(size <= if (image) imageLimit else FileUploadLimit) {
-        if (image) "图片超过上传上限" else "单个文件最多 64 MB"
+        if (image) newLabel("图片超过上传上限", "Image exceeds the upload limit") else newLabel("单个文件最多 64 MiB", "Maximum 64 MiB per file")
     }
 }
 
@@ -59,6 +59,10 @@ interface ReadApi {
     suspend fun agents(device:String):List<AgentInfo>? = null
     suspend fun agentsWithFlags(device: String): AgentsAnswer? = agents(device)?.let { AgentsAnswer(it, false) }
     suspend fun detail(device:String,route:String,query:Map<String,String?> = emptyMap(),body:JSONObject?=null):JSONObject = error("当前服务不支持此功能")
+    suspend fun directoryUsage(device: String, agent: String): JSONObject {
+        val all = detail(device, "usage")
+        return all.optJSONObject("agents")?.optJSONObject(agent) ?: all.optJSONObject(agent) ?: JSONObject()
+    }
     suspend fun upload(device:String,chat:String,name:String,bytes:ByteArray,image:Boolean,draft:Boolean=false):JSONObject = error("上传不可用")
     suspend fun uploadStream(device:String,chat:String,name:String,size:Long,image:Boolean,draft:Boolean=false,open:()->java.io.InputStream):JSONObject = error("流式上传不可用")
     suspend fun download(device:String,chat:String,file:String):ByteArray = error("下载不可用")
@@ -159,7 +163,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         if (body != null) builder.header("Origin", key.removeSuffix("/")).post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
         if(bytes!=null) builder.header("Origin",key.removeSuffix("/")).post(bytes.toRequestBody(type.toMediaType()))
         if(stream!=null) builder.header("Origin",key.removeSuffix("/")).post(stream)
-        val caller = if(timeout>0) client.newBuilder().callTimeout(timeout,TimeUnit.SECONDS).readTimeout(timeout,TimeUnit.SECONDS).build() else client
+        val caller = if (stream != null) fileClient else if(timeout>0) client.newBuilder().callTimeout(timeout,TimeUnit.SECONDS).readTimeout(timeout,TimeUnit.SECONDS).build() else client
         val call = caller.newCall(builder.build())
         // 诊断测速 times the requests that carry a message or a file (web: the same routes, POST only).
         val timer = if(body!=null || bytes!=null || stream!=null) Diagnostics.start(Diagnostics.labelFor(path.replace(DevicePrefix,""))) else null
@@ -484,7 +488,11 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         request("/account/${action.route}", body = fields)
     }
     override suspend fun login(name: String, password: String) { request("/account/login", body = JSONObject().put("name", name).put("password", password)) }
-    override suspend fun account(): Account = request("/account/state").let { j -> Account(j.rows("devices") { Computer(it.getString("id"), it.string("label"), it.optBoolean("connectable")) }, j.string("email")) }
+    override suspend fun account(): Account = readAccountState(request("/account/state"))
+    override suspend fun directoryUsage(device: String, agent: String): JSONObject {
+        require(isValidAgentId(agent))
+        return request(devicePath(device, "/api/agents/$agent/usage"), mapOf("live" to "0"), timeout = 12L)
+    }
     override suspend fun select(device: String) {
         devicePath(device, "")
         val result = request("/account/select", body = JSONObject().put("id", device))
@@ -648,7 +656,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         catch (e: ServiceFailure) { DeskReply(e.status, e.answer ?: JSONObject().put("error", e.detail)) }
     }
     override fun deskFeed(device: String, rows: Int, again: Boolean) = kotlinx.coroutines.flow.callbackFlow {
-        val url = root.newBuilder().encodedPath(devicePath(device, "/api/desk/feed")).addQueryParameter("rows", "$rows").addQueryParameter("client", "phone")
+        val url = root.newBuilder().encodedPath(devicePath(device, "/api/desk/feed")).addQueryParameter("rows", "$rows").addQueryParameter("client", "phone").addQueryParameter("layout", "threads")
             .apply { if (again) addQueryParameter("again", "1") }.build()
         val request = Request.Builder().url(url).header("Accept", "text/event-stream").withProtocolHeaders()
         vault.read(key)?.let { Cookie.parse(root, it)?.takeIf { c -> c.expiresAt > System.currentTimeMillis() }?.let { c -> request.header("Cookie", "${c.name}=${c.value}") } }

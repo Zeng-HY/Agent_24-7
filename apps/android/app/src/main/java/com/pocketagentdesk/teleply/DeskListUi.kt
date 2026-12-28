@@ -2,7 +2,7 @@ package com.pocketagentdesk.teleply
 
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.key
 import androidx.compose.ui.draw.drawBehind
@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -56,12 +57,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-/** A dot before a name, the same three as on the computer: orange waits for you, a turning ring works, blue is over and not looked at yet. */
+/** Compact activity mark shared with the conversation list. */
 @Composable
 fun DeskDot(kind: String, modifier: Modifier = Modifier, size: Dp = 9.dp) {
     val p = LocalTeleply.current
     when (kind) {
-        DeskWords.Running -> CircularProgressIndicator(modifier.size(size + 4.dp).semantics { contentDescription = "正在做" }, color = p.accent, strokeWidth = 2.dp, trackColor = p.line)
+        DeskWords.Running -> CircularProgressIndicator(modifier.size(size + 4.dp).semantics { contentDescription = "正在做" }, color = HomeGold, strokeWidth = 2.dp, trackColor = p.line)
         DeskWords.Waiting -> Box(modifier.size(size).background(p.askDot, CircleShape).semantics { contentDescription = "等你回答" })
         DeskWords.New -> Box(modifier.size(size).background(p.accent, CircleShape).semantics { contentDescription = "做完了，还没看" })
     }
@@ -108,12 +109,13 @@ internal class DeskList(
     val board: HomeBoard, val old: Map<String, Chat>, val groups: List<LayoutGroup>,
     val state: DeskState, val now: Long, val open: Map<String, List<DeskItem>>, val moved: Long,
     val folds: Set<String>, val toggleFold: (String) -> Unit, val swipe: SwipeState,
-    val toggle: (DeskRow) -> Unit, val rename: (DeskRow) -> Unit, val move: (Chat) -> Unit, val group: (LayoutGroup?) -> Unit, val delete: (LayoutGroup) -> Unit,
+    val reload: (DeskRow) -> Unit, val toggle: (DeskRow) -> Unit, val rename: (DeskRow) -> Unit, val move: (Chat) -> Unit, val group: (LayoutGroup?) -> Unit, val delete: (LayoutGroup) -> Unit,
 )
 
 /** The conversation as the rest of the app knows it. [old]: the same one in the ordinary list, which knows its children. */
 internal fun DeskItem.chat(rec: DeskRecord?, old: Chat? = null): Chat = (old ?: Chat(id, "", app = app)).copy(
-    title = rec?.title?.ifBlank { null } ?: title.ifBlank { old?.title ?: "未命名对话" }, app = app, folder = rec?.folder?.ifBlank { null } ?: old?.folder.orEmpty(), updated = at,
+    title = rec?.title?.ifBlank { null } ?: title.ifBlank { old?.title ?: "未命名对话" }, app = app, folder = rec?.folder?.ifBlank { null } ?: folder.ifBlank { old?.folder.orEmpty() }, updated = at,
+    created = created.takeIf { it > 0 } ?: old?.created ?: 0,
     status = when (DeskWords.kind(rec)) { DeskWords.Waiting -> "waiting"; DeskWords.Running -> "running"; else -> "idle" })
 /** The row without the conversations just archived on this phone; null when nothing is left of it. */
 internal fun DeskRow.without(hidden: Set<String>): DeskRow? {
@@ -141,30 +143,29 @@ internal fun LazyListScope.deskRows(d: DeskList, s: ReaderState, vm: ReaderViewM
     item(key = "new-group") { TextButton(enabled = !s.layoutBusy, onClick = { d.group(null) }) { Text("＋ 新建分组") } }
 }
 
-/** Reverse layout anchors new results at the thumb. Reverse each subtree too, keeping children below parents. */
-internal fun LazyListScope.homeRow(thing: HomeThing, d: DeskList, s: ReaderState, vm: ReaderViewModel, reverse: Boolean = false) {
+internal fun LazyListScope.homeRow(thing: HomeThing, d: DeskList, s: ReaderState, vm: ReaderViewModel,
+                                   preview: Boolean = true, match: HomeMember? = null) {
     val row = thing.row
-    fun children(one: DeskItem) {
-        d.old[one.key]?.takeIf { it.childCount > 0 }?.let { childItems(it, s, vm, d.folds, d.toggleFold, reverse) }
+    item(key = "desk:${row.id}", contentType = "desk") {
+        HomeRowView(thing, d, s, vm, preview, match)
     }
-    fun details() {
-        if (thing.count == 1) children(thing.top.item)
-        else if (row.id in d.open) {
-            val all = thing.members.sortedByDescending { it.item.at }
-            for (member in if (reverse) all.asReversed() else all) {
-                if (reverse) children(member.item)
-                item(key = "desk-in:${row.place}:${member.item.key}", contentType = "desk-in") {
-                    HomeInner(member, d, s, vm, Modifier.animateItem())
-                }
-                if (!reverse) children(member.item)
+    if (thing.count == 1 && !thing.thread) {
+        thing.chat?.takeIf { it.childCount > 0 }?.let { childItems(it, s, vm, d.folds, d.toggleFold) }
+    }
+    if (row.id !in d.open) return
+    for (member in thing.members.sortedByDescending { it.item.at }) {
+        if (!thing.thread || member != thing.top) {
+            item(key = "desk-in:${row.id}:${member.item.key}", contentType = "desk-in") {
+                HomeInner(member, d, s, vm, Modifier, thing.thread)
             }
         }
+        if (!thing.thread) d.old[member.item.key]?.takeIf { it.childCount > 0 }?.let {
+            childItems(it, s, vm, d.folds, d.toggleFold)
+        }
     }
-    if (reverse) details()
-    item(key = "desk:${row.place}", contentType = "desk") {
-        HomeRowView(thing, d, s, vm, Modifier.animateItem())
+    if (thing.thread && thing.members.size < thing.count) item(key = "retry:${row.id}") {
+        TextButton(onClick = { d.reload(row) }) { Text(homeText("加载更多子任务", "Load more subtasks")) }
     }
-    if (!reverse) details()
 }
 
 /** Long press belongs to speech. Keep management reachable separately without racing the microphone. */
@@ -173,21 +174,24 @@ private fun HomeMenu(thing: HomeThing?, member: HomeMember, d: DeskList, s: Read
     val host = LocalMenuHost.current
     val anchor = remember { MenuAnchor() }
     val row = thing?.row
-    val chat = member.item.chat(member.rec, d.old[member.item.key]).takeIf { thing == null || thing.count == 1 }
+    val chat = member.item.chat(member.rec, d.old[member.item.key]).takeIf { thing == null || thing.thread || thing.count == 1 }
     val group = d.groups.firstOrNull { "grp:${it.id}" == row?.id }
     if (row == null && chat?.kind?.isNotEmpty() == true) return
-    Box(Modifier.size(44.dp).menuAnchor(anchor).clickable(enabled = !s.listLocked, role = Role.Button) {
+    val stamp = if (thing?.thread == true && member.status == HomeStatus.Quiet) homeTime(thing.at, d.now) else ""
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).menuAnchor(anchor).clickable(enabled = !s.listLocked, role = Role.Button) {
         host?.show(rowMenu(anchor.bounds, row, d, vm, group, chat))
     }, contentAlignment = Alignment.Center) {
-        Icon(TeleplyIcons.More, "更多操作", Modifier.size(18.dp), tint)
+        if (stamp.isEmpty()) Icon(TeleplyIcons.More, "更多操作", Modifier.size(18.dp), tint)
+        else Text(stamp, Modifier.padding(end = 16.dp).semantics { contentDescription = homeText("更多操作", "More actions") }, color = tint, fontSize = 13.sp, maxLines = 1)
     }
 }
 
 @Composable
-private fun Modifier.homeOpen(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel): Modifier {
+internal fun Modifier.homeOpen(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel): Modifier {
     val item = member.item
     return if (s.listLocked) this else goldSpeak(item, vm).clickable(role = Role.Button) {
-        if (vm.state.value.device?.id == d.state.device && !vm.state.value.listLocked)
+        if (vm.state.value.visit == s.visit && vm.state.value.device?.id == d.state.device &&
+            item.key !in vm.state.value.hidden && !vm.state.value.listLocked)
             vm.open(item.chat(member.rec, d.old[item.key]))
     }
 }
@@ -195,7 +199,7 @@ private fun Modifier.homeOpen(member: HomeMember, d: DeskList, s: ReaderState, v
 @Composable
 private fun HomeSwipe(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel, body: @Composable () -> Unit) {
     val one = member.item
-    SwipeArchive(one.key, d.swipe, member.kind == DeskWords.Running,
+    SwipeArchive(one.key, d.swipe, member.rec?.active == true || member.status == HomeStatus.Checking,
         !s.listLocked && s.catalog.can(one.app) { it.archive },
         { vm.archive(one.chat(member.rec, d.old[one.key]), s.visit) }, { vm.notice("它正在做，先停下再归档") }, body)
 }
@@ -205,69 +209,88 @@ private fun HomeFold(thing: HomeThing, d: DeskList, tint: Color) {
     if (thing.count < 2) return
     val open = thing.row.id in d.open
     Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clickable(role = Role.Button) { d.toggle(thing.row) }
-        .semantics { stateDescription = if (open) "已展开" else "已收起"
-            contentDescription = if (open) "收起对话" else "展开 ${thing.count} 个对话" },
+        .semantics { stateDescription = if (open) homeText("已展开", "Expanded") else homeText("已收起", "Collapsed")
+            contentDescription = when {
+                thing.thread -> homeText("${thing.childCount} 个子任务", "${thing.childCount} subtasks")
+                open -> "收起对话"
+                else -> "展开 ${thing.count} 个对话"
+            } },
         contentAlignment = Alignment.Center) {
-        Text("${thing.count} " + if (open) "⌃" else "⌄", style = MaterialTheme.typography.labelLarge, color = tint)
+        Text((if (thing.thread) "↳ ${thing.childCount}" else "${thing.count} ") + if (open) "⌃" else if (!thing.thread) "⌄" else "", style = MaterialTheme.typography.labelLarge, color = tint)
     }
 }
 
 @Composable
-internal fun HomeRowView(thing: HomeThing, d: DeskList, s: ReaderState, vm: ReaderViewModel, modifier: Modifier, compact: Boolean = false) {
+internal fun HomeRowView(thing: HomeThing, d: DeskList, s: ReaderState, vm: ReaderViewModel,
+                         preview: Boolean = true, match: HomeMember? = null) {
     val p = LocalTeleply.current
     val top = thing.top
-    val running = top.kind == DeskWords.Running
     val waiting = top.kind == DeskWords.Waiting
-    val ink = if (running || waiting) Color.White else p.text
-    val dim = if (running || waiting) Color(0xFFCBCBD2) else p.muted
+    val running = top.kind == DeskWords.Running
+    val active = top.status != HomeStatus.Quiet
+    val line = top.line(if (thing.thread) top.matter else thing.name).ifBlank { thing.chat?.preview.orEmpty() }
     val time = DeskWords.time(top.rec, top.item, d.now)
-    val line = top.line(thing.name)
     val header = @Composable {
-        val surface = when {
-            running -> Modifier.testTag("home-progress").homeProgress(top)
-            waiting -> Modifier.background(HomeInk)
-            else -> Modifier
-        }
-        Row(Modifier.fillMaxWidth().then(surface).heightIn(min = 48.dp).padding(start = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).homeOpen(top, d, s, vm).heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (running || waiting) 7.dp else 16.dp)) {
-                if (running || waiting) HomeDisc(top) else HomePaper(top, thing.count > 1)
-                Column(Modifier.weight(1f)) {
-                    Text(thing.name, color = ink, fontSize = if (compact) 14.sp else 16.sp,
-                        fontWeight = if (top.kind.isEmpty()) FontWeight.Medium else FontWeight.SemiBold,
-                        maxLines = if (running) 1 else 2, overflow = TextOverflow.Ellipsis)
-                    if (!compact && !waiting && line.isNotEmpty())
-                        Text(line, color = dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).homeOpen(top, d, s, vm).heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
+                if (top.kind == DeskWords.New) HomeDot(Modifier.padding(start = 7.dp))
+                Column(Modifier.padding(start = 22.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        HomeLogo(top.item.app)
+                        Text(thing.name, Modifier.weight(1f), color = p.text, fontSize = 17.sp, lineHeight = 22.sp,
+                            fontWeight = if (top.kind.isEmpty()) FontWeight.Medium else FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (thing.row.pinned) HomePin(p.muted)
+                        if (!thing.thread && (!active || waiting) && time.isNotBlank())
+                            Text(time, color = p.muted, fontSize = 12.sp, maxLines = 1)
+                    }
+                    if ((preview || active) && (line.isNotBlank() || match != null)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Spacer(Modifier.width(17.dp))
+                            Text(line, color = if (top.kind == DeskWords.New || waiting) p.text else p.muted,
+                                fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (match != null) {
+                        val context = (listOf(match.title, match.models) + match.item.oldNames)
+                            .filter { it.isNotBlank() && it != thing.name }.distinct().joinToString(" · ")
+                        if (context.isNotEmpty()) Text(context, color = p.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                if (thing.row.pinned && !compact) HomePin(dim)
-                if (!compact && time.isNotBlank()) Text(time, style = MaterialTheme.typography.bodySmall, color = dim, maxLines = 1)
             }
-            HomeFold(thing, d, dim)
-            HomeMenu(thing, top, d, s, vm, dim)
+            if (active) Box(Modifier.then(when {
+                waiting -> Modifier.testTag("home-question")
+                running -> Modifier.testTag("home-progress")
+                else -> Modifier
+            }).homeOpen(top, d, s, vm)) { HomeDisc(top, d.now) }
+            if (thing.thread && thing.status < top.status) {
+                val child = thing.members.first { it.status == thing.status }
+                Box(Modifier.size(48.dp).clickable(role = Role.Button) { d.toggle(thing.row) }, contentAlignment = Alignment.Center) {
+                    HomeDisc(child, d.now, small = true)
+                }
+            }
+            HomeFold(thing, d, p.muted)
+            HomeMenu(thing, top, d, s, vm, p.muted)
         }
     }
-    Column(modifier.fillMaxWidth().testTag("desk-row").then(if (waiting) Modifier.clip(RoundedCornerShape(24.dp)).background(HomeInk) else Modifier).padding(vertical = if (running) 4.dp else 7.dp)) {
+    Column(Modifier.fillMaxWidth().testTag("desk-row").padding(vertical = 4.dp)) {
         key(top.item.key) {
-            if (thing.count == 1) HomeSwipe(top, d, s, vm, header) else header()
+            if (thing.thread || thing.count == 1) HomeSwipe(top, d, s, vm, header) else header()
+            // Older desks offered inline answers. Thread questions open their own conversation.
+            if (waiting && !thing.thread) HomeAnswers(top, d, s, vm)
+            if (!active) Box(Modifier.padding(start = 22.dp)) { GoldFileRow(top.item, top.rec, vm) }
         }
-        if (waiting) key(top.item.key) { HomeAnswers(top, line, d, s, vm) }
-        if (!waiting && !running && thing.row.id !in d.open) key(top.item.key) {
-            GoldFileRow(top.item, top.rec, vm)
-        }
-        // An active matter keeps its other updates and unopened files attached to the same entry.
-        if (thing.row.id !in d.open) for (member in thing.others) key(member.item.key) {
+        if (!thing.thread && thing.row.id !in d.open) for (member in thing.others) key(member.item.key) {
             HomeInner(member, d, s, vm, Modifier)
         }
     }
 }
 
 @Composable
-private fun HomeAnswers(member: HomeMember, line: String, d: DeskList, s: ReaderState, vm: ReaderViewModel) {
+private fun HomeAnswers(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel) {
     val rec = member.rec ?: return
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(line, Modifier.fillMaxWidth().homeOpen(member, d, s, vm).padding(vertical = 6.dp),
-            color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         val card = rec.cards.firstOrNull() ?: return@Column
         val born = maxOf(remember(rec.key, card.qid, card.id) { SystemClock.uptimeMillis() }, d.moved)
         val options = DeskWords.quick(card)
@@ -291,10 +314,10 @@ private fun HomeAnswers(member: HomeMember, line: String, d: DeskList, s: Reader
 }
 
 @Composable
-private fun HomeInner(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel, modifier: Modifier) {
+internal fun HomeInner(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel, modifier: Modifier, thread: Boolean = false) {
     val p = LocalTeleply.current
     val item = member.item
-    val title = member.matter.ifBlank { item.title.ifBlank { "未命名对话" } }
+    val title = if (thread) member.title else member.matter.ifBlank { item.title.ifBlank { "未命名对话" } }
     val line = member.line("")
     val waiting = member.kind == DeskWords.Waiting
     val fresh = member.kind == DeskWords.New
@@ -305,19 +328,24 @@ private fun HomeInner(member: HomeMember, d: DeskList, s: ReaderState, vm: Reade
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = 46.dp).homeOpen(member, d, s, vm),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (member.kind == DeskWords.Running) CircularProgressIndicator(Modifier.size(18.dp), color = p.text, strokeWidth = 2.dp)
-                    else SourceMark(item.app, size = 18.dp)
+                    if (member.status != HomeStatus.Quiet) HomeDisc(member, d.now, small = true)
+                    HomeLogo(item.app)
                     if (fresh) HomeDot()
-                    Text(if (member.matter.isEmpty() && line.isNotBlank() && line != title) "$title：$line" else line.ifBlank { title },
+                    if (thread) Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        Text(title, color = p.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val preview = member.line(member.matter)
+                        if (preview.isNotBlank()) Text(preview, color = p.muted, fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else Text(if (member.matter.isEmpty() && line.isNotBlank() && line != title) "$title：$line" else line.ifBlank { title },
                         Modifier.weight(1f), color = p.text, fontWeight = if (fresh) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Text(if (waiting) "等你定" else DeskWords.time(member.rec, item, d.now),
+                    Text(if (member.status == HomeStatus.Checking) "" else if (waiting) homeText("等你定", "Waiting") else if (thread && member.status == HomeStatus.Quiet) homeTime(item.at, d.now) else DeskWords.time(member.rec, item, d.now),
                         style = MaterialTheme.typography.bodySmall, color = if (waiting) p.askGo else p.muted)
                 }
-                HomeMenu(null, member, d, s, vm, p.muted)
+                if (!thread) HomeMenu(null, member, d, s, vm, p.muted)
             }
         }
-        if (member.rec?.active != true) GoldFileRow(item, member.rec, vm)
+        if (member.status == HomeStatus.Quiet) GoldFileRow(item, member.rec, vm)
     }
 }
 

@@ -71,7 +71,7 @@ fun SwitchRow(title: String, checked: Boolean, enabled: Boolean = true, detail: 
             Text(title, style = MaterialTheme.typography.bodyLarge, color = p.text.copy(alpha = if (enabled) 1f else 0.45f))
             if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
-        Switch(checked, null, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = p.accent, checkedThumbColor = p.onAccent))
+        Switch(checked, null, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = HomeGold, checkedThumbColor = Color.Black))
     }
 }
 

@@ -1,7 +1,6 @@
 package com.pocketagentdesk.teleply
 
 import android.content.Context
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -101,12 +101,7 @@ private fun fileBack(data:JSONObject,c:WorkspaceController):()->Unit = if(data.o
 
 private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 
-/**
- * 新建对话: a glass sheet in the web's order that fits one screen without scrolling. Source, the first message with
- * ＋ and 创建并发送, then one row each for 项目 and 模型与推理强度 (DeepSeek also 权限); a row opens its menu where it
- * is. The server takes no mode for a new conversation, so plan mode is chosen in the conversation afterwards.
- */
-@Composable private fun NewChatSheet(vm:ReaderViewModel,s:WorkspaceState,reader:ReaderState) {
+@Composable internal fun NewChatSheet(vm:ReaderViewModel,s:WorkspaceState,reader:ReaderState) {
     val c=vm.workspace
     val catalog=reader.catalog
     val target=reader.pendingNew
@@ -116,30 +111,18 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val known=reader.newableApps()
     val apps=known?.takeIf { it.isNotEmpty() } ?: listOf(app)
     val ready=k!=null && k.chat=="@new" && k.app==app && s.ready && s.pane=="new"
-    // A source the computer turns out not to have (chosen on another computer, or gone there): its first app instead,
-    // with the words typed so far.
-    LaunchedEffect(known,app,ready) {
-        val first=known?.firstOrNull() ?: return@LaunchedEffect
-        if(ready && app !in known) {
-            val text=runCatching { JSONObject(s.saved).string("first_message") }.getOrDefault("")
-            if(text.isNotBlank()) c.edit("first_message","")
-            vm.startNew(first,text=text,switching=true)
-        }
+    val draft=remember(s.saved) { JSONObject(s.saved) }
+    val switchingAllowed=ready && !s.busy && draft.rows("uploads") { it.string("status") }.none { it=="uploading" || it=="checking" }
+    LaunchedEffect(known,app,switchingAllowed) {
+        if(switchingAllowed && !known.isNullOrEmpty() && app !in known) vm.switchNewSource(known.first())
     }
-    TeleplySheet("新建对话",{ c.close();vm.consumeNew() },style=SheetStyle.Glass) {
-        // While another source binds, the sheet keeps its shape with the carried text and nothing to press.
-        val j=remember(s.saved,ready,target) { if(ready) JSONObject(s.saved) else JSONObject().put("first_message",target?.text.orEmpty()) }
+    TeleplySheet(newLabel("新建对话","New conversation"),{ c.close();vm.consumeNew() },style=SheetStyle.NewChat) {
+        val j=if(ready) draft else JSONObject().put("first_message",target?.text.orEmpty())
         val data=remember(s.newData,ready) { if(ready) JSONObject(s.newData) else JSONObject() }
-        if(apps.size>1) SegmentedChoice(apps.map { it to sourceName(it,catalog) },app,{ next ->
-            if(next!=app && ready) {
-                val text=j.string("first_message")
-                if(text.isNotBlank()) c.edit("first_message","")
-                vm.startNew(next,text=text,switching=true)
-            }
-        })
+        if(apps.size>1) FirstSources(apps,app,catalog,switchingAllowed,vm::switchNewSource)
         if(known==null) {
             val failed=reader.sources.failed!=null && !reader.sources.loading
-            Text(if(failed) "读不到这台电脑上有哪些应用，先用 ${sourceName(app,catalog)}。点这里重试" else "正在读取这台电脑上的应用，先用 ${sourceName(app,catalog)}",style=MaterialTheme.typography.note,
+            Text(if(failed) newLabel("读不到这台电脑上有哪些应用，先用 ${sourceName(app,catalog)}。点这里重试","Unable to list assistants. Tap to retry.") else newLabel("正在读取这台电脑上的应用，先用 ${sourceName(app,catalog)}","Loading assistants…"),style=MaterialTheme.typography.note,
                 color=if(failed) LocalTeleply.current.accent else LocalTeleply.current.muted,
                 modifier=if(failed) Modifier.clip(RoundedCornerShape(8.dp)).clickable(role=Role.Button,onClick=vm::retrySources) else Modifier)
         }
@@ -151,18 +134,29 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 
 @Composable private fun ColumnScope.NewChat(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,data:JSONObject,j:JSONObject,s:WorkspaceState,ready:Boolean,fixture:Boolean) {
     val c=vm.workspace;val p=LocalTeleply.current;val context=LocalContext.current
-    val info=catalog.info(app);val caps=info.caps;val layout=info.ui.cardLayout
+    val info=catalog.info(app);val caps=info.caps
+    val o=remember(data,j,app,catalog,s.newCurrent,ready) { NewChatOptions(app,data,j,catalog,if(ready) s.newCurrent else emptySet()) }
     var note by remember { mutableStateOf("") }
-    var confirm by remember(s.key) { mutableStateOf<JSONObject?>(null) }
     val pickers=rememberAttachPickers(vm) { note=it }
     val folders=remember(data,app) { recentFirst(context,app,data.json("folders").rows("items") { it }) }
     val folder=j.string("folder");val projectless=j.string("projectless")=="1"
-    // Like the web: a project not yet chosen starts as the one used last here, or the first the computer lists.
-    LaunchedEffect(folders,ready) { if(ready && folder.isBlank() && !projectless && folders.isNotEmpty()) c.chooseFolder(folders.first().string("path"),false) }
+    val projectsCurrent=(if(info.legacy) "folders" else "models") in s.newCurrent
+    LaunchedEffect(folders,ready,projectsCurrent) {
+        if(ready && projectsCurrent && app!="deepseek" && folder.isBlank() && o.folder.isEmpty() &&
+            !projectless && folders.isNotEmpty()) c.chooseFolder(folders.first().string("path"),false)
+    }
     val extras=j.rows("uploads") { it }.size+j.rows("references") { it }.size
-    val uploading=j.rows("uploads") { it }.any { it.string("status")!="ready" }
+    val readingFiles by vm.workspace.readingFiles.collectAsStateWithLifecycle()
+    val uploading=s.key in readingFiles || j.rows("uploads") { it }.any { it.string("status")!="ready" }
     val goal=j.string("first_message")
-    val canCreate=ready && !s.busy && (goal.isNotBlank() || extras>0) && !uploading && (caps.newProjectless || folder.isNotBlank())
+    val validProject=when {
+        o.folder.isNotEmpty() -> o.offers("create_folder")
+        folder.isBlank() -> caps.newProjectless
+        app=="deepseek" || app=="antigravity" -> projectsCurrent && folders.any { it.string("path")==folder }
+        else -> true
+    }
+    val canCreate=ready && !s.busy && caps.new && (goal.isNotBlank() || extras>0 && o.mode!="goal") &&
+        !uploading && validProject && o.issue==null && (extras==0 || catalog.allowsNewAttachments(app))
     val zh=LocalConfiguration.current.locales[0].language=="zh"
     val owner=s.key
     var planning by remember(owner) { mutableStateOf(false) }
@@ -182,7 +176,14 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     var dropping by remember { mutableStateOf(false) }
     val drop=attachDropModifier(vm,s.key.takeIf { ready }) { dropping=it }
     Box(Modifier.fillMaxWidth().then(drop)) {
-        NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate,canPlan,zh,onPlan={
+        NewComposer(vm,app,catalog,j,s,ready,s.busy,pickers,canCreate && (available==null || app in available),canPlan,zh,o,settings={
+            FirstProjects(o,folders,caps.newProjectless,ready && !s.busy,c) { FolderMenu(vm) }
+            FirstSettings(o,ready && !s.busy,c,zh)
+            o.issue?.let { issue ->
+                Text(issue,color=p.error,style=MaterialTheme.typography.note)
+                TextButton(c::resetNewChoices) { Text(newLabel("重置首发设置","Reset first message settings")) }
+            }
+        },onPlan={
             if(owner!=null) {
                 c.editPlan(owner,plan ?: NewChatPlan.suggestions(zh))
                 planning=true
@@ -191,54 +192,18 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
         if(dropping) AttachDropHint()
     }
     if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.note,color=p.muted)
-    s.newNote?.let { Text(it,style=MaterialTheme.typography.note,color=p.muted) }
-    Column(Modifier.fillMaxWidth()) {
-        val current=folders.find { it.string("path")==folder }
-        val folderName=when {
-            folder.isBlank() && caps.newProjectless -> "无项目"
-            current!=null -> current.string("name").ifBlank { folder }
-            folder.isNotBlank() -> folder.substringAfterLast('/').substringAfterLast('\\')
-            else -> "选择工作区"
-        }
-        val folderDetail=when {
-            folder.isBlank() && caps.newProjectless -> "不放进任何项目"
-            folder.isNotBlank() -> folder
-            data.has("folders") -> "${sourceName(app,catalog)} 的工作区"
-            else -> "读取电脑上的项目…"
-        }
-        NewChoiceRow(if(folder.isBlank() && caps.newProjectless) TeleplyIcons.Loose else TeleplyIcons.Project,folderName,folderDetail,"项目",ready,"项目文件夹",420.dp,scrolls=false) { FolderMenu(vm) }
-        if("model" in caps.settings || "effort" in caps.settings) {
-            val models=data.json("models").rows("models") { it }
-            val modelId=j.string("new_model");val effortId=j.string("new_effort")
-            val model=models.find { it.string("id")==modelId }
-            val effortLabel=model?.rows("efforts") { it }?.find { it.string("id")==effortId }?.let { e -> if(layout=="codex.v1") effortName(e.string("id")) else e.string("label") }
-            val modelName=if(modelId.isBlank()) data.json("models").string("default_model_label").ifBlank { "默认模型" } else (model?.string("label")?.ifBlank { null } ?: j.string("new_model_label").ifBlank { modelId })+(effortLabel?.let { " · $it" } ?: "")
-            val defaults=data.json("models")
-            val detail=when {
-                modelId.isNotBlank() -> ""
-                layout=="codex.v1" -> effortName(defaults.string("default_effort_id"))
-                else -> defaults.string("default_effort_label")
-            }
-            NewChoiceRow(TeleplyIcons.Spark,modelName,detail,"模型与推理强度",ready,"模型与推理强度",480.dp,scrolls=false) { NewModelMenu(vm) }
-        }
-        if(catalog.allowsNewPermission(app)) {
-            val options=data.json("permissions").rows("options") { it }
-            val chosen=options.find { it.string("value")==j.string("new_permission") && j.string("new_permission").isNotBlank() }
-            NewChoiceRow(TeleplyIcons.Settings,chosen?.string("name") ?: j.string("new_permission_name").ifBlank { data.json("permissions").string("default_label").ifBlank { "默认权限" } },"首条消息发送前设置并核对","权限",ready,"权限",420.dp) { NewPermissionMenu(vm) { confirm=it } }
-        }
-    }
-    confirm?.let { option -> AlertDialog(onDismissRequest={confirm=null},title={Text("确认改成「${option.string("name")}」？")},text={Text(option.string("description"))},confirmButton={TextButton(onClick={confirm=null;c.setNewPermission(option)}) { Text("确认选择此权限") }},dismissButton={TextButton(onClick={confirm=null}) { Text("取消") }}) }
+    if(s.result.isNotEmpty()) Text(s.result,style=MaterialTheme.typography.note,color=p.muted)
+    s.newNote?.let { Text(it,style=MaterialTheme.typography.note,color=p.muted,modifier=Modifier.clickable { c.panel("new") }) }
 }
 
 /** The first message (web .new-composer): attachment tiles, the text, then ＋ and the round 创建并发送 button. */
-@Composable private fun NewComposer(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,j:JSONObject,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,canPlan:Boolean,zh:Boolean,onPlan:()->Unit,onCreate:()->Unit) {
+@Composable private fun NewComposer(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,j:JSONObject,s:WorkspaceState,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,canPlan:Boolean,zh:Boolean,o:NewChatOptions,settings:@Composable ()->Unit,onPlan:()->Unit,onCreate:()->Unit) {
     val p=LocalTeleply.current;val menus=LocalMenuHost.current;val plus=remember { MenuAnchor() }
     val caps=catalog.info(app).caps
-    val shape=RoundedCornerShape(20.dp)
     val text=j.string("first_message")
     val maxField=(LocalConfiguration.current.screenHeightDp*0.28f).dp
-    Column(Modifier.fillMaxWidth().clip(shape).background(p.card).border(1.dp,p.line,shape).padding(start=6.dp,end=6.dp,top=6.dp,bottom=4.dp)) {
-        Attachments(j,vm)
+    Column(Modifier.fillMaxWidth()) {
+        Attachments(j,vm,ws=s)
         val key = vm.workspace.state.value.key ?: ChatKey("", "", "@new", app)
         DraftVoiceField(vm, VoiceDestination(key.copy(app = app), "新建对话", j.string("folder")), ready && !busy,
             read = { JSONObject(vm.workspace.state.value.saved).string("first_message") },
@@ -248,59 +213,44 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
             },
             field = {
                 Box(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)) {
-                    if(text.isEmpty()) Text("想做什么？",style=MaterialTheme.typography.bodyLarge,color=p.muted)
+                    if(text.isEmpty()) Text(if(zh) "想做什么？" else "What would you like to do?",style=MaterialTheme.typography.bodyLarge,color=p.muted)
                     BasicTextField(
                         text,
                         { vm.workspace.edit("first_message",it) },
-                        Modifier.fillMaxWidth().heightIn(min=48.dp,max=maxField).testTag("new-message").semantics { contentDescription="首条消息" },
-                        enabled=ready,
+                        Modifier.fillMaxWidth().heightIn(min=minOf(136.dp,maxField),max=maxField).testTag("new-message").semantics { contentDescription=if(zh) "首条消息" else "First message" },
+                        enabled=ready && !busy,
                         textStyle=MaterialTheme.typography.bodyLarge.copy(color=p.text),
-                        cursorBrush=SolidColor(p.accent),
+                        cursorBrush=SolidColor(FirstGold),
                     )
                 }
+                settings()
+                Spacer(Modifier.height(12.dp))
             }) { recording ->
             if (recording) return@DraftVoiceField
-            if(catalog.allowsNewAttachments(app)) {
-                TeleplyIconButton(TeleplyIcons.Plus,"添加附件或引用",{
-                    menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,"添加附件或引用",width=240.dp) { AttachMenu(app,ready,pickers,vm,catalog) })
-                },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.muted,enabled=ready)
+            val enabled=ready && !busy
+            Box(Modifier.weight(1f)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).newActionSurface(),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    if(catalog.allowsNewAttachments(app)) {
+                        val add=if(zh) "添加附件或引用" else "Add attachment or reference"
+                        TeleplyIconButton(TeleplyIcons.Plus,add,{
+                            menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,add,width=240.dp) { AttachMenu(app,enabled,pickers,vm,catalog) })
+                        },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.text,enabled=enabled)
+                    }
+                    if(o.offers("plan")) NewSwitch("plan",if(zh) "先出计划" else "Plan mode",o.mode=="plan",enabled) { vm.workspace.toggleNewMode("plan") }
+                    if(o.offers("managed")) NewSwitch("managed",if(zh) "电脑后台" else "Run in background",o.mode=="managed",enabled) { vm.workspace.toggleNewMode("managed") }
+                    if(o.offers("goal") && o.efforts.isEmpty()) NewSwitch("goal",if(zh) "一直做" else "Goal",o.mode=="goal",enabled) { vm.workspace.toggleNewMode("goal") }
+                    if(caps.new) NewSwitch("prepare",if(zh) "先策划" else "Plan first",false,canPlan,onPlan)
+                }
             }
-            Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd) {
-                if(caps.new) PillButton(if(zh) "先策划" else "Plan first",onPlan,Modifier.testTag("new-plan"),enabled=canPlan)
+            Spacer(Modifier.width(10.dp))
+            val disc = if (canCreate) Color.Black else if (p.dark) Color(0xFF484848) else Color(0xFFE5E5E5)
+            val arrow = if (canCreate) FirstGold else if (p.dark) Color(0xFFB8B8B8) else Color(0xFF777777)
+            IconButton(onCreate, Modifier.size(52.dp).background(disc, RoundedCornerShape(26.dp))
+                .testTag("new-send"), enabled = canCreate) {
+                Icon(TeleplyIcons.Send, if (zh) "创建并发送" else "Create and send", Modifier.size(28.dp), tint = arrow)
             }
-            Spacer(Modifier.width(6.dp))
-            SendButton("创建并发送",canCreate,busy,onCreate)
         }
-    }
-}
-
-/**
- * A choice row of the new conversation (web .new-folder): icon, the value with one small line under it, ⌄. A tap opens
- * the row's menu from the row, as wide as the row.
- */
-@Composable private fun NewChoiceRow(icon:androidx.compose.ui.graphics.vector.ImageVector,title:String,detail:String,label:String,enabled:Boolean,menuLabel:String,maxHeight:androidx.compose.ui.unit.Dp,scrolls:Boolean=true,menu:@Composable MenuScope.()->Unit) {
-    val p=LocalTeleply.current;val menus=LocalMenuHost.current;val density=LocalDensity.current
-    val anchor=remember { MenuAnchor() }
-    val interaction=remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    Row(
-        Modifier.fillMaxWidth().heightIn(min=60.dp).menuAnchor(anchor).clip(RoundedCornerShape(16.dp))
-            .background(if(pressed) p.pressed else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(interaction,indication=null,enabled=enabled,role=Role.Button) {
-                val width=with(density) { anchor.bounds.width.toDp() }.coerceAtLeast(280.dp)
-                menus?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,menuLabel,width=width,scrolls=scrolls,maxHeight=maxHeight,content=menu))
-            }
-            .semantics(mergeDescendants=true) { contentDescription=if(detail.isBlank()) "$label：$title" else "$label：$title，$detail" }
-            .padding(horizontal=4.dp,vertical=10.dp),
-        verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(icon,contentDescription=null,tint=p.muted,modifier=Modifier.size(22.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title,style=MaterialTheme.typography.bodyLarge.copy(fontSize=15.sp,fontWeight=FontWeight.Medium),color=p.text.copy(alpha=if(enabled) 1f else 0.6f),maxLines=1,overflow=TextOverflow.Ellipsis)
-            if(detail.isNotBlank()) Text(detail,style=MaterialTheme.typography.bodySmall.copy(fontSize=12.sp),color=p.muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=2.dp))
-        }
-        Icon(TeleplyIcons.ChevronDown,contentDescription=null,tint=p.muted,modifier=Modifier.size(18.dp))
     }
 }
 
@@ -311,22 +261,23 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val catalog=LocalAgentCatalog.current;val caps=catalog.info(k.app).caps;val layout=catalog.cardLayout(k.app)
     val c=vm.workspace;val context=LocalContext.current
     // The list of last time at once; the computer's comes in behind and replaces it (0.8: it used to read first).
-    LaunchedEffect(Unit) { c.loadNewFolders() }
+    LaunchedEffect(Unit) { if(catalog.info(k.app).legacy) c.loadNewFolders() }
     val data=remember(ws.newData) { runCatching { JSONObject(ws.newData) }.getOrDefault(JSONObject()) }
     val j=remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
     val folders=remember(data,k.app) { recentFirst(context,k.app,data.json("folders").rows("items") { it }) }
     var query by remember { mutableStateOf("") }
-    val projectless=j.string("folder").isBlank()
+    val projectless=j.string("folder").isBlank() && j.string("new_folder").isEmpty()
     Column(Modifier.fillMaxWidth()) {
-        if(folders.size>8) MenuSearch(query,{ query=it },"搜索项目名称或路径")
+        if(folders.size>8) MenuSearch(query,{ query=it },newLabel("搜索项目名称或路径","Find a project or path"))
         Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())) {
-            if(caps.newProjectless && (query.isBlank() || "无项目".contains(query.trim()))) {
+            val loose=newLabel("无项目","No project")
+            if(caps.newProjectless && (query.isBlank() || loose.contains(query.trim(),true))) {
                 val detail=when(layout) {
                     "claude.v1" -> "Claude 不选文件夹，电脑上显示 No folder"
                     "codex.v1" -> "在「文档\\Codex」下新建一个文件夹"
                     else -> "不放进任何项目"
                 }
-                MenuRow("无项目",{ c.chooseFolder("",true) },detail=detail,trailing=if(projectless) MenuTrailing.Checked else MenuTrailing.None)
+                MenuRow(loose,{ c.chooseFolder("",true) },detail=newLabel(detail,"Start outside a project"),trailing=if(projectless) MenuTrailing.Checked else MenuTrailing.None)
             }
             val words=query.trim()
             val hits=folders.filter { f -> words.isBlank() || (f.string("name")+" "+f.string("path")+" "+f.strings("sources").joinToString(" ")).contains(words,ignoreCase=true) }
@@ -335,60 +286,12 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
                 MenuRow(f.string("name").ifBlank { path },{ c.chooseFolder(path,false) },detail=path,trailing=if(!projectless && j.string("folder")==path) MenuTrailing.Checked else MenuTrailing.None)
             }
             when {
-                !data.has("folders") -> MenuLoading("首次读取电脑上的项目…")
-                hits.isEmpty() && words.isNotBlank() -> MenuHint("没有匹配的项目文件夹")
-                folders.isEmpty() -> MenuHint(if(!caps.newProjectless) "电脑上的 ${sourceName(k.app,catalog)} 还没有工作区" else "电脑上还没有项目文件夹")
+                !data.has("folders") -> MenuLoading(newLabel("首次读取电脑上的项目…","Loading projects…"))
+                hits.isEmpty() && words.isNotBlank() -> MenuHint(newLabel("没有匹配的项目文件夹","No matching projects"))
+                folders.isEmpty() -> MenuHint(newLabel(if(!caps.newProjectless) "电脑上的 ${sourceName(k.app,catalog)} 还没有工作区" else "电脑上还没有项目文件夹","No projects on this computer"))
             }
         }
     }
-}
-
-/** 模型与推理强度 menu: 默认 first, the models, then the chosen model's effort steps (默认 included). */
-@Composable private fun MenuScope.NewModelMenu(vm:ReaderViewModel) {
-    val ws by vm.workspace.state.collectAsStateWithLifecycle()
-    val k=ws.key ?: return
-    val layout=LocalAgentCatalog.current.cardLayout(k.app)
-    val c=vm.workspace
-    // The models of last time at once; the computer's list (from what its menus showed before) comes in behind.
-    LaunchedEffect(Unit) { c.loadNewModels() }
-    val data=remember(ws.newData) { runCatching { JSONObject(ws.newData) }.getOrDefault(JSONObject()) }
-    val j=remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
-    val options=data.json("models")
-    val models=options.rows("models") { it }
-    val modelId=j.string("new_model")
-    val model=models.find { it.string("id")==modelId }
-    val efforts=model?.rows("efforts") { it }.orEmpty().map { e -> e.string("id") to if(layout=="codex.v1") effortName(e.string("id")) else e.string("label").ifBlank { e.string("id") } }
-    ChoiceList(if(efforts.isEmpty()) emptyList() else listOf("" to "默认")+efforts,j.string("new_effort"),true,{ e -> c.edit("new_effort",e) }) {
-        MenuRow("自动",{ c.edit("new_model","");c.edit("new_model_label","");c.edit("new_effort","") },trailing=if(modelId.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
-        models.forEach { m ->
-            val id=m.string("id")
-            MenuRow(m.string("label").ifBlank { id },{ if(id!=modelId) { c.edit("new_model",id);c.edit("new_model_label",m.string("label").ifBlank { id });c.edit("new_effort","") } },trailing=if(id==modelId) MenuTrailing.Checked else MenuTrailing.None)
-        }
-        when {
-            !data.has("models") -> MenuLoading("首次读取电脑上的模型…")
-            options.string("note").isNotBlank() -> MenuHint(options.string("note"))
-            model==null && modelId.isNotBlank() && models.isNotEmpty() -> MenuHint("之前选的模型不在电脑现在的列表里，请重新选。")
-        }
-    }
-}
-
-/** DeepSeek 权限 menu for the new conversation; options that need it are confirmed first. */
-@Composable private fun MenuScope.NewPermissionMenu(vm:ReaderViewModel,onConfirm:(JSONObject)->Unit) {
-    val ws by vm.workspace.state.collectAsStateWithLifecycle()
-    val catalog=LocalAgentCatalog.current
-    val appName=ws.key?.let { sourceName(it.app,catalog) } ?: "DeepSeek"
-    val c=vm.workspace
-    LaunchedEffect(Unit) { c.loadNewPermissions() }
-    val data=remember(ws.newData) { runCatching { JSONObject(ws.newData) }.getOrDefault(JSONObject()) }
-    val j=remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
-    val current=j.string("new_permission")
-    MenuRow(data.json("permissions").string("default_label").ifBlank { "默认权限" },{ c.setNewPermission(JSONObject()) },detail="用 $appName 当前的设置",trailing=if(current.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
-    data.json("permissions").rows("options") { it }.forEach { option ->
-        val on=current==option.string("value")
-        MenuRow(option.string("name"),{ if(!on) { if(option.optBoolean("confirm")) onConfirm(option) else c.setNewPermission(option) } },detail=option.string("description").ifBlank { null },trailing=if(on) MenuTrailing.Checked else MenuTrailing.None)
-    }
-    data.json("permissions").string("note").takeIf { it.isNotBlank() }?.let { MenuHint(it) }
-    if(!data.has("permissions") && (ws.key?.app == "deepseek" || !data.has("models"))) MenuLoading("首次读取电脑上的权限…")
 }
 
 private const val RecentKey="new_folders_"

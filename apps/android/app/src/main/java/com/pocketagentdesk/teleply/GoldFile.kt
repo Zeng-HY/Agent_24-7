@@ -20,14 +20,24 @@ internal fun DeskRecord.targets(item: DeskItem, scope: String, device: String): 
     return made.map { GoldFileTarget(owner, item, turn, ended, it) }
 }
 
-internal fun listedMadeFile(items: List<JSONObject>, path: String): JSONObject? {
+private fun <T> matchingResult(items: List<T>, path: String, pathOf: (T) -> String): T? {
     if (path.isBlank()) return null
-    val exact = items.filter { it.string("path") == path }
+    val exact = items.filter { pathOf(it) == path }
     if (exact.isNotEmpty()) return exact.singleOrNull()
     // Windows drive paths can come back with different casing and separators. Keep POSIX case-sensitive.
     if (path.getOrNull(1) != ':') return null
     val wanted = path.replace('\\', '/')
-    return items.singleOrNull { it.string("path").replace('\\', '/').equals(wanted, ignoreCase = true) }
+    return items.singleOrNull { pathOf(it).replace('\\', '/').equals(wanted, ignoreCase = true) }
+}
+
+internal fun listedMadeFile(items: List<JSONObject>, path: String): JSONObject? =
+    matchingResult(items, path) { it.string("path") }
+
+/** Match only the current answer's desktop-issued references. A filename alone
+ * cannot distinguish two reports in different directories. */
+internal fun DeskMade.answerReference(answer: Message?): FileRef? {
+    if (more || answer?.role != "assistant") return null
+    return matchingResult(answer.files.orEmpty(), path) { it.path }?.takeIf { it.id.isNotBlank() }
 }
 
 /** Only the representative of a collapsed row collects sibling results. A child always owns its own tap. */
@@ -47,6 +57,8 @@ internal fun remainingFiles(files: List<GoldFileTarget>): Long =
 
 internal fun List<FileRef>.withoutMade(made: List<DeskMade>): List<FileRef> {
     if (made.isEmpty()) return this
-    val paths = made.filterNot { it.more }.mapTo(HashSet()) { normalizePath(it.path) }
-    return filterNot { it.path.isNotBlank() && normalizePath(it.path) in paths }
+    val represented = made.filterNot { it.more }.mapNotNullTo(HashSet()) { result ->
+        matchingResult(this, result.path) { it.path }?.id?.takeIf { it.isNotBlank() }
+    }
+    return filterNot { it.id in represented }
 }

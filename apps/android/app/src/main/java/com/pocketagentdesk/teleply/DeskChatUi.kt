@@ -1,6 +1,9 @@
 package com.pocketagentdesk.teleply
 
 import android.os.SystemClock
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,9 +68,10 @@ import org.json.JSONObject
 /** The computer's own record of a conversation, null when it has none (an older computer). Drawn anew only when it changed. */
 @Composable
 internal fun deskRecordOf(vm: ReaderViewModel, key: ChatKey?): DeskRecord? {
-    val records = remember(key) { vm.desk.state.map { it.recordOf(key) }.distinctUntilChanged() }
-    val rec by records.collectAsState(remember(key) { vm.desk.state.value.recordOf(key) })
-    return rec
+    return androidx.compose.runtime.key(vm, key) {
+        val records = remember { vm.desk.state.map { it.recordOf(key) }.distinctUntilChanged() }
+        records.collectAsState(remember { vm.desk.state.value.recordOf(key) }).value
+    }
 }
 /** The connection has been broken for some seconds; what stands on the page may be old. */
 @Composable
@@ -98,16 +102,72 @@ internal fun deskModelWords(rec: DeskRecord, saved: JSONObject): String =
 
 /** All that stands above the input: the question that waits or the turn that runs, and the words it has not read yet. */
 @Composable
-internal fun DeskAbove(rec: DeskRecord, s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, seen: Boolean, onAsk: () -> Unit) {
+internal fun DeskAbove(rec: DeskRecord, s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, seen: Boolean, onAsk: () -> Unit, hideStep: Boolean = false) {
     val name = s.catalog.name(rec.app); val now = deskClock(vm.desk, rec)
     var going by remember(rec.key) { mutableStateOf("") }
     var ending by remember(chat.key, rec.turn, chat.control.turn) { mutableStateOf(false) }
-    val halt = { vm.onDesk { stop(rec.key, rec.turn) } }
+    val born = remember(rec.key, rec.turn, rec.stopUnconfirmed, rec.unverified) { SystemClock.uptimeMillis() }
+    val halt: () -> Unit = {
+        if (SystemClock.uptimeMillis() - born >= DeskDeafMs && vm.openKey(s) == vm.openKey(vm.state.value))
+            vm.onDesk { stop(rec.key, rec.turn) }
+    }
     // Its card is on the screen: the question is said there and nowhere else, and here stands how far the turn is.
-    if (rec.state == "waiting" && !rec.stopping && !(seen && rec.cards.isNotEmpty())) DeskAsk(rec, name, onAsk, vm.workspace::openOnComputer, halt)
-    else if (rec.works) DeskPill(rec, now, name, halt)
+    val down = deskDown(vm)
+    val receipts by remember(vm, rec.key) { vm.desk.state.map { it.receipts[rec.key] }.distinctUntilChanged() }.collectAsState(null)
+    receipts?.let { receipt ->
+        val pick = receipt.permission.pick
+        val suffix = when (pick.moment) {
+            "next" -> readingLabel("，下一条起", " · next message")
+            "step" -> readingLabel("，下一步起", " · next step")
+            else -> ""
+        }
+        val undoLabel = readingLabel("撤销权限更改", "Undo permission change")
+        Row(Modifier.padding(bottom = 6.dp).clip(CircleShape).background(LocalTeleply.current.panel)
+            .testTag("desk-undo").semantics { liveRegion = LiveRegionMode.Polite }
+            .clickable(role = Role.Button, enabled = !down && receipt.permission.was.isNotBlank(), onClickLabel = undoLabel) {
+                vm.onDesk { undo(receipt) }
+            }.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(pick.label + suffix + if (receipt.permission.was.isNotBlank()) "  ↶" else "", color = LocalTeleply.current.text)
+        }
+    }
+    if (down && (rec.active || rec.stopping) || rec.unverified || rec.stopUnconfirmed) {
+        val at = if (rec.verifiedAt > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(rec.verifiedAt)) else ""
+        val words = when {
+            rec.stopUnconfirmed -> readingLabel("尚未确认是否停下", "Stop not confirmed")
+            at.isNotEmpty() -> readingLabel("$at 之后没有消息", "No update since $at")
+            else -> readingLabel("暂时没有消息", "No recent update")
+        }
+        Row(Modifier.fillMaxWidth().testTag("desk-verify").heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClickLabel = readingLabel("再问一次", "Check again")) { vm.desk.verify(rec.key) }
+            .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(words, color = LocalTeleply.current.muted, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+            Icon(TeleplyIcons.Refresh, null, Modifier.size(40.dp).border(2.dp, LocalTeleply.current.line, CircleShape).padding(9.dp), tint = LocalTeleply.current.muted)
+        }
+    } else if (rec.state == "stopped") {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val at = rec.plan?.items.orEmpty().indexOfFirst { stepState(it.state) == "now" } + 1
+            Text(if (at > 0) readingLabel("停在第 $at 步", "Stopped at step $at") else readingLabel("停下了", "Stopped"),
+                color = LocalTeleply.current.muted, modifier = Modifier.weight(1f))
+            val resume = readingLabel("接着做", "Continue")
+            if (!down && chat.ready && chat.draft.isBlank() && s.catalog.capsAt(s.app, raw).sendModes.isNotEmpty()) {
+                PillButton(resume, {
+                    val current = vm.desk.state.value.recordOf(chat.key)
+                    if (current?.key == rec.key && current.turn == rec.turn && current.state == "stopped" &&
+                        !current.unverified && !current.stopUnconfirmed && !vm.desk.state.value.down &&
+                        chat.key == vm.composer.state.value.key && vm.composer.state.value.draft.isBlank()) {
+                        vm.composer.replaceDraft(resume)
+                        vm.composer.focusInput(resume)
+                    }
+                }, style = PillStyle.Text)
+            }
+        }
+    } else if (rec.state == "waiting" && !rec.stopping && !(seen && rec.cards.isNotEmpty())) DeskAsk(rec, name, onAsk, vm.workspace::openOnComputer, halt)
+    else if (rec.works) {
+        val file = remember(s.messages, rec.turn, rec.step, rec.state, rec.stopping) { currentToolFile(s.messages, rec) }
+        DeskPill(rec, now, name, halt, file, hideStep)
+    }
     val sent = { q: DeskQueued -> chat.submissions.firstOrNull { it.request == q.rid } }
-    val canEnd = rec.works && !rec.stopping && canKillCommand(raw) && !chat.killBusy && rec.queue.any { it.moment == "step" }
+    val canEnd = !down && !rec.unverified && !rec.stopUnconfirmed && rec.works && !rec.stopping && canKillCommand(raw) && !chat.killBusy && rec.queue.any { it.moment == "step" }
     DeskWaiting(rec, going, if (canEnd) ({ ending = true }) else null, chat.killNote, chat.killFailed,
         onNow = { q ->
             going = q.id
@@ -158,39 +218,53 @@ private fun StopSquare(ink: Color, onStop: () -> Unit) = Box(
  * has been at it, and the square that stops it. A tap unfolds the plan's steps in place. It never comes twice.
  */
 @Composable
-internal fun DeskPill(rec: DeskRecord, now: Long, assistant: String, onStop: () -> Unit) {
+internal fun DeskPill(rec: DeskRecord, now: Long, assistant: String, onStop: () -> Unit, file: String? = null, hideStep: Boolean = false) {
     val plan = rec.plan
     var open by rememberSaveable(rec.key, rec.turn) { mutableStateOf(false) }
     val unfolded = open && plan != null
     val (words, side) = DeskWords.pill(rec, assistant, unfolded, now); val asks = rec.state == "waiting"
-    val ink = DeskInk; val light = Color(0xFFF5F5F7)
+    val p = LocalTeleply.current; val light = p.text
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("desk-pill").clip(RoundedCornerShape(22.dp)).background(ink)
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("desk-pill").clip(RoundedCornerShape(24.dp)).background(p.page)
             .then(if (plan != null) Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = if (unfolded) "已展开" else "已收起" } else Modifier)
             .animateContentSize().padding(start = 14.dp, end = 6.dp),
     ) {
         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (plan != null && !rec.stopping) CircularProgressIndicator(progress = { plan.done.toFloat() / plan.total }, modifier = Modifier.size(16.dp), color = if (asks) DeskOrange else light, strokeWidth = 2.dp, trackColor = light.copy(alpha = 0.25f))
-            else if (asks && !rec.stopping) DeskDot(DeskWords.Waiting)
-            else CircularProgressIndicator(Modifier.size(16.dp), color = light, strokeWidth = 2.dp, trackColor = light.copy(alpha = 0.25f))
-            Text(words, style = MaterialTheme.typography.bodyMedium, color = light, maxLines = if (unfolded) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+            if (asks && !rec.stopping) DeskDot(DeskWords.Waiting)
+            if (!unfolded && !asks && !rec.stopping && (!hideStep || file != null)) CurrentStepMark()
+            if (hideStep && plan != null) Icon(if (unfolded) TeleplyIcons.ChevronDown else TeleplyIcons.ChevronRight,
+                readingLabel("步骤", "Steps"), modifier = Modifier.size(16.dp), tint = p.muted)
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                if (!hideStep || unfolded) Text(words, style = MaterialTheme.typography.bodyMedium, color = light, maxLines = if (unfolded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                if (file != null && !unfolded) Text(file, color = p.muted, style = MaterialTheme.typography.note, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
             if (side.isNotEmpty()) Text(side, style = MaterialTheme.typography.bodySmall, color = light.copy(alpha = 0.65f), maxLines = 1)
-            if (!rec.stopping && rec.canStop) StopSquare(light, onStop)
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                val track = p.line
+                if (plan != null && !rec.stopping || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    CircularProgressIndicator(progress = { if (plan == null || rec.stopping) 0.25f else (plan.done.toFloat() / plan.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.size(44.dp), color = ReadingGold, strokeWidth = 2.dp, trackColor = track)
+                } else CircularProgressIndicator(Modifier.size(44.dp), color = ReadingGold, strokeWidth = 2.dp, trackColor = track)
+                if (!rec.stopping && rec.canStop) StopSquare(light, onStop)
+                else Icon(if (rec.stopping) TeleplyIcons.Stop else TeleplyIcons.Clock, null, tint = light, modifier = Modifier.size(18.dp))
+            }
         }
         if (unfolded) Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(end = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (step in plan!!.items) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (step in plan!!.items) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val state = stepState(step.state); val here = state == "now"; val odd = state == "skipped" || state == "failed"
-                val ink = if (state == "failed") Color(0xFFFF9A9A) else light.copy(alpha = if (here) 1f else 0.7f)
-                Box(Modifier.size(18.dp).semantics { contentDescription = stepWord(state) }, contentAlignment = Alignment.Center) {
+                val ink = if (state == "failed") p.error else light.copy(alpha = if (here) 1f else 0.7f)
+                Box(Modifier.size(24.dp).semantics { contentDescription = stepWord(state) }, contentAlignment = Alignment.Center) {
                     when (state) {
+                        "now" -> CurrentStepMark()
                         "done" -> Icon(TeleplyIcons.Check, contentDescription = null, tint = light.copy(alpha = 0.65f), modifier = Modifier.size(15.dp))
                         "failed" -> Icon(TeleplyIcons.Close, contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
                         "skipped" -> Box(Modifier.size(width = 10.dp, height = 2.dp).background(ink, CircleShape))
-                        else -> Box(Modifier.size(if (here) 8.dp else 6.dp).background(light.copy(alpha = if (here) 1f else 0.4f), CircleShape))
+                        else -> Box(Modifier.size(6.dp).background(p.muted.copy(alpha = 0.55f), CircleShape))
                     }
                 }
                 Text(step.text, style = MaterialTheme.typography.bodyMedium, color = if (state == "failed") light else ink, fontWeight = if (here) FontWeight.Medium else null, modifier = Modifier.weight(1f))
                 if (odd) Text(stepWord(state), style = MaterialTheme.typography.bodySmall, color = ink)
+                if (state == "done") processTime(step.reportedAt)?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted) }
             }
         }
     }
@@ -210,7 +284,7 @@ internal fun DeskWaiting(rec: DeskRecord, busy: String, kill: (() -> Unit)?, kil
     if (rec.queue.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("desk-waiting").clip(TeleplyShape.Tray).background(p.tray).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (q in rec.queue) key(q.id) {
-            val held = q.moment == "held"; val idle = busy.isEmpty() && !rec.stopping
+            val held = q.moment == "held"; val idle = busy.isEmpty() && !rec.stopping && !rec.unverified && !rec.stopUnconfirmed
             Column(Modifier.fillMaxWidth()) {
                 Text(q.text, style = MaterialTheme.typography.bodyMedium, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // What becomes of it, and its buttons beside that; below it where the words or the letters are too large.
@@ -261,14 +335,19 @@ internal class DeskHalf(card: DeskCard) {
 @Composable
 internal fun DeskCardView(card: DeskCard, more: Int, assistant: String, half: DeskHalf, onSay: (DeskSay) -> Unit, onOpen: () -> Unit) {
     key(card.qid, card.id) {
-        CompositionLocalProvider(LocalTeleply provides DeskAnswerPalette) {
+        CompositionLocalProvider(LocalTeleply provides if (LocalTeleply.current.dark) DeskLightAnswers else DeskAnswerPalette) {
             DeskCardContent(card, more, assistant, half.forCard(card), { onSay(it.copy(pendingId = card.id)) }, onOpen)
         }
     }
 }
 
 private val DeskInk = Color(0xFF101012)
-private val DeskOrange = Color(0xFFFF863D)
+internal val ReadingGold = Color(0xFFE7BF43)
+private val DeskOrange = ReadingGold
+private val DeskLightAnswers = TeleplyLightPalette.copy(
+    noteBg = Color(0xFFF3F0EB), card = Color(0xFFE3DFD9), accent = DeskInk, onAccent = Color.White,
+    selected = Color(0xFFDEDAD6), onSelected = DeskInk, askDot = DeskInk,
+)
 private val DeskAnswerPalette = TeleplyDarkPalette.copy(
     noteBg = DeskInk, card = Color(0xFF1D1D22), accent = Color.White, onAccent = DeskInk,
     selected = Color(0xFF353539), onSelected = Color.White, askDot = DeskOrange,
@@ -310,7 +389,10 @@ private fun DeskCardContent(card: DeskCard, more: Int, assistant: String, half: 
                 val chosen = half.keys[q.id].orEmpty()
                 if (!many && !q.multi) {
                     // One question with one answer: the tap is the answer.
-                    if (q.options.isNotEmpty()) DeskAnswers(card, q.options, born, quiet = short) { onSay(DeskSay(it.key)) }
+                    if (q.options.isNotEmpty()) {
+                        DeskAnswerButtons(card, q.options, born, { onSay(DeskSay(it.key)) }, onSay, lightPanel = !p.dark)
+                        if (short) DeskSkip(card, born) { onSay(DeskSay("skip")) }
+                    }
                 } else for (o in q.options) OptionCard(o.label, o.description, o.key in chosen, enabled = idle, multiple = q.multi, description = "选择${o.label}") { on ->
                     if (young()) return@OptionCard
                     half.keys[q.id] = if (q.multi) (if (on) chosen + o.key else chosen - o.key) else setOf(o.key)
@@ -344,43 +426,70 @@ private const val ConfirmMs = 4000L
 
 /** The list and the conversation share one guard and fixed button positions, including while sending. */
 @Composable
-internal fun DeskAnswerButtons(card: DeskCard, options: List<DeskOption>, born: Long, onAnswer: (DeskOption) -> Unit) {
+internal fun DeskAnswerButtons(card: DeskCard, options: List<DeskOption>, born: Long, onAnswer: (DeskOption) -> Unit,
+    onHand: ((DeskSay) -> Unit)? = null, lightPanel: Boolean = false) {
+    val hand = card.hand?.takeIf { onHand != null }
+    val gold = hand?.let { DeskOption("hand:" + it.value, it.label, danger = it.confirm) }
+    val choices = if (gold == null) options else options.sortedBy { it.confirmOn(card) } + gold
+    fun needs(o: DeskOption) = if (o === gold) o.danger else o.confirmOn(card)
+    val outside = LocalReadingTouch.current
+    val bounds = remember { mutableMapOf<String, Rect>() }
     val idle = card.sending.isEmpty()
-    var armed by remember(card.qid, card.id, born, idle) { mutableStateOf<Pair<String, Long>?>(null) }
+    var armed by remember(card.qid, card.id, born, idle, hand) { mutableStateOf<Pair<String, Long>?>(null) }
+    CancelOnOutsideTouch(outside, armed?.first, bounds) { armed = null }
     LaunchedEffect(armed) { if (armed != null) { delay(ConfirmMs); armed = null } }
     val style = MaterialTheme.typography.labelLarge
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
-    val first = options.firstOrNull { !it.confirmOn(card) && card.kind != "approval" } ?: options.firstOrNull { !it.danger }
+    val first = options.find { it.key == hand?.optionKey } ?: options.firstOrNull { !it.confirmOn(card) && card.kind != "approval" } ?: options.firstOrNull { !it.danger }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val room = with(density) { ((maxWidth - 8.dp) / 2 - 28.dp).roundToPx() }
+        val availableWidth = maxWidth
+        val tapAgain = readingLabel("再点一次", "Tap again")
+        val room = with(density) { ((maxWidth - 8.dp) / 2 - 22.dp).roundToPx() }
         val pair = options.all { o ->
-            val longest = if (o.confirmOn(card)) "再点一次，${o.label}" else o.label
+            val longest = if (needs(o) && gold == null) "再点一次，${o.label}" else o.label
             o.description.isBlank() && measure.measure(longest, style, softWrap = false).size.width <= room
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (line in options.chunked(if (pair) 2 else 1)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val three = gold != null && choices.size == 3 && pair && choices.all {
+                measure.measure(if (needs(it) && it.label.length < tapAgain.length) tapAgain else it.label, style, softWrap = false).size.width <=
+                    with(density) { ((availableWidth - 16.dp) / 3 - 16.dp).roundToPx() }
+            }
+            for (line in choices.chunked(if (three) 3 else if (pair) 2 else 1)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (o in line) key(o.key) {
                     val confirm = armed?.first == o.key
                     val going = card.sending == o.key
                     val white = o == first && !o.danger
-                    val ink = when { o.danger -> Color(0xFFFF9992); white -> DeskInk; else -> Color.White }
-                    val label = if (confirm) "再点一次，${o.label}" else o.label
+                    val ink = when {
+                        o === gold -> DeskInk
+                        o.danger -> if (lightPanel) Color(0xFFAA1818) else Color(0xFFFF9992)
+                        white == lightPanel -> Color.White
+                        else -> DeskInk
+                    }
+                    val label = if (!confirm) o.label else if (gold != null) tapAgain else "再点一次，${o.label}"
                     Row(
-                        Modifier.weight(1f).heightIn(min = 46.dp).clip(RoundedCornerShape(23.dp))
-                            .background(if (white) Color.White else Color(0xFF303034))
+                        Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                            .onGloballyPositioned { bounds[o.key] = it.boundsInWindow() }
+                            .then(if (o === gold) Modifier.testTag("desk-hand") else Modifier)
+                            .background(when {
+                                o === gold -> ReadingGold
+                                white -> if (lightPanel) DeskInk else Color.White
+                                lightPanel -> Color(0xFFE0DDD9)
+                                else -> Color(0xFF303034)
+                            })
                             .clickable(enabled = idle, role = Role.Button) {
                                 val now = SystemClock.uptimeMillis()
                                 if (now - born < DeskDeafMs) return@clickable
                                 val last = armed
-                                if (o.confirmOn(card) && (last?.first != o.key || now - last.second >= ConfirmMs)) {
+                                if (needs(o) && (last?.first != o.key || now - last.second >= ConfirmMs)) {
                                     armed = o.key to now
                                 } else {
                                     if (last != null && now - last.second < DeskDeafMs) return@clickable
                                     armed = null
-                                    onAnswer(o)
+                                    if (o === gold) onHand?.invoke(DeskSay(hand = hand, confirmed = hand.confirm))
+                                    else onAnswer(o)
                                 }
-                            }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            }.padding(horizontal = if (three) 6.dp else 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                     ) {
                         if (going) CircularProgressIndicator(Modifier.size(16.dp), color = ink, strokeWidth = 2.dp, trackColor = Color.Transparent)
@@ -424,14 +533,16 @@ internal fun MenuScope.DeskPermissionMenu(vm: ReaderViewModel, key: String) {
     val state by vm.desk.state.collectAsState(); val rec = state.record(key); val c = state.choices(key)
     if (rec == null || c == null || c.permissions.isEmpty()) return MenuLoading("正在读这台电脑上的选项…")
     val now = rec.pick("permission"); val general = c.whenIs["permission"].orEmpty().ifBlank { "now" }
-    var sure by remember { mutableStateOf("") }
+    var sure by remember(key, now, c) { mutableStateOf("") }
+    var armedAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(sure, armedAt) { if (sure.isNotBlank()) { delay(ConfirmMs); sure = "" } }
     MenuCaption(DeskWords.moment(general).let { if (it.isEmpty()) "哪些事要先问我" else "哪些事要先问我（$it）" })
     for (o in c.permissions) {
         val same = o.value == now?.value
         val own = if (!same && o.moment.isNotBlank() && o.moment != general) when (o.moment) { "now" -> "马上"; "step" -> "下一步起"; else -> "下一条起" } else ""
         MenuRow(
             if (sure == o.value) "再点一次，换成「${o.label}」" else o.label,
-            { if (!same) { if (o.danger && sure != o.value) sure = o.value else { dismiss(); vm.onDesk { set(key, mapOf("permission" to DeskPick(o.value, o.label)), confirmed = o.danger).await() } } } else dismiss() },
+            { if (!same) { if (o.danger && (sure != o.value || SystemClock.uptimeMillis() - armedAt >= ConfirmMs)) { sure = o.value; armedAt = SystemClock.uptimeMillis() } else { dismiss(); vm.onDesk { set(key, mapOf("permission" to DeskPick(o.value, o.label)), confirmed = o.danger).await() } } } else dismiss() },
             detail = listOf(o.hint, own).filter(String::isNotBlank).joinToString(" · ").ifBlank { null }, trailing = if (same) MenuTrailing.Checked else MenuTrailing.None, danger = o.danger && !same, dismissOnClick = false,
         )
     }

@@ -189,11 +189,35 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
     val moved = remember(places) { SystemClock.uptimeMillis() }
     val clock = deskClock(vm.desk, desk)
     val scope = rememberCoroutineScope()
+    val requests = remember(s.scope, desk.book.run, device) { mutableMapOf<String, Any>() }
+    val reload: (DeskRow) -> Unit = { row ->
+        if (row.id !in requests) {
+            val token = Any()
+            requests[row.id] = token
+            scope.launch {
+                try {
+                    val items = vm.desk.thing(row.id)
+                    val current = vm.desk.state.value
+                    if (items != null && requests[row.id] === token && current.device == device &&
+                        current.book.run == desk.book.run && current.book.rows[row.id]?.count == row.count &&
+                        row.id in unfolded) unfolded[row.id] = items
+                } finally {
+                    if (requests[row.id] === token) requests.remove(row.id)
+                }
+            }
+        }
+    }
+    var threadPage by rememberSaveable(s.scope, device, desk.book.run) { mutableStateOf<String?>(null) }
     val toggleRow: (DeskRow) -> Unit = { row ->
+        if (row.id.startsWith("thread:")) threadPage = row.id.takeUnless { it in unfolded }
         if (unfolded.remove(row.id) == null) {
             unfolded[row.id] = emptyList()
-            if (row.count > row.items.size) scope.launch { vm.desk.thing(row.id)?.let { all -> if (row.id in unfolded) unfolded[row.id] = all } }
-        }
+            if (row.count > row.items.size) reload(row)
+        } else requests.remove(row.id)
+    }
+    LaunchedEffect(threadPage, desk.book.run) {
+        val row = threadPage?.let { desk.book.rows[it] } ?: return@LaunchedEffect
+        if (row.id !in unfolded) toggleRow(row)
     }
     renaming?.let { row ->
         var name by remember(row.id) { mutableStateOf(row.name) }
@@ -236,21 +260,24 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
     var all by rememberSaveable(s.scope, device) { mutableStateOf(false) }
     val asOnComputer = query.isBlank() && s.showsDesk()
     val hasDesk = desk.on && desk.device == device
-    val deskList = if (asOnComputer && hasDesk) {
-        val board = remember(desk.book.rows, desk.book.order, desk.book.live, desk.clicks, desk.open, s.hidden, unfolded.toMap()) {
-            homeBoard(desk, s.hidden, unfolded)
-        }
+    val homeEligible = hasDesk && s.listGroup == "mine" && s.listSort == "updated" &&
+        s.listSource == "all" && s.listStatus == "all"
+    val deskList = if (homeEligible && (!all || asOnComputer)) {
         val old = remember(s.currentLayoutRows, s.chats) { (s.currentLayoutRows.values + s.chats).associateBy(::chatKey) }
+        val board = remember(desk.book.rows, desk.book.order, desk.book.live, desk.clicks, desk.open,
+            desk.down, s.hidden, unfolded.toMap(), old) {
+            homeBoard(desk, s.hidden, unfolded, old)
+        }
         val groups = s.layout?.groups.orEmpty().takeIf { s.layoutDevice == device }.orEmpty()
-        DeskList(board, old, groups, desk, clock, unfolded, moved, folds, toggleFold, swipe, toggleRow,
+        DeskList(board, old, groups, desk, clock, unfolded, moved, folds, toggleFold, swipe, reload, toggleRow,
             { renaming=it }, { moving=it }, { naming=NameRequest(it,null) }, { deleting=it })
     } else null
     if (deskList != null && !all) {
-        HomeScreen(deskList, s, vm, modifier.fillMaxSize(), onMenu) { all = true }
+        HomeScreen(deskList, s, vm, modifier.fillMaxSize(), onMenu, query, { query = it }) { all = true }
         return
     }
     val backHome: (() -> Unit)? = if (deskList != null) ({ all = false }) else null
-    BackHandler(enabled = backHome != null) { backHome?.invoke() }
+    BackHandler(enabled = s.screen == Screen.Chats && backHome != null) { backHome?.invoke() }
     GlassScreen(
         modifier.fillMaxSize().background(p.page),
         topEdge = barHeight + 12.dp,
@@ -262,7 +289,7 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
             ) {
                 item(key = "jobs") { NewJobDock(s, vm) }
                 item(key = "chips") { SourceChips(s, vm) }
-                item(key = "search") { SearchLine(query, { query = it }, { vm.searchChats(query) }) }
+                item(key = "search") { SearchLine(query, { query = it }) { vm.searchChats(query) } }
                 if (deskList != null) deskRows(deskList, s, vm)
                 // Whether this computer has the new list is known in a moment; until then nothing stands here that would jump.
                 else if (!asOnComputer || desk.offered != null || desk.late || desk.device != s.device?.id)
@@ -331,10 +358,7 @@ private fun ListTopBar(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, 
                     .padding(vertical = 2.dp),
             )
         }
-        // A computer with none of the apps (or none that can start a new chat) has nothing to start a conversation in.
-        val noApps = s.newableApps()?.isEmpty() == true
-        TeleplyIconButton(TeleplyIcons.New, "新建对话", { vm.startNew(listSourceIDs(s.listSource).firstOrNull() ?: s.app) }, enabled = s.device != null && !noApps,
-            disabledReason = if (noApps) "这台电脑上没有找到可用的桌面应用" else null)
+        if (s.screen == Screen.Chats) NewConversationButton(s, vm, Modifier.homeGlass(), "新建对话")
     }
 }
 
@@ -512,10 +536,10 @@ private fun MenuScope.ListDisplayMenu(vm: ReaderViewModel) {
 
 /** Search box under the chips (web placeholder). Searches as you stop typing, or on the keyboard's search key. */
 @Composable
-private fun SearchLine(value: String, onValue: (String) -> Unit, onSearch: () -> Unit) {
+internal fun SearchLine(value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "搜索对话标题或文件夹", onSearch: () -> Unit) {
     val p = LocalTeleply.current
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 44.dp).clip(CircleShape).background(p.control)
+        modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 48.dp).clip(CircleShape).background(p.control)
             .then(if (p.dark) Modifier.border(1.dp, p.edge, CircleShape) else Modifier)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -523,11 +547,11 @@ private fun SearchLine(value: String, onValue: (String) -> Unit, onSearch: () ->
         Icon(TeleplyIcons.Search, contentDescription = null, tint = p.muted, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            if (value.isEmpty()) Text("搜索对话标题或文件夹", style = MaterialTheme.typography.bodyLarge, color = p.muted, maxLines = 1)
+            if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = p.muted, maxLines = 1)
             BasicTextField(
                 value,
                 onValue,
-                Modifier.fillMaxWidth().testTag("chat-search").semantics { contentDescription = "搜索对话标题或文件夹" },
+                Modifier.fillMaxWidth().testTag("chat-search").semantics { contentDescription = hint },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                 singleLine = true,
                 cursorBrush = SolidColor(p.accent),
@@ -535,7 +559,7 @@ private fun SearchLine(value: String, onValue: (String) -> Unit, onSearch: () ->
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             )
         }
-        if (value.isNotEmpty()) TeleplyIconButton(TeleplyIcons.Close, "清除搜索", { onValue(""); onSearch() }, style = IconButtonStyle.Plain, tint = p.muted)
+        if (value.isNotEmpty()) TeleplyIconButton(TeleplyIcons.Close, "清除搜索", { onValue("") }, style = IconButtonStyle.Plain, tint = p.muted)
     }
 }
 
@@ -703,7 +727,7 @@ internal fun LazyListScope.childItems(chat: Chat, s: ReaderState, vm: ReaderView
         }
     }
 }
-private fun LazyListScope.moreItem(s: ReaderState,vm: ReaderViewModel) {
+internal fun LazyListScope.moreItem(s: ReaderState,vm: ReaderViewModel) {
     if (s.listMore) item(key = "more") {
         Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
             PillButton("加载更多对话", vm::moreChats, enabled = !s.listLocked)
@@ -732,7 +756,7 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                 .padding(horizontal = 4.dp, vertical = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (chat.app.isNotBlank()) SourceBadge(chat.app)
+                if (chat.app.isNotBlank()) HomeLogo(chat.app)
                 Text(chat.title + when (open) { true -> " ▾"; false -> " ▸"; null -> "" }, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 val ago = agoLabel(chat.updated)
                 if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1)
@@ -789,7 +813,8 @@ private fun ChildRow(chat: Chat, parent: Chat, depth: Int, enabled: Boolean, mod
         Box(Modifier.padding(start = (11 + 12 * (depth - 1)).dp, top = 8.dp, bottom = 8.dp).width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(p.line.copy(alpha = p.line.alpha / depth)))
         Column(Modifier.weight(1f).padding(start = 11.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (chat.app != parent.app) { SourceBadge(chat.app, compact = true); Spacer(Modifier.width(4.dp)) }
+                HomeLogo(chat.app.ifBlank { parent.app }, 16.dp)
+                Spacer(Modifier.width(4.dp))
                 Text(chat.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 val ago = agoLabel(chat.updated)
                 if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))

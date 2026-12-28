@@ -3,7 +3,15 @@ package com.pocketagentdesk.teleply
 import org.json.JSONObject
 
 data class Computer(val id: String, val label: String, val connectable: Boolean)
-data class Account(val devices: List<Computer>, val email: String)
+data class Account(val devices: List<Computer>, val email: String,
+                   val voiceUsed: Int = 0, val voiceCap: Int = 0)
+
+internal fun readAccountState(data: JSONObject): Account {
+    val voice = data.optJSONObject("voice")
+    return Account(data.rows("devices") { Computer(it.getString("id"), it.string("label"), it.optBoolean("connectable")) },
+        data.string("email"), (voice?.optInt("used_s") ?: 0).coerceAtLeast(0),
+        (voice?.optInt("cap_s") ?: 0).coerceAtLeast(0))
+}
 /**
  * [app] is the source application ("" when a single-source list did not say); [updated] is milliseconds.
  * A row may carry [children] that fold under it (DeepSeek subagents, one-shot sessions a script started from it), with

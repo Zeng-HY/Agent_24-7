@@ -2,6 +2,7 @@ package com.pocketagentdesk.teleply
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -57,6 +58,7 @@ class NativeApplication : android.app.Application() {
 /** A notification tapped: which computer, app and conversation to open once this phone's account is known (design-2 §3.4.1). */
 data class PushOpen(val device:String,val app:String,val chat:String)
 class MainActivity : ComponentActivity() {
+    private val incoming by viewModels<IncomingMedia>()
     private var watchToken by mutableStateOf<String?>(null)
     private var pushOpen by mutableStateOf<PushOpen?>(null)
     override fun onStart() { super.onStart(); CrashRecord.note("回到前台") }
@@ -67,15 +69,32 @@ class MainActivity : ComponentActivity() {
         val chat=intent?.getStringExtra(PushExtraChat).orEmpty()
         pushOpen=if(device.isNotBlank() && chat.isNotBlank() && app.isNotBlank()) PushOpen(device,app,chat) else null
     }
-    override fun onNewIntent(intent:android.content.Intent) { super.onNewIntent(intent);setIntent(intent);watchToken=intent.getStringExtra(WatchManager.EXTRA);readPush(intent) }
+    private fun acceptIntent(value: android.content.Intent, restored: Boolean) {
+        if (value.isAttachmentIntent()) {
+            // A share cannot double as a notification or identify any account, device or thread.
+            watchToken = null
+            pushOpen = null
+            setIntent(android.content.Intent(this, MainActivity::class.java))
+            if (!restored && value.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                incoming.review(this, value)
+            }
+        } else {
+            setIntent(value)
+            watchToken = value.getStringExtra(WatchManager.EXTRA)
+            readPush(value)
+        }
+    }
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        acceptIntent(intent, false)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val graph=application as NativeApplication
         val store=graph.store
         val vault=graph.vault
-        watchToken=intent.getStringExtra(WatchManager.EXTRA)
-        readPush(intent)
+        acceptIntent(intent, savedInstanceState != null)
         // The switch is on: make sure the connection is running (the service is idempotent; a reboot starts it too).
         runCatching { graph.push.ensureRunning() }
         setContent {
@@ -112,7 +131,13 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars=!dark
                 }
             }
-            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm, guidance = true); StartupCrashDialog() }
+            TeleplyTheme(state.theme,state.dynamic) {
+                Column(Modifier.fillMaxSize()) {
+                    IncomingMediaBar(incoming, state, vm)
+                    Box(Modifier.weight(1f)) { ReaderApp(state,vm, guidance = true) }
+                }
+                StartupCrashDialog()
+            }
         }
     }
 }
@@ -159,7 +184,9 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
     // Pictures in an answer come from the workspace's reader into this phone's cache (§6.1, §7).
     val thumbs: suspend (FileRef,Int) -> android.graphics.Bitmap? = remember(vm,caches) { { file,width -> vm.workspace.answerThumb(caches,file,width) } }
     val note by vm.answerNote.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalGuidance provides guidance, LocalUriHandler provides links, LocalAnswerThumb provides thumbs, LocalAgentCatalog provides s.catalog) { ReaderScreens(s,vm) }
+    HomeTextSize {
+        CompositionLocalProvider(LocalGuidance provides guidance, LocalUriHandler provides links, LocalAnswerThumb provides thumbs, LocalAgentCatalog provides s.catalog) { ReaderScreens(s,vm) }
+    }
     note?.let { n ->
         AlertDialog(
             onDismissRequest=vm::dismissAnswerNote,
@@ -238,32 +265,16 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
     }
     MenuHost(Modifier.fillMaxSize()) {
         SheetHost {
-            val drawer=rememberDrawerState(DrawerValue.Closed)
-            val scope=rememberCoroutineScope()
-            LaunchedEffect(drawer.currentValue) { if(drawer.currentValue==DrawerValue.Open) vm.loadTree() }
-            BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
             // 登录 is the first page (0.9): back leaves the app there, except from the local demo, which goes back to it.
             val canBack=s.screen in listOf(Screen.Settings,Screen.Developer,Screen.Reading,Screen.Service) || s.screen==Screen.Login && s.fixture || s.screen==Screen.Devices && s.device!=null
-            BackHandler(canBack && !drawer.isOpen && !imeVisible) { vm.back() }
+            BackHandler(canBack && !imeVisible) { vm.back() }
             BackHandler(imeVisible) { keyboard?.hide() }
             val savedPages=rememberSaveableStateHolder()
-            val openMenu:()->Unit={ scope.launch { drawer.open() } }
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val drawerWidth=min(320.dp,maxWidth*0.88f)
+                val drawerWidth=min(380.dp,(maxWidth - 64.dp).coerceAtLeast(1.dp))
                 val twoPane=useTwoPane(maxWidth.value,maxHeight.value,fontScale)
                 val listWidth=if(maxWidth>=1200.dp) 412.dp else 360.dp
-                ModalNavigationDrawer(
-                    drawerState=drawer,
-                    gesturesEnabled=drawer.isOpen || s.screen==Screen.Chats || twoPane && s.screen==Screen.Reading,
-                    scrimColor=p.scrim,
-                    drawerContent={
-                        // A closed drawer stays composed for the swipe; TalkBack and tests must not reach its buttons.
-                        val hidden=drawer.currentValue==DrawerValue.Closed && drawer.targetValue==DrawerValue.Closed
-                        ModalDrawerSheet(drawerShape=TeleplyShape.Drawer,drawerContainerColor=p.panel,drawerContentColor=p.text,drawerTonalElevation=0.dp,windowInsets=WindowInsets(0),modifier=Modifier.width(drawerWidth).then(if(hidden) Modifier.clearAndSetSemantics { } else Modifier)) {
-                            WorkspaceDrawer(s,vm,{ scope.launch { drawer.close() } },drawerWidth,opening=drawer.targetValue==DrawerValue.Open)
-                        }
-                    },
-                ) {
+                HomeNavigation(s,vm,drawerWidth,imeVisible) { openMenu ->
                     Column(Modifier.fillMaxSize().background(p.page)) {
                         if (s.fixture && s.screen == Screen.Chats) {
                             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,9 +292,9 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
                                 Row(Modifier.fillMaxSize().testTag("two-pane")) {
                                     Box(Modifier.width(listWidth).fillMaxHeight()) { savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) } }
                                     Spacer(Modifier.width(24.dp))
-                                    Box(Modifier.weight(1f).fillMaxHeight()) { ChatScreen(s,vm,null) }
+                                    Box(Modifier.weight(1f).fillMaxHeight()) { ChatScreen(s,vm,null,openMenu) }
                                 }
-                            } else ChatScreen(s,vm,vm::back)
+                            } else ChatScreen(s,vm,vm::back,openMenu)
                             Screen.Settings -> SettingsScreen(s,vm) { replay = true }
                             Screen.Developer -> DeveloperScreen(s,vm)
                         }
@@ -522,6 +533,7 @@ private fun themeLabel(theme: String) = when (theme) {
             DisplaySettingsContent(vm, s)
         }
         SettingsSubPage.Appearance -> PageFrame("外观", null, { subPage = null }) {
+            HomeSizeSteps()
             val choices = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
             CardSection {
                 choices.forEachIndexed { index, (value, label) ->

@@ -36,8 +36,8 @@ private val FileTypeMarks: Map<String, FileTypeMark> = listOf(
     FileTypeMark("</>", 0xFF7A55D6) to "py r js ts tsx jsx kt kts swift java c h cpp hpp cs go rs rb php sh ps1 bat sql json yaml yml toml xml html htm css ipynb",
     FileTypeMark("IMG", 0xFF12A3A3) to "png jpg jpeg gif webp heic heif bmp tif tiff",
     FileTypeMark("SVG", 0xFF0E8F8F) to "svg",
-    FileTypeMark("♪", 0xFFD24C8E) to "mp3 wav m4a aac flac ogg",
-    FileTypeMark("▶", 0xFF5B5BD6) to "mp4 mov m4v avi mkv webm",
+    FileTypeMark("♪", 0xFFD24C8E) to "mp3 wav m4a aac flac ogg caf amr opus oga aif aiff wma m4b",
+    FileTypeMark("▶", 0xFF5B5BD6) to "mp4 mov m4v avi mkv webm mpeg mpg 3gp 3g2 wmv mts",
     FileTypeMark("APK", 0xFF3DA35D) to "apk",
     FileTypeMark("EXE", 0xFF4B5563) to "exe msi",
 ).flatMap { (mark, extensions) -> extensions.split(' ').map { it to mark } }.toMap()

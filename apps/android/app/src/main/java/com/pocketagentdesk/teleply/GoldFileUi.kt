@@ -87,30 +87,43 @@ internal fun GoldFileChips(files: List<GoldFileTarget>, open: (GoldFileTarget) -
 private fun DeskMade.label() = if (more) "另外 $count 个在 $name" else name
 
 @Composable
-internal fun GoldFileCard(target: GoldFileTarget, vm: ReaderViewModel) {
+internal fun GoldFileCard(target: GoldFileTarget, vm: ReaderViewModel, loading: Boolean) {
     val file = target.file
+    if (file.kind != "picture") {
+        val detail = when {
+            file.more -> ""
+            file.kind == "web" -> "网页"
+            file.size > 0 -> fileSize(file.size)
+            else -> ""
+        }
+        AnswerFileRow(file.label(), detail, Modifier.padding(top = 10.dp).testTag("page.made.${file.n}"),
+            loading = loading, open = { vm.openMade(target) }) {
+            if (file.more) Icon(TeleplyIcons.Folder, null, Modifier.size(28.dp), tint = LocalTeleply.current.muted)
+            else FileTypeIcon(file.name, 30.dp)
+        }
+        return
+    }
     val paper = if (LocalTeleply.current.dark) Color(0xffebebed) else Color.White
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().padding(top = 10.dp).shadow(1.dp, shape).background(paper)
         .testTag("page.made.${file.n}").clickable(role = Role.Button) { vm.openMade(target) }) {
-        val bitmap = if (file.kind == "picture") key(target) {
+        val bitmap = key(target) {
             val picture by produceState<android.graphics.Bitmap?>(null, target) {
                 val bytes = vm.desk.madeThumb(target) ?: return@produceState
                 value = withContext(Dispatchers.Default) { decodeThumb(bytes, 320) }
             }
             picture
-        } else null
+        }
         if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 220.dp),
             contentScale = ContentScale.Fit)
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (bitmap == null) Box(Modifier.size(46.dp, 58.dp), contentAlignment = Alignment.Center) {
-                if (file.more) Icon(TeleplyIcons.Folder, null, Modifier.size(32.dp), tint = PaperInk)
-                else FileTypeIcon(file.name, 52.dp)
+                FileTypeIcon(file.name, 52.dp)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(file.label(), color = PaperInk, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                if (!file.more) Text(if (file.kind == "web") "网页" else fileSize(file.size), fontSize = 13.sp, color = PaperDim)
+                Text(fileSize(file.size), fontSize = 13.sp, color = PaperDim)
             }
         }
     }

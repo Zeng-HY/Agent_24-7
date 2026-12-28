@@ -77,6 +77,9 @@ enum class SheetStyle {
     /** Short choices (model, mode, permission): large-tier glass floating 8dp in, 28dp corners, like iOS 26. */
     Glass,
 
+    /** A floating compose sheet with its own handle and a single frosted surface. */
+    NewChat,
+
     /** A full-screen detail page (file preview, diff); it brings its own title bar. */
     Page,
 }
@@ -109,7 +112,7 @@ fun SheetHost(content: @Composable () -> Unit) {
     val mode = LocalGlassMode.current
     val glass = mode != GlassMode.Solid && previewCount.value == 0
     val record = rememberLayerBackdrop()
-    val glassOpen = state.entries.any { it.style == SheetStyle.Glass }
+    val glassOpen = state.entries.any { it.style == SheetStyle.Glass || it.style == SheetStyle.NewChat && TeleplyMotion.enabled() }
     val open = state.entries.any { it.wanted }
     CompositionLocalProvider(LocalSheetHost provides state, LocalBackdropRecording provides (LocalBackdropRecording.current || (glass && glassOpen))) {
         Box(Modifier.fillMaxSize()) {
@@ -183,14 +186,15 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
         withFrameNanos { }
         if (entry.wanted) entry.visible.targetState = true
     }
+    val composing = entry.style == SheetStyle.NewChat
     val transition = rememberTransition(entry.visible, label = "sheet")
     val animate = remember { TeleplyMotion.enabled() }
     // Web values (spec 5): 200 ms from 12dp below and 0.98; the dimmed page fades in 160 ms; closing 120 ms.
     val progress by transition.animateFloat(
-        transitionSpec = { if (!animate) tween(80) else if (targetState) tween(200, easing = TeleplyMotion.StandardDecelerate) else tween(120) },
+        transitionSpec = { if (composing && !animate) snap() else if (!animate) tween(80) else if (targetState) tween(200, easing = TeleplyMotion.StandardDecelerate) else tween(120) },
         label = "sheet-progress",
     ) { if (it) 1f else 0f }
-    val scrim by transition.animateFloat(transitionSpec = { if (targetState) tween(160) else tween(120) }, label = "sheet-scrim") { if (it) 1f else 0f }
+    val scrim by transition.animateFloat(transitionSpec = { if (composing && !animate) snap() else if (targetState) tween(160) else tween(120) }, label = "sheet-scrim") { if (it) 1f else 0f }
     LaunchedEffect(entry.wanted, entry.visible.currentState, entry.visible.isIdle) {
         if (!entry.wanted && entry.visible.isIdle && !entry.visible.currentState) state.entries.remove(entry)
     }
@@ -205,7 +209,7 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer { alpha = scrim }
-                    .background(p.scrim)
+                    .background(if (composing) p.scrim.copy(alpha = if (p.dark) .27f else .12f) else p.scrim)
                     .pointerInput(entry, closing) { if (!closing) detectTapGestures { entry.onDismiss() } },
             )
         }
@@ -220,7 +224,7 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
             // stayed after it, then vanished in one frame).
             val frame = when (entry.style) {
                 SheetStyle.Page -> Modifier.fillMaxSize()
-                SheetStyle.Glass -> Modifier
+                SheetStyle.Glass, SheetStyle.NewChat -> Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
@@ -235,6 +239,7 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
             }
             val skin = when (entry.style) {
                 SheetStyle.Page -> Modifier.background(p.page)
+                SheetStyle.NewChat -> Modifier.newSheetSurface()
                 SheetStyle.Glass -> Modifier.glass(GlassSheetShape, GlassSize.Large).clip(GlassSheetShape)
                 SheetStyle.Opaque -> Modifier
                     .softShadow(TeleplyShape.SheetTop, p, TeleplyShadow.Panel)
@@ -263,18 +268,21 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
                 if (page) {
                     entry.content(this)
                 } else {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .draggable(
-                                dragState,
-                                Orientation.Vertical,
-                                enabled = !closing,
-                                onDragStopped = { velocity ->
-                                    val far = drag.value > with(density) { 96.dp.toPx() } || velocity > 1200f
-                                    if (far) entry.onDismiss() else drag.animateTo(0f, tween(160))
-                                },
-                            )
-                            .padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                    val dragArea = Modifier.fillMaxWidth()
+                        .draggable(
+                            dragState,
+                            Orientation.Vertical,
+                            enabled = !closing,
+                            onDragStopped = { velocity ->
+                                val far = drag.value > with(density) { 96.dp.toPx() } || velocity > 1200f
+                                if (far) entry.onDismiss()
+                                else if (composing && !animate) drag.snapTo(0f)
+                                else drag.animateTo(0f, tween(160))
+                            },
+                        )
+                    if (composing) NewSheetHandle(dragArea, !closing, entry.onDismiss)
+                    else Row(
+                        dragArea.padding(start = 16.dp, end = 8.dp, top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(entry.title, style = MaterialTheme.typography.sheetTitle, color = p.text, modifier = Modifier.weight(1f).semantics { heading() })
@@ -282,7 +290,7 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
                         TeleplyIconButton(TeleplyIcons.Close, "关闭", { entry.onDismiss() }, style = IconButtonStyle.Plain, enabled = !closing)
                     }
                     Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = if (composing) 0.dp else 8.dp, bottom = if (composing) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) { entry.content(this) }
                 }
@@ -293,4 +301,3 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
 
 /** 28dp on all corners: the floating short-choice sheet (spec 2.5 item 3). */
 private val GlassSheetShape = RoundedCornerShape(28.dp)
-

@@ -100,7 +100,7 @@ fun UsageSheet(vm: ReaderViewModel, onClose: () -> Unit) {
         }
     }
 
-    TeleplySheet("用量", onClose) {
+    TeleplySheet(homeText("用量", "Usage"), onClose) {
         val catalog = LocalAgentCatalog.current
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(catalog.usageTitle("各助手的用量"), style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.weight(1f))
@@ -222,16 +222,17 @@ private fun GenericUsageBlock(title: String, usage: AgentUsage, now: Long, zone:
     }
 }
 
-/** One limit: its name and how much is used, a bar, and the line under it (when it resets, or nothing). */
+/** One limit: its name and how much remains, a bar, and the line under it (when it resets, or nothing). */
 @Composable
 private fun WindowRow(window: UsageWindow, line: String) {
     val p = LocalTeleply.current
+    val remaining = (100 - window.usedPercent).coerceIn(0, 100)
     Column(Modifier.fillMaxWidth()) {
-        Text("${window.name}　已用 ${window.usedPercent}%", style = MaterialTheme.typography.bodyMedium, color = p.text)
+        Text(window.name + "　" + homeText("剩余 $remaining%", "$remaining% left"), style = MaterialTheme.typography.bodyMedium, color = p.text)
         LinearProgressIndicator(
-            progress = { window.usedPercent / 100f },
-            modifier = Modifier.fillMaxWidth().height(4.dp).padding(top = 2.dp),
-            color = if (window.usedPercent >= 90) p.error else p.accent,
+            progress = { remaining / 100f },
+            modifier = Modifier.fillMaxWidth().padding(top = 5.dp).height(9.dp),
+            color = HomeGold,
             trackColor = p.line,
         )
         if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)

@@ -54,9 +54,9 @@ private class ClaudePressApi:ReadApi by FixtureApi() {
 class WorkspaceControllerTest {
     @Test fun pickPlanKeepsTheFirstPicksWithinEachLimit() {
         val picks = listOf("a" to true, "b" to false, "c" to true, "d" to true, "e" to false)
-        val plan = pickPlan(picks, images = 3, files = 9, maxImages = 5)
+        val plan = pickPlan(picks, images = 3, files = 14, maxImages = 5)
         assertEquals(picks.take(3), plan.take)
-        assertEquals("这条消息最多 5 张图片，另外 1 张没加；这条消息最多从手机传 10 个文件，另外 1 个没加", plan.note)
+        assertEquals(newLabel("最多 5 张图片，1 张没加 最多 20 个附件，1 个没加", "Image limit 5. Skipped 1. Attachment limit 20. Skipped 1."), plan.note)
     }
 
     @Test fun pickPlanTakesEverythingThatFits() {
@@ -148,7 +148,7 @@ class WorkspaceControllerTest {
     @Test fun fullDraftSkipsBothKindsWithoutReplacingExistingAttachments() {
         val plan = pickPlan(listOf("a" to false, "b" to true), images = 6, files = PHONE_FILES, maxImages = 5)
         assertTrue(plan.take.isEmpty())
-        assertEquals("这条消息最多 5 张图片，另外 1 张没加；这条消息最多从手机传 10 个文件，另外 1 个没加", plan.note)
+        assertEquals(newLabel("最多 5 张图片，1 张没加 最多 20 个附件，1 个没加", "Image limit 5. Skipped 1. Attachment limit 20. Skipped 1."), plan.note)
     }
 
     /** 10-27: a Claude press whose reply was lost. 核对上次操作 reads Claude again and settles it with what it found; nothing is pressed again. */

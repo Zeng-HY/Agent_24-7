@@ -40,7 +40,7 @@ abstract class ReaderUiScenarios {
         // Like the web, a project not chosen yet starts as the first one the computer lists (spec 0.4 §4.4).
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).string("folder")=="D:/fixture" }
         compose.onNodeWithTag("new-message").performScrollTo().performTextInput("固定新建测试")
-        compose.onNodeWithContentDescription("创建并发送").performScrollTo().performClick()
+        compose.onNodeWithTag("new-send").performScrollTo().performClick()
         // The sheet closes at once; the first message's page becomes the conversation once the computer made it.
         compose.waitUntil(10000) { vm.state.value.chat?.id=="fixture-new-1" && !vm.state.value.busy }
         compose.runOnIdle { org.junit.Assert.assertTrue(vm.state.value.messages.any { it.role=="user" && it.text=="固定新建测试" }) }
@@ -58,13 +58,13 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && vm.workspace.state.value.ready }
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).string("folder").isNotBlank() }
         compose.onNodeWithTag("new-message").performScrollTo().performTextInput("测试失败")
-        compose.onNodeWithContentDescription("创建并发送").performScrollTo().performClick()
+        compose.onNodeWithTag("new-send").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.state.value.chat?.id?.startsWith("new:")==true && vm.jobs.jobs.value.singleOrNull()?.state=="failed" }
         // Its page says so, and the line opens what can be done.
-        compose.onNodeWithText("没发出去 · 点击处理").performClick()
+        compose.onNode(hasContentDescription("打开处理", substring=true) or hasContentDescription("open options", substring=true)).performClick()
         compose.onNodeWithText("本地示例：电脑上的应用没有响应，首条消息没有发出").assertExists()
-        compose.onNodeWithText("恢复草稿").assertExists()
-        compose.onNodeWithText("继续发送").performClick()
+        compose.onNode(hasText("恢复草稿") or hasText("Restore draft")).assertExists()
+        compose.onNode(hasText("继续发送") or hasText("Continue sending")).performClick()
         // Sent again as the same request: its page becomes the conversation.
         compose.waitUntil(10000) { vm.state.value.chat?.id?.startsWith("fixture-new-")==true && !vm.state.value.busy }
         compose.runOnIdle { org.junit.Assert.assertTrue(vm.jobs.jobs.value.isEmpty()) }
@@ -74,10 +74,10 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithContentDescription("新建对话").performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && vm.workspace.state.value.ready }
         compose.onNodeWithTag("new-message").performScrollTo().performTextInput("测试失败")
-        compose.onNodeWithContentDescription("创建并发送").performScrollTo().performClick()
+        compose.onNodeWithTag("new-send").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.jobs.jobs.value.singleOrNull()?.state=="failed" }
-        compose.onNodeWithText("没发出去 · 点击处理").performClick()
-        compose.onNodeWithText("恢复草稿").performClick()
+        compose.onNode(hasContentDescription("打开处理", substring=true) or hasContentDescription("open options", substring=true)).performClick()
+        compose.onNode(hasText("恢复草稿") or hasText("Restore draft")).performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && org.json.JSONObject(vm.workspace.state.value.saved).string("first_message")=="测试失败" }
         compose.runOnIdle { org.junit.Assert.assertTrue(vm.jobs.jobs.value.isEmpty()) }
     }
@@ -265,9 +265,9 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Settings && !vm.state.value.busy }
         compose.onNode(hasText("用量") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithText("各助手的用量").assertExists()
-        compose.waitUntil(10000) { compose.onAllNodesWithText("已用 84%",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10000) { compose.onAllNodesWithText(homeText("剩余 16%","16% left"),substring=true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("可用重置：1 次").assertExists()
-        compose.onNodeWithText("已用 35%",substring=true).performScrollTo().assertExists()
+        compose.onNodeWithText(homeText("剩余 65%","65% left"),substring=true).performScrollTo().assertExists()
         compose.onNodeWithText("读自电脑上的 Claude 窗口",substring=true).assertExists()
         // 先不用 sends nothing: the numbers stay as they were.
         compose.onNodeWithText("用掉这一次").performScrollTo().performClick()
@@ -275,12 +275,12 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("会马上恢复 Codex 的用量限额。用掉就没了，不能撤回。",substring=true).assertExists()
         compose.onNodeWithText("先不用").performClick()
         compose.onNodeWithText("用掉 1 次 Codex 重置？").assertDoesNotExist()
-        compose.onNodeWithText("已用 84%",substring=true).assertExists()
+        compose.onNodeWithText(homeText("剩余 16%","16% left"),substring=true).assertExists()
         // Confirmed, the one credit goes and the computer's new numbers take the block's place.
         compose.onNodeWithText("用掉这一次").performScrollTo().performClick()
         compose.onNodeWithText("用掉 1 次").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已用掉 1 次重置，Codex 用量恢复了").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("已用 0%",substring=true).assertExists()
+        compose.onNodeWithText(homeText("剩余 100%","100% left"),substring=true).assertExists()
         compose.onNodeWithText("没有可用的重置次数").assertExists()
     }
     /** 10-27 (as on the iPhone): Codex's own notes are not shown; a file an answer links to opens its page, one not listed says why. */
@@ -322,19 +322,16 @@ abstract class ReaderUiScenarios {
         launch();fixtureList();compose.onNodeWithContentDescription("新建对话").performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && !vm.workspace.state.value.busy && vm.workspace.state.value.ready }
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).string("folder").isNotBlank() }
-        // 项目 opens a menu from its row; 无项目 is the first choice.
-        compose.onNode(hasContentDescription("项目：",substring=true)).performClick()
+        // The folder rail and the reasoning slider are both on this sheet.
         compose.onNodeWithText("固定测试项目").assertExists()
-        compose.onNodeWithText("无项目").performClick()
+        compose.onNode(hasText("无项目") or hasText("No project")).performScrollTo().performClick()
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).let { it.string("folder")=="" && it.string("projectless")=="1" } }
-        // 模型与推理强度: a model, then one of its effort steps, each one tap.
-        compose.onNode(hasContentDescription("模型与推理强度：",substring=true)).performClick()
+        compose.onNodeWithTag("new-model").performScrollTo().performClick()
         compose.onNodeWithText("测试模型").performClick()
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).string("new_model")=="fixture-model" }
-        compose.onNode(hasContentDescription("模型与推理强度：测试模型",substring=true)).performClick()
-        compose.onNodeWithText("中").performClick()
+        compose.onNodeWithTag("new-effort").performScrollTo().performTouchInput { click(center) }
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).string("new_effort")=="medium" }
-        compose.onNode(hasContentDescription("模型与推理强度：测试模型 · 中",substring=true)).assertExists()
+        compose.onNodeWithTag("new-model").assert(hasText("测试模型", substring=true))
     }
     @Test fun modelChipMenuBindsTheNextMessage() {
         launch();fixtureList();compose.onNodeWithText("原生阅读示例").performClick()
@@ -353,6 +350,7 @@ abstract class ReaderUiScenarios {
     @Test fun runtimePanelOpensFromTheRingAndTheMenu() {
         launch();fixtureList();compose.onNodeWithText("原生阅读示例").performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.ready && !vm.state.value.busy }
+        compose.onNodeWithTag("reading-details-open").performClick()
         compose.onNodeWithContentDescription("上下文已用约 46%，查看会话状态").performClick()
         compose.onNodeWithContentDescription("上下文已用约 46%，已用11.8万，窗口25.8万").assertExists()
         compose.onNodeWithText("测试模型").assertExists()
@@ -361,6 +359,7 @@ abstract class ReaderUiScenarios {
         // A tap outside closes it, as for menus.
         compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(24f,height-24f)) }
         compose.onNodeWithText("来自会话记录",substring=true).assertDoesNotExist()
+        compose.onNode(hasContentDescription("关闭详情") or hasContentDescription("Close details")).performClick()
         compose.onNodeWithContentDescription("对话菜单").performClick()
         compose.onNodeWithText("从这里另开对话").assertExists()
         compose.onNodeWithText("查看相关对话", substring=true).assertDoesNotExist()
@@ -874,7 +873,8 @@ abstract class ReaderUiScenarios {
         // 新建对话: the source switch has Codex and DeepSeek only, even when Claude was the last source used.
         compose.runOnIdle { vm.startNew("claude") }
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && vm.workspace.state.value.ready }
-        compose.onNode(hasText("DeepSeek") and isSelectable()).assertExists()
+        compose.onNodeWithTag("new-source-deepseek").assertExists()
+        compose.onNodeWithTag("new-source-claude").assertDoesNotExist()
         compose.onAllNodes(hasText("Claude") and isSelectable()).assertCountEquals(0)
         compose.runOnIdle { org.junit.Assert.assertEquals("codex",vm.workspace.state.value.key?.app) }
     }
@@ -1031,14 +1031,18 @@ abstract class ReaderUiScenarios {
         launch(); fixtureList()
         compose.runOnIdle { vm.startNew("testing") }
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.newData).has("permissions") }
-        compose.onNode(hasContentDescription("权限：跟电脑的示例权限设置", substring=true)).performClick()
-        compose.onNodeWithText("示例自动").performClick()
-        compose.onNodeWithText("取消").performClick()
-        compose.onNode(hasContentDescription("权限：跟电脑的示例权限设置", substring=true)).performClick()
-        compose.onNodeWithText("示例自动").performClick()
-        compose.onNodeWithText("确认选择此权限").performClick()
-        compose.onNode(hasContentDescription("权限：示例自动", substring=true)).assertExists()
-        compose.onNodeWithContentDescription("添加附件或引用").performClick()
+        fun ask() = compose.onNodeWithTag("new-permission").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1f) }
+        ask()
+        compose.onNodeWithTag("new-permission-confirm").assertExists()
+        compose.mainClock.advanceTimeBy(4300)
+        compose.onNodeWithTag("new-permission-confirm").assertDoesNotExist()
+        org.junit.Assert.assertFalse(org.json.JSONObject(vm.workspace.state.value.saved).optBoolean("permission_confirmed"))
+        ask()
+        compose.onNodeWithTag("new-permission-confirm").performClick()
+        compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).optBoolean("permission_confirmed") }
+        compose.onNodeWithText("示例自动").assertExists()
+        compose.onNode(hasContentDescription("添加附件或引用") or hasContentDescription("Add attachment or reference")).performClick()
         compose.onNodeWithText("引用对话").assertExists()
     }
 

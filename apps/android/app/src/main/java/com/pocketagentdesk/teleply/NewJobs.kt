@@ -35,17 +35,17 @@ data class NewJob(
 
 /** Where a job stands, in the web's words (stateText). */
 fun newJobState(job: NewJob) = when (job.state) {
-    "accepted" -> "新对话已就绪"
-    "failed" -> "没发出去"
-    "unconfirmed" -> "尚未确认发送"
-    "dispatching" -> "发送中…"
-    else -> "对话创建中…"
+    "accepted" -> newLabel("新对话已就绪","Conversation ready")
+    "failed" -> newLabel("没发出去","Not sent")
+    "unconfirmed" -> newLabel("尚未确认发送","Delivery unconfirmed")
+    "dispatching" -> newLabel("发送中…","Sending…")
+    else -> newLabel("对话创建中…","Creating conversation…")
 }
 /** The line under the first message on its page (web inlineText): a problem says it can be tapped. */
 fun newJobInline(job: NewJob) = job.note.ifBlank {
     when (job.state) {
-        "failed" -> "没发出去 · 点击处理"
-        "unconfirmed" -> "尚未确认发送 · 点击核对"
+        "failed" -> newLabel("没发出去 · 点击处理","Not sent · Tap for options")
+        "unconfirmed" -> newLabel("尚未确认发送 · 点击核对","Unconfirmed · Tap to check")
         "accepted" -> ""
         else -> newJobState(job)
     }
@@ -55,17 +55,17 @@ fun newJobProgress(job: NewJob): String {
     val p = job.pendingJson()
     if (job.note.isNotBlank()) return job.note
     if (job.problem) return p.string("message").ifBlank { newJobState(job) }
-    if (job.state == "accepted") return "首条消息已送达"
+    if (job.state == "accepted") return newLabel("首条消息已送达","First message delivered")
     val stage = p.optJSONObject("timing")?.optJSONObject("active")?.string("name").orEmpty()
     return when {
-        stage in setOf("claude_record", "receipt", "send_ack", "late_receipt") -> "正在确认首条消息"
-        stage.startsWith("send_") || stage in setOf("claude_fill", "claude_images", "claude_verify", "claude_invoke") -> "正在发送首条消息"
-        stage.startsWith("desktop_") -> "正在连接电脑端"
-        else -> "正在创建对话"
+        stage in setOf("claude_record", "receipt", "send_ack", "late_receipt") -> newLabel("正在确认首条消息","Checking the first message")
+        stage.startsWith("send_") || stage in setOf("claude_fill", "claude_images", "claude_verify", "claude_invoke") -> newLabel("正在发送首条消息","Sending the first message")
+        stage.startsWith("desktop_") -> newLabel("正在连接电脑端","Connecting to the computer")
+        else -> newLabel("正在创建对话","Creating conversation")
     }
 }
 /** A row above the list for a job not on screen (web dockText). */
-fun newJobDock(job: NewJob, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin) = sourceName(job.app, catalog) + " · " + newJobState(job) + " · " + job.text.replace(Regex("\\s+"), " ").trim().take(60).ifBlank { "新对话" }
+fun newJobDock(job: NewJob, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin) = sourceName(job.app, catalog) + " · " + newJobState(job) + " · " + job.text.replace(Regex("\\s+"), " ").trim().take(60).ifBlank { newLabel("新对话","New conversation") }
 
 /**
  * The jobs of one computer, kept on this phone until they are opened or removed (a day for one that went through).
@@ -120,10 +120,11 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         if (!on) { timers.values.forEach { it.cancel() }; timers.clear() }
         else jobs.value.filter { !settled(it) }.forEach { check(it) }
     }
-    private fun settled(job: NewJob) = job.state in setOf("accepted", "failed")
+    private fun settled(job: NewJob) = job.state in setOf("accepted", "failed") || job.pendingJson().optBoolean("needs_settings_check")
 
     /** Sends a first message once and follows it (web send). */
     fun submit(job: NewJob) {
+        if (current(job.request)!=null || job.request in sending) return
         put(job)
         val service = api ?: return
         val k = owner ?: return
@@ -132,11 +133,11 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         scope.launch {
             val pending = try { service.detail(k.device, "chat/new", body = JSONObject(job.body)) }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { JSONObject().put("state", if (e is ServiceFailure && e.notSubmitted) "failed" else "unconfirmed").put("message", e.message ?: "提交结果未确认，请核对") }
+                catch (e: Exception) { JSONObject().put("state", if (e is ServiceFailure && e.notSubmitted) "failed" else "unconfirmed").put("message", e.message ?: newLabel("提交结果未确认，请核对","Submission unconfirmed. Check the result.")) }
             sending -= job.request
             if (owner != k) return@launch
             val now = current(job.request) ?: return@launch
-            val next = now.copy(pending = pending.toString(), note = "")
+            val next = now.receive(pending,fromState=false)
             put(next)
             if (next.state != "failed") check(next)
         }
@@ -158,20 +159,25 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
                 val r = service.detail(k.device, "chat/new/state", mapOf("request_id" to rid, "app" to job.app))
                 if (owner != k) return@launch
                 val now = current(rid) ?: return@launch
-                require(r.string("request_id").let { it.isBlank() || it == rid }) { "回执身份不匹配" }
-                // The computer has no submission for it: the same request may be sent on, it would not be created twice.
-                val pending = if (r.string("state") == "draft") JSONObject(r.toString()).put("state", "unconfirmed").put("can_submit", true).put("message", "还没有发送记录。点「继续发送」不会重复创建对话。") else r
-                val next = now.copy(pending = pending.toString(), note = "")
+                var next = now.receive(r,fromState=true)
+                if (next.needsLiveSettings) {
+                    try {
+                        next = next.verifyLiveSettings(service.forSource(next.app).control(k.device,next.createdId))
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Keep the unconfirmed receipt for manual checking. */ }
+                    if (owner!=k || current(rid)!=now) return@launch
+                }
                 put(next)
                 when (next.state) {
                     "accepted" -> { if (onScreen == next.preview) settle(next); return@launch }
                     "failed" -> return@launch
-                    "unconfirmed" -> again = if (System.currentTimeMillis() - next.created < 120_000) 6000 else 30_000
+                    "unconfirmed" -> if (next.pendingJson().optBoolean("needs_settings_check")) return@launch else again = if (System.currentTimeMillis() - next.created < 120_000) 6000 else 30_000
                     else -> if (onScreen != next.preview) again = 1500
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                current(rid)?.let { put(it.copy(note = "暂时无法核对，内容还在手机上；恢复连接后继续核对")) }
+                if (owner!=k) return@launch
+                current(rid)?.let { put(it.copy(note = newLabel("暂时无法核对，内容还在手机上；恢复连接后继续核对","Saved on this phone. Checking will resume after reconnecting."))) }
                 again = 5000
             } finally { checking -= rid }
             val still = current(rid)
@@ -183,21 +189,25 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         val service = api ?: return
         val k = owner ?: return
         val previous = job.pendingJson()
-        val retryable = previous.optBoolean("can_submit") || job.state == "failed" && previous.optBoolean("not_submitted") && previous.optBoolean("can_retry", true)
-        if (!retryable || job.request in sending || job.request in checking) return
+        if (current(job.request)!=job || !job.retryable || job.request in sending || job.request in checking) return
+        timers.remove(job.request)?.cancel()
         receipts.remove(job.request)
         onSubmit(k)?.let { receipts[job.request] = it }
         sending += job.request
-        put(job.copy(pending = JSONObject(previous.toString()).put("state", "creating").put("message", "正在继续原请求…").toString(), note = ""))
+        previous.remove("settings")
+        put(job.copy(pending = JSONObject(previous.toString()).put("state", "creating").put("message", newLabel("正在继续原请求…","Continuing the original request…")).toString(), note = ""))
         scope.launch {
             val pending = try {
                 if (previous.optBoolean("can_submit")) service.detail(k.device, "chat/new", body = JSONObject(job.body))
                 else service.detail(k.device, "chat/new/retry", body = JSONObject().put("request_id", job.request))
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { JSONObject(previous.toString()).put("state", "unconfirmed").put("can_submit", false).put("not_submitted", false).put("message", "继续发送的结果尚未确认，请核对结果：" + (e.message ?: "")) }
+            catch (e: Exception) { JSONObject(previous.toString()).put("state", "unconfirmed").put("can_submit", false).put("not_submitted", false).put("message", newLabel("继续发送的结果尚未确认，请核对结果：","Retry unconfirmed. Check the result. ") + (e.message ?: "")) }
             sending -= job.request
             if (owner != k) return@launch
-            current(job.request)?.let { put(it.copy(pending = pending.toString())); check(it.copy(pending = pending.toString())) }
+            current(job.request)?.receive(pending,fromState=false)?.let {
+                put(it)
+                if (it.state!="failed") check(it)
+            }
         }
     }
     /** 移除 / opened: the phone stops following it; nothing on the computer changes. */

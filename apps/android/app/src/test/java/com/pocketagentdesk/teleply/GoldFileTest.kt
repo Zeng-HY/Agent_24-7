@@ -58,6 +58,10 @@ class GoldFileTest {
         val refs = listOf(FileRef("1", path = "d:\\项目\\成品.txt"), FileRef("2", path = "D:/别处/成品.txt"), FileRef("3"))
         assertSame(refs, refs.withoutMade(emptyList()))
         assertEquals(refs.drop(1), refs.withoutMade(first.made))
+        val ambiguous = refs + refs.first().copy(id = "not-the-same-id")
+        assertEquals(ambiguous, ambiguous.withoutMade(first.made))
+        val names = listOf(FileRef("upper", path = "/docs/A.pdf"), FileRef("lower", path = "/docs/a.pdf"))
+        assertEquals(names.drop(1), names.withoutMade(listOf(file.copy(path = "/docs/A.pdf"))))
         assertNull(listedMadeFile(refs.map { it.toJson() }, "D:/项目/.成品.txt"))
         assertNull(listedMadeFile(refs.map { it.toJson() }, "成品.txt"))
         assertNull(listedMadeFile(listOf(refs[0].toJson(), refs[0].toJson()), file.path))
@@ -79,6 +83,55 @@ class GoldFileTest {
                 else -> error(route)
             }
         }
+    }
+
+    @Test fun onlyOneCurrentAnswerPathCanSupplyTheResultId() {
+        val ref = FileRef("doc-id", path = "d:\\项目\\成品.txt")
+        val other = ref.copy(id = "other", path = "D:/其他/成品.txt")
+        val answer = Message("m", "assistant", "已导出", files = listOf(other, ref))
+        assertEquals(ref, file.answerReference(answer))
+        assertNull(file.answerReference(answer.copy(role = "user")))
+        assertNull(file.answerReference(answer.copy(files = listOf(other))))
+        assertNull(file.answerReference(answer.copy(files = listOf(ref, ref.copy(id = "conflict")))))
+        assertNull(file.answerReference(answer.copy(files = listOf(ref.copy(id = "")))))
+        assertNull(file.copy(path = "/report/A.pdf").answerReference(answer.copy(files = listOf(ref.copy(path = "/report/a.pdf")))))
+        assertNull(file.copy(kind = "more").answerReference(answer))
+    }
+
+    @Test fun matchingResultUsesTheAnswerIdEvenWhenTheFullListIsBlocked() = runTest {
+        val api = FilesApi().apply { gate = CompletableDeferred() }
+        val ws = WorkspaceController(backgroundScope, TestStore())
+        ws.bind(owner, api, false)
+        runCurrent()
+        val doc = file.copy(name = "报告.pdf", path = "D:/交付/报告.pdf", kind = "pdf")
+        val ref = FileRef("pdf-id", name = doc.name, path = "d:\\交付\\报告.pdf", kind = "pdf", view = "pdf")
+        val answer = Message("m", "assistant", "已导出", files = listOf(ref))
+        ws.openMade(owner.copy(app = "claude"), doc, answer) { true }
+        ws.openMade(owner, doc, answer) { false }
+        runCurrent()
+        assertTrue(api.calls.isEmpty())
+        ws.openMade(owner, doc, answer) { true }
+        runCurrent()
+        assertEquals("file", ws.state.value.pane)
+        assertNull(ws.state.value.resolvingFile)
+        assertEquals(listOf("file/meta", "file/text"), api.calls.map { it.first })
+        assertTrue(api.calls.all { it.second["file"] == ref.id && "path" !in it.second })
+    }
+
+    @Test fun repeatedTapDoesNotRestartTheLookupOrReplaceTheNewerPreview() = runTest {
+        val api = FilesApi().apply { gate = CompletableDeferred() }
+        val ws = WorkspaceController(backgroundScope, TestStore())
+        ws.bind(owner, api, false)
+        runCurrent()
+        repeat(2) { ws.openMade(owner, file) { true }; runCurrent() }
+        assertEquals(file.path, ws.state.value.resolvingFile)
+        assertEquals(listOf("chat/files"), api.calls.map { it.first })
+        ws.openAnswerFile(FileRef("other", name = "另一个文件.txt", path = "D:/other.txt"))
+        runCurrent()
+        api.gate!!.complete(Unit)
+        runCurrent()
+        assertNull(ws.state.value.resolvingFile)
+        assertEquals(listOf("other"), api.calls.filter { it.first == "file/meta" }.map { it.second["file"] })
     }
 
     @Test fun desktopRestrictedFileUsesListedIdAndMoreOpensConversationFiles() = runTest {
