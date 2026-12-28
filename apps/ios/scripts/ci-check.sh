@@ -325,6 +325,15 @@ for runtime in $RUNTIMES; do
     udid=$(pick_device "$runtime" "$device")
     xcrun simctl boot "$udid" 2>/dev/null || true  # already booted is fine
     xcrun simctl bootstatus "$udid" -b
+    # Start a real simulator window on the hosted Intel Mac. The first
+    # accessibility handshake can time out if XCUITest is its first client.
+    if [[ "$(uname -m)" == "x86_64" && "${GITHUB_ACTIONS:-}" == true ]]; then
+      open "$DEVELOPER_DIR/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
+      xcrun simctl bootstatus "$udid" -b
+      xcrun simctl launch "$udid" com.apple.Preferences >/dev/null || true
+      sleep 20
+      xcrun simctl terminate "$udid" com.apple.Preferences >/dev/null || true
+    fi
     if [[ "${TELEPLY_CI_MEDIA:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
       # The throw-away simulator has no account. Give the real system picker two offline fixtures.
       xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/fixture-screen.png"
