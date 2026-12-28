@@ -334,6 +334,27 @@ for runtime in $RUNTIMES; do
       sleep 20
       xcrun simctl terminate "$udid" com.apple.Preferences >/dev/null || true
     fi
+    if [[ "${TELEPLY_CI_FILES:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
+      # Unprivileged source app on the temporary iPhone, never signed for a physical device.
+      source_app="$RUNNER_TEMP/SampleFiles.app"
+      mkdir -p "$source_app"
+      python3 - "$source_app/Info.plist" <<'PY'
+import sys,plistlib
+data=dict(CFBundleName='SampleFiles',CFBundleIdentifier='com.example.teleplysimulation.localfiles',
+          CFBundleDisplayName='Sample Files',CFBundleExecutable='SampleFiles',CFBundleInfoDictionaryVersion='6.0',
+          CFBundlePackageType='APPL',CFBundleShortVersionString='1.0',CFBundleVersion='1',
+          MinimumOSVersion='26.0',UILaunchScreen={},UIDeviceFamily=[1],LSRequiresIPhoneOS=True,
+          CFBundleSupportedPlatforms=['iPhoneSimulator'],DTPlatformName='iphonesimulator',
+          UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{}})
+with open(sys.argv[1],'wb') as f: plistlib.dump(data,f)
+PY
+      xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -DTELEPLY_SHARE_FIXTURE \
+        -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+        "$IOS_DIR/TeleplyUITests/ShareSheetTests.swift" -o "$source_app/SampleFiles"
+      codesign --force --sign - "$source_app"
+      xcrun simctl install "$udid" "$source_app"
+      export TEST_RUNNER_TELEPLY_SHARE_FIXTURE=1
+    fi
     if [[ "${TELEPLY_CI_MEDIA:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
       # The throw-away simulator has no account. Give the real system picker two offline fixtures.
       xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/fixture-screen.png"
@@ -364,6 +385,27 @@ for runtime in $RUNTIMES; do
       -xctestrun "$XCTESTRUN" -destination "id=$udid" \
       "${tests[@]}" -collect-test-diagnostics never \
       -resultBundlePath "build/shots-$runtime-$slug.xcresult" 2>&1 | tee -a "build/shots/walk.log" | xcbeautify
+    if [[ "${TELEPLY_CI_FILES:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
+      fixture_data=$(xcrun simctl get_app_container "$udid" com.example.teleplysimulation.localfiles data)
+      guest_inbox=$(xcrun simctl get_app_container "$udid" com.pocketagentdesk.teleply group.com.pocketagentdesk.teleply.media)
+      python3 - "$fixture_data/Documents" "$guest_inbox/MediaInbox" <<'PY' | tee build/shots/file-verification.log
+from pathlib import Path
+import hashlib,sys
+origin,shared=map(Path,sys.argv[1:])
+sources=[origin/n for n in ('Memo.m4a','Notes.m4a','Summary.pdf')]
+assert all(p.is_file() and p.stat().st_size > 0 for p in sources)
+targets=sorted(shared.glob('*.ready'))
+assert len(targets)==2 and not list(shared.glob('*.partial')), 'two completed batches required'
+batches=[sorted(p.glob('[0-9][0-9]/*')) for p in targets]
+single,multi=sorted(batches,key=len)
+assert len(single)==1 and len(multi)==2
+for source,received in zip(sources,single+multi):
+    assert source.suffix==received.suffix, (source.name, received.name)
+    assert hashlib.sha256(source.read_bytes()).digest()==hashlib.sha256(received.read_bytes()).digest()
+    print('Verified',source.name,received.name,received.stat().st_size,'bytes')
+print('Confirmed 2 atomic batches, 3 matching files, no uncommitted files')
+PY
+    fi
     xcrun simctl shutdown "$udid" || true
   done
 done
