@@ -434,6 +434,32 @@ final class GoldTour: WalkCase {
         w.stillMain("The swipes")
     }
 
+    /// A page that was slid aside and came back takes a finger at once. The tester itself needs seconds to see its buttons in their
+    /// old places again, so the finger goes to where the pencil stood before.
+    @MainActor func testPencilRightAfterADrawer() {
+        let w = launch(unhurried: true, levels: true)
+        for (round, drawer) in ["page.title", "page.directory", "page.title", "page.directory"].enumerated() {
+            w.tap("main.suggestion.2")
+            let pencil = w.element("page.new")
+            guard w.hittable(pencil, "page.new") else { return }
+            let place = pencil.frame
+            w.tap(drawer)
+            let details = drawer == "page.title"
+            if details { _ = w.ready("page.details.open") } else { _ = w.hittable(w.element("directory.recent"), "the list") }
+            // The strip of the page that is still to be seen.
+            w.at(details ? 0.05 : 0.95, 0.5).tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            if round >= 2 {
+                print("PENCIL \(drawer): stood at \(place), the tester says \(pencil.frame), to be tapped: \(pencil.isHittable)")
+                print(w.app.debugDescription)
+            }
+            w.point(place.midX, place.midY).tap()
+            if !w.element("main.box").waitForExistence(timeout: 5) { XCTFail("The pencil did nothing after \(drawer), round \(round)") }
+            w.gone("page.title", "The conversation is still there after \(drawer), round \(round)")
+            w.settle()
+        }
+    }
+
     @MainActor private func expect(_ target: XCUIElement, _ words: String, _ what: String) {
         let there = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", words), object: target)
         if XCTWaiter.wait(for: [there], timeout: 15) != .completed { XCTFail("\(what): \(target.label)") }

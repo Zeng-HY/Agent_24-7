@@ -292,10 +292,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-26-intel]
+        include:
+          - machine: macos-26-intel
+            xcode: "26.6"
+            device: "iPhone 17 Pro Max"
+            runtime: iOS-26-5
+          - machine: xcode-27
+            xcode: "27.1"
+            device: "iPhone 18 Pro Max"
+            runtime: iOS-27-2
     runs-on: ${{ matrix.machine }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -306,8 +314,8 @@ jobs:
         env:
           WHAT: again
           MESSAGE: ${{ github.event.head_commit.message }}
-          SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_RUNTIMES: iOS-26-5
+          SHOT_DEVICES: ${{ matrix.device }}
+          SHOT_RUNTIMES: ${{ matrix.runtime }}
         run: |
           SHOT_ONLY=$(sed -nE 's/.*\[only ([A-Za-z0-9_/ ]+)\].*/\1/p' <<< "$MESSAGE")
           [ -n "$SHOT_ONLY" ] || exit 1
