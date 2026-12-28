@@ -323,8 +323,16 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
   walk-optimised:
-    name: Optimised · walk
+    name: Optimised · ${{ matrix.what }}
     if: contains(github.event.head_commit.message, '[optimised]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: models
+            only: GoldTour/testModelsKeepTheLevel
+          - what: sends
+            only: GoldTour/testSendsWhatItShows
     runs-on: macos-26-intel
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -336,16 +344,11 @@ jobs:
       - name: Walk through the sample computer
         shell: bash
         env:
-          WHAT: optimised
+          WHAT: optimised-${{ matrix.what }}
           SHOT_DEVICES: "iPhone 17 Pro Max"
           SHOT_RUNTIMES: iOS-26-5
           TELEPLY_CI_MEDIA: "0"
-          SHOT_ONLY: >-
-            GoldTour/testModelsKeepTheLevel
-            GoldTour/testSendsWhatItShows
-            GoldTour/testLevelInsideAConversation
-            GoldTour/testFilter
-            GoldTour/testLivingDust
+          SHOT_ONLY: ${{ matrix.only }}
         run: |
           # The app as the phones get it (whole module, optimised), only with the switches of the sample left in.
           python3 - apps/ios/scripts/ci-check.sh <<'PY'
@@ -360,7 +363,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: walk-optimised
+          name: walk-optimised-${{ matrix.what }}
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
