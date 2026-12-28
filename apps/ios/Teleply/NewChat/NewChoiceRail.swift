@@ -12,12 +12,13 @@ struct NewChoiceRail: View {
     var fast = false
     var goal = false
     var pending = false
+    var preview: (Int?) -> Void = { _ in }
     var confirm: () -> Void = {}
     let choose: (Int) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
-    @GestureState private var dragging: Int?
+    @GestureState private var dragging: Int? = nil
     private var inset: CGFloat { gold ? 18 : 15 }
     private var thumb: CGFloat { gold ? 44 : 26 }
 
@@ -76,6 +77,7 @@ struct NewChoiceRail: View {
                     let target = index(value.location.x, width: width)
                     if !pending && (target != selected || !gold) { choose(target) }
                 })
+            .onChange(of: dragging) { preview(dragging) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(label))
             .accessibilityValue(Text(selected.flatMap { names.indices.contains($0) ? names[$0] : nil } ?? L("默认")))

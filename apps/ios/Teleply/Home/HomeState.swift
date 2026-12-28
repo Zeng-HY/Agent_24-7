@@ -2,8 +2,7 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-/// What the first page and its black bar share while they are on the screen (docs/ios-desk/design.md §3–§5). Nothing of it is kept
-/// but how 全部 is sorted.
+/// The directory, grid and search share one projection and a single set of display preferences.
 @Observable
 final class HomeState {
     /// 全部 stands instead of the first page ([turn]).
@@ -23,10 +22,12 @@ final class HomeState {
     var scrolling = false
     var sliding = false
     @ObservationIgnored var previous: [String: [String]] = [:]
+    @ObservationIgnored var known: [String: Chat]?
     @ObservationIgnored var needsUpdate = false
 
     func resetPages() {
         all = false
+        scrolling = false
         tuning = false
         searching = false
         find = ""
@@ -37,7 +38,7 @@ final class HomeState {
     func refresh(_ model: AppModel, force: Bool = false) {
         guard force || (!scrolling && !sliding) else { needsUpdate = true; return }
         needsUpdate = false
-        directory = model.homeDirectory(order: order, group: sort, extra: extra, previous: previous)
+        directory = model.homeDirectory(order: order, group: sort, extra: extra, previous: previous, known: known)
         // Session-local history only. Older names beyond this session are searched on the computer too.
         for (key, topic) in directory.topics where previous[key]?.first != topic.title {
             previous[key] = [topic.title] + Array((previous[key] ?? []).filter { $0 != topic.title }.prefix(12))
@@ -87,6 +88,7 @@ final class HomeState {
         find = ""
         tuning = false
         searching = false
+        scrolling = false
         withAnimation(still ? nil : Gilt.motion) { all = toAll }
     }
 
@@ -136,6 +138,7 @@ final class HomeState {
         resetPages()
         extra = [:]
         previous = [:]
+        known = nil
         directory = HomeDirectory()
         childrenOf = nil
         quick = nil

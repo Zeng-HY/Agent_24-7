@@ -3,7 +3,7 @@ import TeleplyModel
 import TeleplyState
 
 extension DeskRecord {
-    func needsCheck(_ desk: DeskLink) -> Bool {
+    @MainActor func needsCheck(_ desk: DeskLink) -> Bool {
         unverified || stopUnconfirmed || (desk.down && (active || stopping))
     }
 }
@@ -76,8 +76,8 @@ struct TurnStatus: View {
     let model: AppModel
     let rec: DeskRecord
     @State private var expanded = false
+    @Environment(AttachmentSession.self) private var attachments
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(AttachmentSession.self) private var attachments: AttachmentSession?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -88,7 +88,8 @@ struct TurnStatus: View {
             } else if rec.stopping {
                 Label("正在停下", systemImage: "stop").foregroundStyle(.secondary)
             } else if rec.state == "stopped" {
-                let at = rec.plan?.count.at ?? 0
+                let index: Int? = rec.plan?.items.firstIndex { stepState($0.state) == "now" }
+                let at = index.map { $0 + 1 } ?? 0
                 Label(at > 0 ? "停在第 \(at) 步" : "停下了", systemImage: "stop").foregroundStyle(.secondary)
                 if let item = model.openItem, item.key == rec.key, model.offersSend(item.app) {
                     Button {
@@ -100,7 +101,7 @@ struct TurnStatus: View {
                         Label("接着做", systemImage: "play.fill").padding(.horizontal, 12).frame(minHeight: 44)
                     }
                     .glassEffect(.regular.interactive(), in: .capsule)
-                    .disabled(model.sayBox.words != nil || model.desk.down || attachments?.busy == true)
+                    .disabled(model.sayBox.words != nil || model.desk.down || attachments.busy)
                     .accessibilityIdentifier("page.resume")
                 }
             } else if rec.state == "running" {
@@ -141,7 +142,7 @@ struct TurnStatus: View {
 
     private func line(_ text: String, state: String) -> some View {
         let active = state == "now"
-        let symbol = ["done": "checkmark", "failed": "xmark", "skipped": "minus", "now": "chevron.right"].first { $0.key == state }?.value ?? "circle.fill"
+        let symbol = ["done": "checkmark", "failed": "xmark", "skipped": "minus", "now": "chevron.right"][state] ?? "circle.fill"
         return HStack(spacing: 10) {
             HStack(spacing: 0) {
                 Image(systemName: symbol).font(state == "todo" ? .system(size: 6) : .body.bold())
@@ -151,7 +152,7 @@ struct TurnStatus: View {
         }
         .foregroundStyle(active ? Color.primary : Color.secondary)
         .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(Text(verbatim: stepWord(state)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: text + DeskWords.colon + stepWord(state)))
     }
 }

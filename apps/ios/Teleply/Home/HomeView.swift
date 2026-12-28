@@ -39,7 +39,7 @@ struct HomeView: View {
                         .offset(x: still ? offset : drag ?? offset)
                         .allowsHitTesting(state.all && !state.searching)
                         .accessibilityHidden(!state.all || state.searching)
-                        .transition(.identity)
+                        .transition(still ? .identity : .move(edge: .trailing))
                 }
                 if state.searching { HomeSearch(model: model).background(HomeInk.paper) }
             }
@@ -55,11 +55,12 @@ struct HomeView: View {
             }, finish: { x, speed, cancelled in
                 let direction: CGFloat = state.all ? 1 : -1
                 let complete = abs(speed) > 550 ? speed * direction > 0 : direction * x > width * 0.4
-                withAnimation(still ? nil : Gilt.motion) {
+                withAnimation(still ? nil : Gilt.motion, completionCriteria: .removed) {
                     if !cancelled && complete { state.turn(toAll: !state.all) }
                     drag = nil
+                } completion: {
+                    if drag == nil { state.sliding = false }
                 }
-                state.sliding = false
             }))
             .safeAreaBar(edge: .top, spacing: 0) {
                 if !state.searching { header }
@@ -91,6 +92,10 @@ struct HomeView: View {
             Button("取消", role: .cancel) {}.accessibilityIdentifier("home.rename.cancel")
         }
         .onChange(of: model.homePlace) { moving = nil; group = nil; mountedGrid = false; drag = nil }
+        .onChange(of: state.all) { _, active in
+            if active { mountedGrid = true }
+            state.asking = nil
+        }
         .onDisappear { drag = nil; state.sliding = false; state.scrolling = false }
     }
 

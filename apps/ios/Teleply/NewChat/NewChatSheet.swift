@@ -34,6 +34,7 @@ struct NewChatSheet: View {
     @State private var folderEntry = false
     @State private var name = ""
     @State private var confirming: JSONValue?
+    @State private var retainedBy = ""
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -74,7 +75,7 @@ struct NewChatSheet: View {
                             NewModelControl(workspace: workspace)
                         }
                     }
-                    .disabled(workspace.busy)
+                    .disabled(workspace.busy || confirming != nil)
                     .overlay { cancelSurface }
                     if ready && !folderEntry && !(app == "claude" && options.mode == "plan") {
                         NewPermissionControl(workspace: workspace, confirming: $confirming)
@@ -93,12 +94,14 @@ struct NewChatSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $searching) { FolderSearch(model: model, app: app) }
         }
-        .presentationDetents([.height(510), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(46)
         .interactiveDismissDisabled(workspace.busy)
         .onChange(of: workspace.key) { confirming = nil; folderEntry = false }
         .onChange(of: workspace.newData) { confirming = nil }
+        .onDisappear { confirming = nil }
+        .onChange(of: typing) { if typing { confirming = nil } }
         .task(id: confirming) {
             guard confirming != nil else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
@@ -130,22 +133,19 @@ struct NewChatSheet: View {
                 let title = Labels.sourceName(source, catalog: model.catalog)
                 Button {
                     guard !selected, ready, !voice.active, !folderEntry, workspace.picker == nil else { return }
-                    let carried = text
-                    // Attachments are scoped to the original draft/request. Keep that draft intact.
-                    if saved["uploads"].array.isEmpty && saved["references"].array.isEmpty {
-                        workspace.edit("first_message", "")
-                    }
-                    model.startNew(app: source, text: carried, switching: true)
+                    let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
+                    retainedBy = attached ? model.catalog.name(app) : ""
+                    model.switchNewSource(to: source)
                 } label: {
                     HStack(spacing: 6) {
                         SourceMark(app: source, size: 19, color: selected ? .primary : .secondary)
-                        if selected && !typeSize.isAccessibilitySize {
+                        if selected && (!typeSize.isAccessibilitySize || apps.count == 1) {
                             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                         }
                     }
                     .foregroundStyle(Color.primary)
                     .padding(.horizontal, selected ? 10 : 0)
-                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: 44, maxWidth: selected && apps.count > 1 ? nil : .infinity, minHeight: 44)
                     .background {
                         if selected {
                             Capsule().fill(.background).shadow(color: .black.opacity(0.09), radius: 3, y: 2)
@@ -205,6 +205,10 @@ struct NewChatSheet: View {
         } else if !model.sideChatApps.contains(app) {
             Text("请返回重选主助手").font(.footnote).foregroundStyle(.red)
         }
+        if !retainedBy.isEmpty {
+            Text(Labels.pick("原文和附件保留在 " + retainedBy + " 草稿中", english: "Message and files kept in the " + retainedBy + " draft."))
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         if ready, let error = workspace.error {
             Text(L(error)).font(.footnote).foregroundStyle(.red)
         }
@@ -224,7 +228,7 @@ struct NewChatSheet: View {
         let folders = RecentFolders.ordered(app, workspace.newData["folders"]["items"].array)
         return HStack(spacing: 4) {
             Button { searching = true } label: {
-                Image(systemName: "folder").frame(width: 32, height: 44).contentShape(Rectangle())
+                Image(systemName: "folder").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(Text("搜索全部项目…"))
             ScrollViewReader { proxy in
@@ -307,7 +311,7 @@ struct NewChatSheet: View {
                 }
                 TextField(Labels.pick("文件夹名称", english: "Folder name"), text: $name)
                     .focused($naming).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .layoutPriority(1).tint(Gilt.gold).submitLabel(.done).onSubmit(acceptFolder)
+                    .frame(minWidth: 90).tint(Gilt.gold).submitLabel(.done).onSubmit { acceptFolder() }
                     .accessibilityIdentifier("new.folder.name")
                 Button(action: acceptFolder) {
                     Image(systemName: "checkmark").frame(width: 44, height: 44)
@@ -362,6 +366,7 @@ struct NewChatSheet: View {
                 .accessibilityValue(Text(L(workspace.busy ? "提交中" : "")))
             }
             .opacity(folderEntry ? 0 : 1)
+            .disabled(folderEntry || confirming != nil)
             .allowsHitTesting(!folderEntry)
             .accessibilityHidden(folderEntry)
             if folderEntry { folderInput }

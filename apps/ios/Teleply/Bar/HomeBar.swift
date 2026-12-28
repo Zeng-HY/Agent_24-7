@@ -2,8 +2,7 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-/// The black bar of the first page and of 全部 (docs/ios-desk/design.md §4): held, it listens; tapped, it is a text box; what
-/// waits for the person stands on it; and it is the one place that answers back.
+/// Search, new conversation, dictation and the selected question share the bottom safe area.
 struct HomeBar: View {
     let model: AppModel
     @Bindable var state: HomeState
@@ -27,7 +26,8 @@ struct HomeBar: View {
     }
 
     var body: some View {
-        let asks = held ?? state.directory.asks
+        // Approval actions (including hand.option_key) belong to the conversation's answer panel.
+        let asks = held ?? state.directory.asks.filter { $0.record.cards.first?.kind != "approval" }
         let ask = speaking == nil ? expanded(asks) : nil
         VStack(spacing: 0) {
             if let words = speaking {
@@ -79,7 +79,7 @@ struct HomeBar: View {
     private func expanded(_ asks: [HomeAsk]) -> HomeAsk? {
         guard !state.searching, state.asking != nil, !state.all, !state.typing, !state.scrolledAway else { return nil }
         let ready = asks.filter { !$0.record.cards.isEmpty }
-        guard let ask = ready.first(where: { $0.id == state.asking }) ?? ready.first,
+        guard let ask = ready.first(where: { $0.id == state.asking }),
               ask.record.cards.first?.qid != state.foldedByHand else { return nil }
         return ask
     }
@@ -119,9 +119,10 @@ struct HomeBar: View {
 
     private func accept() {
         guard let typed = pending else { return }
-        if state.searching, typed.target == nil {
+        if typed.target == nil {
+            state.searching = true
             state.find = typed.text
-            state.typing = true
+            state.typing = false
         } else {
             state.turn(toAll: false)
             guard let target = typed.target ?? model.freshTarget() else { return }
@@ -216,6 +217,16 @@ private struct HomeDock: View {
                 BarLine(model: model) { EmptyView() }
                     .padding(.horizontal, 16).background(Look.black, in: Capsule())
             }
+            if let recipient = state.aim ?? model.freshTarget(), let key = model.sayBox.address(recipient),
+               !model.sayBox[key].isEmpty {
+                Button {
+                    state.turn(toAll: false)
+                    state.write(to: recipient)
+                } label: {
+                    Label(model.sayBox[key], systemImage: "pencil").lineLimit(1)
+                        .padding(.horizontal, 16).frame(minHeight: 44).glassEffect(.regular, in: Capsule())
+                }.buttonStyle(.plain).accessibilityIdentifier("home.bar.text")
+            }
             if let caption, state.tuning {
                 Text(verbatim: caption).font(.subheadline.weight(.medium))
                     .padding(.horizontal, 14).padding(.vertical, 7)
@@ -231,7 +242,7 @@ private struct HomeDock: View {
                     if state.tuning {
                         controls
                     } else {
-                        HomeTool(symbol: "magnifyingglass", label: L("搜索")) { state.searching = true }
+                        HomeTool(symbol: "magnifyingglass", label: L("搜索")) { state.scrolling = false; state.searching = true }
                             .accessibilityIdentifier("home.search")
                             .holdToSay(after: 0.38) { _ in
                                 HoldTarget(id: "find", what: nil, name: L("搜索"), heard: {
@@ -248,8 +259,11 @@ private struct HomeDock: View {
                 .padding(.horizontal, 4).glassEffect(.regular, in: Capsule())
                 Spacer(minLength: 0)
                 Button(action: stage.tap { model.startNew(app: model.freshTarget()?.app) }) {
-                    Image(systemName: "chevron.right.forwardslash.chevron.left")
-                        .font(.system(size: 21, weight: .heavy))
+                    HStack(alignment: .bottom, spacing: 1) {
+                        Image(systemName: "chevron.right")
+                        Image(systemName: "minus").offset(y: 5)
+                    }
+                        .font(.system(size: 19, weight: .heavy))
                         .foregroundStyle(HomeInk.paper)
                         .frame(width: 58, height: 58)
                         .background(HomeInk.text, in: Circle())
@@ -259,7 +273,11 @@ private struct HomeDock: View {
                 .accessibilityIdentifier("home.new")
                 .holdToSay(after: 0.38) { _ in
                     guard let target = model.freshTarget() else { return nil }
-                    return HoldTarget(id: "bar", what: target, name: L("新的一件"), radius: 29)
+                    let type = HoldAction(id: "type", title: L("改成打字"), symbol: "keyboard") {
+                        state.turn(toAll: false)
+                        state.write(to: target)
+                    }
+                    return HoldTarget(id: "bar", what: target, name: L("新的一件"), actions: [type], radius: 29)
                 }
             }
         }
@@ -269,7 +287,7 @@ private struct HomeDock: View {
     }
 
     @ViewBuilder private var controls: some View {
-        HomeTool(symbol: state.order == .created ? "calendar" : state.order == .newest ? "text.line.first.and.arrowtriangle.forward" : "arrow.down",
+        HomeTool(symbol: state.order == .created ? "calendar" : state.order == .newest ? "arrow.up" : "arrow.down",
                  label: sortText) {
             switch state.order {
             case .newest: state.order = .oldest

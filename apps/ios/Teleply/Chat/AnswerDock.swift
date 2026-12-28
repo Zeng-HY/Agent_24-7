@@ -21,7 +21,7 @@ import TeleplyState
     func arm(_ id: UUID, inside rect: CGRect) {
         current = id
         frame = rect
-        until = .now + .seconds(4)
+        until = ContinuousClock.now.advanced(by: .seconds(4))
         let deadline = until
         Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
@@ -70,6 +70,7 @@ struct AnswerDock: View {
         .background { BarWindow(room: $room).allowsHitTesting(false) }
         .padding(.horizontal, 8)
         .padding(.bottom, room.gap)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("page.question")
     }
 }

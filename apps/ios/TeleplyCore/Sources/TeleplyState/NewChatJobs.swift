@@ -170,6 +170,15 @@ public final class NewChatJobs {
                 }
                 let was = now.state
                 now.receive(reply, fromState: true)
+                if now.needsLiveSettings {
+                    let live = try? await client.control(device: owner.device, app: now.app, chat: now.createdID, catalog: catalog)
+                    guard self.owner == owner, self.current(rid) != nil else {
+                        self.checking.remove(rid)
+                        self.working[rid] = nil
+                        return
+                    }
+                    if let live { now.verifyLiveSettings(live) }
+                }
                 self.put(now)
                 switch now.state {
                 case "accepted":
@@ -181,6 +190,9 @@ public final class NewChatJobs {
                 case "failed":
                     done = true
                 case "unconfirmed":
+                    // An accepted message with unverified settings can be checked by
+                    // hand. Do not keep opening the desktop control window in a loop.
+                    if now.pending["needs_settings_check"].bool() { done = true }
                     again = self.now() - now.created < 120_000 ? .seconds(6) : .seconds(30)
                 default:
                     if self.onScreen != now.preview { again = .milliseconds(1_500) }

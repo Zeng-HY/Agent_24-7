@@ -22,6 +22,8 @@ struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var details = false
     @State private var confirmation = PageConfirmation()
+    @State private var attachments = AttachmentSession()
+    @Environment(\.scenePhase) private var scenePhase
     private var motion: Animation? { still ? nil : Gilt.motion }
     @State private var position = ScrollPosition(idType: String.self)
     /// 11-16: following new output, and whether it is unseen while reading above (Android ReadingFollow).
@@ -56,11 +58,11 @@ struct ConversationView: View {
     /// A grey note tapped in an answer: its whole reason shows over the page (§6.4).
     @State private var answerReason: FileNote?
 
-    var body: some View {
+    private var transcript: some View {
         let control = model.conversation.control
         let rec = model.desk.record(of: model.conversation.key)
         // Each by itself and with its type: inside the page's long chain below they cost the compiler over a minute.
-        let works: Bool = rec?.works ?? control.running
+        let works: Bool = rec.map { $0.works && !$0.needsCheck(model.desk) } ?? control.running
         let asks: Bool = rec.map { !$0.cards.isEmpty } ?? control.questions
         let state: JSONValue = rec.map { besideDesk(control.raw, app: $0.app) } ?? control.raw
         let approving: Bool? = rec.map { $0.cards.first?.kind == "approval" }
@@ -73,11 +75,11 @@ struct ConversationView: View {
         let under: String = timeline.under, aside: Bool = !reading.following
         let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
-        let saysNotice: Bool = rec != nil && (!wide || column.collapsed) && (!newLook || typing || rec?.cards.isEmpty == false)
+        let saysNotice = rec != nil && (!wide || column.collapsed)
         let madeItem: DeskItem? = newLook && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
         let lastAnswer: String? = madeItem == nil ? nil : lastAnswerID(timeline.roles)
-        // The steps of the turn that runs stand above the input; in the conversation they come when it is over.
-        let above: String? = rec.flatMap { $0.works && $0.plan != nil ? planOfTurn(model.messages) : nil }
+        // TurnStatus presents the live plan. Leave the original message in history after the turn.
+        let above: String? = rec.flatMap { $0.works && $0.plan != nil && (!newLook || $0.state == "running") ? planOfTurn(model.messages) : nil }
         let busy = model.busy
         let actions = MessageActions(select: { message in model.whole(message) { selecting = $0 } }, expand: { model.expand($0) },
                                      diff: { model.workspace.diff($0) }, files: { model.workspace.filesOf(message: $0) },
@@ -255,11 +257,21 @@ struct ConversationView: View {
             probe("sent↓")
         }
         .onChange(of: model.messages.first?.id) { keepPlace() }
+    }
+
+    // Keep the presenter independent of timeline updates and keyboard/toolbar replacement.
+    private var presentedPage: some View {
+        transcript
         .modifier(PageLook(model: model, typing: $typing, details: $details))
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { confirmation.touched($0.location) })
         .onChange(of: details) { confirmation.clear() }
-        .onChange(of: model.conversation.key) { confirmation.clear(); details = false }
-        .onChange(of: model.screen) { confirmation.clear() }
+        .onDisappear { confirmation.clear() }
+        .onChange(of: model.conversation.key) { confirmation.clear(); details = false; attachments.cancel() }
+        .onChange(of: model.screen) {
+            confirmation.clear()
+            if model.screen != .reading { attachments.cancel() }
+        }
+        .onChange(of: scenePhase) { if scenePhase != .active { confirmation.clear() } }
         .environment(confirmation)
         .sheet(item: $sideChatLaunch) { SideChatSheet(model: model, initialQuote: $0.quote) }
         .sheet(item: $selecting) { message in SelectTextSheet(text: MarkdownReader.tidy(message.text)) }
@@ -291,7 +303,16 @@ struct ConversationView: View {
         } message: { note in
             Text(note.full)
         }
-        .sheet(isPresented: Binding(get: { model.workspace.pane == "files" }, set: { if !$0 && model.workspace.pane == "files" { model.workspace.close() } }),
+    }
+
+    private var filesShown: Binding<Bool> {
+        Binding(get: { model.workspace.pane == "files" }, set: { showing in
+            if !showing && model.workspace.pane == "files" { model.workspace.close() }
+        })
+    }
+
+    var body: some View {
+        presentedPage.sheet(isPresented: filesShown,
                onDismiss: {
                    // 从电脑选择文件 from an empty 对话文件: its sheet comes once this one has gone.
                    if pickAfterFiles {
@@ -313,6 +334,8 @@ struct ConversationView: View {
                                              set: { if !$0 && model.workspace.pane == "picture" { model.workspace.close() } })) {
             PictureViewerPage(model: model)
         }
+        // Never attach this to a particular bar, editor, or the changing list of waiting cards.
+        .modifier(AttachmentPresenter(model: model, session: attachments))
     }
 
     // MARK: Title bar
@@ -321,7 +344,7 @@ struct ConversationView: View {
         HStack(spacing: 8) {
             GiltDisc(symbol: "text.alignleft", label: L("目录")) {
                 if wide { listCollapsed.toggle() }
-                NotificationCenter.default.post(name: Notification.Name("TeleplyOpenDirectory"), object: nil)
+                else { NotificationCenter.default.post(name: Notification.Name("TeleplyOpenDirectory"), object: nil) }
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
             .accessibilityIdentifier("page.directory")

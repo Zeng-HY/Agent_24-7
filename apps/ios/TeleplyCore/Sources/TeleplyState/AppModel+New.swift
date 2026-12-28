@@ -58,6 +58,19 @@ extension AppModel {
         if fromReading && chats.isEmpty { operation { [weak self] g in try await self?.loadChats(g) } }
     }
 
+    /// Upload tokens belong to the original assistant and draft id. Never carry half
+    /// of an attached message to a different assistant or duplicate it on the way back.
+    public func switchNewSource(to source: String) {
+        guard let key = workspace.key, key.chat == "@new", key.app != source,
+              workspace.ready, workspace.pane == "new", !workspace.busy,
+              workspace.picker == nil, sideChatApps.contains(source) else { return }
+        let saved = workspace.saved
+        let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
+        let words = attached ? "" : saved["first_message"].string()
+        if !words.isEmpty { workspace.edit("first_message", "") }
+        startNew(app: source, text: words, switching: true)
+    }
+
     /// Once the workspace holds the new conversation's draft for the target: the project, the carried words or the
     /// restored draft go in, and the sheet opens.
     func applyPendingNew() {
@@ -66,7 +79,9 @@ extension AppModel {
             guard let self else { return }
             await self.workspace.read?.value
             guard let target = self.pendingNew, let key = self.workspace.key, key.app == target.app, key.chat == "@new", self.workspace.ready else { return }
-            if let restore = target.restore { self.workspace.restoreNew(restore) }
+            if let restore = target.restore, self.workspace.restoreNew(restore) {
+                self.jobs.drop(restore)
+            }
             if !target.folder.isEmpty || target.projectless {
                 self.workspace.chooseFolder(target.folder, projectless: target.projectless && target.app != "deepseek")
             }
@@ -190,7 +205,6 @@ extension AppModel {
     /// 恢复草稿: a first message that did not go out goes back into the sheet, to change and send again.
     public func restoreJob(_ job: NewJob) {
         guard job.state == "failed" else { return }
-        jobs.drop(job)
         jobSheet = nil
         if chat?.id == job.preview { back() }
         startNew(app: job.app, restore: job)

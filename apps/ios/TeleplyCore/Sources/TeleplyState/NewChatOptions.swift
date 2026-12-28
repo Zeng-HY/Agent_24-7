@@ -60,7 +60,7 @@ public struct NewChatOptions {
         guard offers("fast"), model.isObject else { return false }
         let names = ["id", "label", "model_id", "name"].map { model[$0].string().lowercased() }
         if names.contains(where: { $0.range(of: #"opus[\s._-]*5[._-]6(?!\d)"#, options: .regularExpression) != nil }) { return false }
-        if model.has("supports_fast") { return model["supports_fast"] == .bool(true) }
+        if let support = model.object["supports_fast"] { return support == .bool(true) }
         return model["service_tiers"].array.contains {
             ["fast", "priority"].contains($0["id"].string(or: $0.string()).lowercased())
         }
@@ -98,7 +98,7 @@ public struct NewChatOptions {
             if !offers("create_folder") { return Labels.pick("请重新选择项目，电脑未确认可以新建文件夹", english: "Choose a project again. Folder creation isn’t confirmed.") }
             if let error = Self.folderIssue(folder) { return error }
         }
-        if !saved["new_model"].string().isEmpty && model.isNull {
+        if !saved["new_model"].string().isEmpty && (!current || model.isNull) {
             return Labels.pick("之前选的模型不可用，请重新选择", english: "Select an available model.")
         }
         let level = saved["new_effort"].string()
@@ -114,7 +114,7 @@ public struct NewChatOptions {
         }
         let value = saved["new_permission"].string()
         if !value.isEmpty {
-            guard let row = permissionRows.first(where: { $0["value"].string() == value }),
+            guard current, let row = permissionRows.first(where: { $0["value"].string() == value }),
                   !Self.dangerous(row) || saved["permission_confirmed"] == .bool(true) else {
                 return Labels.pick("请重新选择并确认权限", english: "Choose and confirm permissions again.")
             }

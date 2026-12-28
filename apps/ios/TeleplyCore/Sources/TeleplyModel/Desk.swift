@@ -932,7 +932,9 @@ extension RelayClient {
     /// closes, so the caller asks again.
     public func deskFeed(device: String, rows: Int, again: Bool) throws -> AsyncThrowingStream<DeskFrame, any Error> {
         guard let streaming = transport as? any RelayStreamingTransport else { throw ServiceFailure(status: 404) }
-        var request = try get(Self.devicePath(device, "/api/desk/feed"), query: [("rows", String(rows)), ("client", "phone"), ("again", again ? "1" : nil)])
+        var request = try get(Self.devicePath(device, "/api/desk/feed"), query: [
+            ("rows", String(rows)), ("client", "phone"), ("layout", "threads"), ("again", again ? "1" : nil)
+        ])
         request.headers["Accept"] = "text/event-stream"
         let opening = request, vault = vault, key = origin.key
         return AsyncThrowingStream { continuation in

@@ -130,7 +130,7 @@ private struct ConversationDetails: View {
         let rec = model.desk.record(of: model.conversation.key)
         let row = item.flatMap { model.row(of: $0.key) }
         let title = [row?.name, rec?.title, item?.title, model.chat?.title].compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
-        let chat = item.flatMap { model.chatsByKey[$0.key] } ?? model.chat
+        let chat: Chat? = item.flatMap { model.chatsByKey[$0.key] } ?? model.chat
         let folder = [rec?.folder, chat?.folder, rec?.cwd].compactMap { $0 }.first { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -179,6 +179,9 @@ private struct ConversationDetails: View {
                 .padding(.vertical, 8)
             }
             .scrollBounceBehavior(.basedOnSize)
+            if let note = model.notice {
+                Text(verbatim: note).font(.footnote).foregroundStyle(.secondary)
+            }
             if let row { actions(row) }
         }
         .padding(.horizontal, 20)

@@ -2,11 +2,16 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
+extension EnvironmentValues {
+    @Entry var homeAnimating = true
+}
+
 struct HomeIndicator: View {
     let topic: HomeTopic
     var compact = false
     var offset: Int64 = 0
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.homeAnimating) private var animate
 
     var body: some View {
         let size: CGFloat = compact ? 18 : 50
@@ -34,7 +39,7 @@ struct HomeIndicator: View {
         let total = plan?.total ?? 0
         let part = total > 0 ? CGFloat(plan?.done ?? 0) / CGFloat(total) : 0.24
         let stopping = topic.record?.stopping == true
-        let rotate = !still && (total <= 0 || stopping)
+        let rotate = animate && !still && (total <= 0 || stopping)
         return ZStack {
             Circle().strokeBorder(HomeInk.track, lineWidth: 3)
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !rotate)) { time in
@@ -51,7 +56,7 @@ struct HomeIndicator: View {
                         let start = topic.record?.started ?? 0
                         let elapsed = Int64(time.date.timeIntervalSince1970 * 1000) + offset - start
                         if start > 0 && elapsed >= 60_000 {
-                            Text(verbatim: "\(elapsed / 60_000)" + (Labels.english ? "m" : "分"))
+                            Text(verbatim: "\(elapsed / 60_000)" + (Labels.pick("分", english: "m")))
                         } else { Image(systemName: "ellipsis") }
                     }
                 }
@@ -76,9 +81,9 @@ struct HomeTopicRow: View {
     @Environment(\.homeMoving) private var moving
     @Environment(\.dynamicTypeSize) private var size
 
-    private var tile: Bool { grid && topic.status == .quiet }
+    private var tile: Bool { grid && activeIndex == nil && topic.status == .quiet }
     private var place: String {
-        guard let row = topic.row, row.items.first?.key == topic.id else { return topic.id }
+        guard let row = topic.row, !row.id.hasPrefix("thread:"), row.items.first?.key == topic.id else { return topic.id }
         return row.place
     }
 
@@ -166,7 +171,8 @@ struct HomeTopicRow: View {
     }
 
     private var line: some View {
-        let detailed = searchIndex != nil && (!topic.models.isEmpty || !topic.aliases.isEmpty)
+        let metadata = topic.models + " " + topic.aliases.joined(separator: " ")
+        let detailed = searchIndex != nil && (terms.contains { metadata.localizedCaseInsensitiveContains($0) } || (searchIndex == 0 && !metadata.trimmingCharacters(in: .whitespaces).isEmpty))
         let draft = model.drafts[topic.id] ?? ""
         let preview = !draft.isEmpty && topic.status == .quiet && !detailed ? L("草稿") + " · " + draft : topic.line
         return VStack(alignment: .leading, spacing: 5) {
@@ -217,8 +223,8 @@ struct HomeTopicRow: View {
     }
 
     private func statusAction() {
-        if topic.status == .checking { model.verifyHomeStatus() }
-        else if topic.status == .waiting && topic.record?.cards.isEmpty == false && !grid && !page.searching {
+        if topic.status == .checking { model.desk.recheck(topic.id) }
+        else if topic.status == .waiting && topic.record?.cards.isEmpty == false && topic.record?.cards.first?.kind != "approval" && !grid && !page.searching {
             page.asking = topic.id
             page.foldedByHand = ""
             page.scrolledAway = false
@@ -241,6 +247,14 @@ struct HomeTopicRow: View {
             if let work = homeTarget(going, model, page) { target = work }
         } else if let thing = thing() {
             target = homeTarget(thing, model, page, moving, opening)
+        }
+        if let row = topic.row, row.count > 1 && !row.id.hasPrefix("thread:") {
+            // On a grouped legacy server these three requests affect the whole object.
+            target.actions = target.actions.map { action in
+                guard ["away", "pin", "rename"].contains(action.id) else { return action }
+                return HoldAction(id: action.id, title: action.title + " · " + LF("%lld 个对话", row.count),
+                                  symbol: action.symbol, danger: action.danger, run: action.run)
+            }
         }
         if topic.status == .quiet && topic.item.kind.isEmpty && model.catalog.can(topic.item.app, { $0.archive }) {
             target.actions.append(HoldAction(id: "archive", title: L("归档"), symbol: "archivebox") {

@@ -49,7 +49,7 @@ struct PageBar<Plus: View>: View {
         }
         .environment(buttons)
         .coordinateSpace(.named("black.bar"))
-        .holdToSay { point in hold(point, rec) }
+        .holdToSay(after: 0.38) { point in hold(point, rec) }
         .scaleEffect(!still && stage.holding == "bar|page" ? 0.975 : 1)
         .animation(still ? nil : Look.grow, value: stage.holding == "bar|page")
         .accessibilityElement(children: .contain)
@@ -97,14 +97,15 @@ struct PageBar<Plus: View>: View {
         let draft = model.conversation.draft
         return VStack(spacing: 6) {
             if let error = model.workspace.error { Text(verbatim: error).font(.footnote).foregroundStyle(.red) }
-            if !beside, barLine(model, stage) != nil {
+            if !beside, model.notice == nil || rec == nil, barLine(model, stage) != nil {
                 BarLine(model: model) { EmptyView() }
                     .padding(.horizontal, 14).background(Look.black, in: Capsule())
             }
             if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill) }
             if voice.active { VoiceLive(voice: voice) }
             HStack(spacing: 10) {
-                plus.menuStyle(.button).buttonStyle(.plain)
+                plus.buttonStyle(.plain)
+                    .disabled(voice.active)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .barButton()
                 HStack(spacing: 0) {
@@ -117,7 +118,10 @@ struct PageBar<Plus: View>: View {
                         } label: {
                             HStack {
                                 if draft.isEmpty {
-                                    Image(systemName: "chevron.right.2").font(.body.bold()).foregroundStyle(.secondary)
+                                    HStack(spacing: 1) {
+                                        Image(systemName: "chevron.right")
+                                        Capsule().frame(width: 11, height: 4).rotationEffect(.degrees(-12)).offset(y: 3)
+                                    }.font(.body.bold()).foregroundStyle(.secondary)
                                 } else {
                                     Text(verbatim: draft).lineLimit(2).multilineTextAlignment(.leading)
                                 }
@@ -135,7 +139,7 @@ struct PageBar<Plus: View>: View {
                         let end = model.conversation.draft.count
                         return (end, end)
                     })
-                    .padding(.trailing, 4).barButton()
+                    .padding(.trailing, 4).allowsHitTesting(!picking).barButton()
                 }
                 .frame(minHeight: 50)
                 .glassEffect(.regular, in: .capsule)

@@ -156,22 +156,21 @@ extension WorkspaceModel {
         if !old.isEmpty { return old }
         if let asking = draftIDs[key] { return try await asking.value }
         let asking = Task { () async throws -> String in
+            defer { self.draftIDs[key] = nil }
             let reply = try await client.detail(device: key.device, route: "chat/new/draft", body: [:])
             let id = reply["request_id"].string()
             guard id.utf8.count == 32, id.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }) else {
                 throw ReadFailure("电脑给的请求编号不对，请重试")
             }
+            // Install before *any* waiter resumes (sheet, upload or send).
+            // A late waiter must never put the consumed id back into a fresh draft.
+            var next = self.current(key).object
+            next["new_id"] = .string(id)
+            self.keep(key, .object(next))
             return id
         }
         draftIDs[key] = asking
-        defer { draftIDs[key] = nil }
-        let id = try await asking.value
-        if current(key)["new_id"].string().isEmpty {
-            var next = current(key).object
-            next["new_id"] = .string(id)
-            await persist(key, .object(next))
-        }
-        return current(key)["new_id"].string()
+        return try await asking.value
     }
 
     /// 创建并发送 (web new-chat-ui.js send, 10-16): the draft becomes a job of its own and the sheet starts afresh at
@@ -201,10 +200,8 @@ extension WorkspaceModel {
                     throw ReadFailure("此助手不支持附带材料，请返回检查")
                 }
                 let references = extras["references"]
-                let images = allowsExtras ? saved["uploads"].array.filter { $0["image"].bool() && $0["meta"].isObject }.map { $0["meta"] } : []
+                let images = saved["uploads"].array.filter { $0["image"].bool() && $0["meta"].isObject }.map { $0["meta"] }
                 guard !text.isEmpty || !images.isEmpty || !references.array.isEmpty else { throw ReadFailure("请输入首条消息") }
-                // The fields follow the manifest (handoff 3.4): 无项目 only when it allows one (Antigravity must pick
-                // a project), 权限 only when it has one, settings only when it offers models.
                 let catalog = self.catalog
                 let caps = catalog.caps(key.app)
                 let generic = !catalog.isLegacy(key.app)
@@ -218,7 +215,7 @@ extension WorkspaceModel {
                         : "DeepSeek 要选一个工作区")
                 }
                 var body: [String: JSONValue] = ["request_id": .string(rid), "app": .string(key.app), "folder": .string(projectless ? "" : folder),
-                                                 "text": .string(text), "attachments": allowsExtras ? extras["attachments"] : [],
+                                                 "text": .string(text), "attachments": extras["attachments"],
                                                  "references": references]
                 if projectless { body["projectless"] = true }
                 try self.newOptions.apply(to: &body)
@@ -235,21 +232,29 @@ extension WorkspaceModel {
                     for field in ["new_permission", "new_permission_name", "permission_confirmed"] { fresh[field] = nil }
                 }
                 self.newPlan.reset()
+                // Hand off in the same actor turn. No gap where switching panes can
+                // lose both the request and the words after the draft was cleared.
                 self.keep(key, .object(fresh))
                 self.busy = false
                 self.created(job)
             } catch {
-                if self.key == key { self.error = "还没发出，草稿还在：" + describe(error) }
+                if self.key == key && self.generation == binding { self.error = "还没发出，草稿还在：" + describe(error) }
             }
-            if self.key == key { self.busy = false }
+            if self.key == key && self.generation == binding { self.busy = false }
         }
     }
 
     /// 恢复草稿 (web restore): a first message that was not sent goes back into the sheet to change and send again.
     /// Its pictures went up under the old request and cannot follow; the sheet says so.
-    public func restoreNew(_ job: NewJob) {
-        guard let key, key.chat == "@new", key.app == job.app else { return }
-        var next = current(key).object
+    @discardableResult public func restoreNew(_ job: NewJob) -> Bool {
+        guard let key, key.chat == "@new", key.app == job.app else { return false }
+        let existing = current(key)
+        guard existing["uploads"].array.isEmpty, existing["references"].array.isEmpty,
+              existing["first_message"].string().isEmpty else {
+            error = Labels.pick("已有草稿，未覆盖。处理完草稿后，可从列表再次恢复首句。", english: "Existing draft kept. Finish it before restoring the failed message from the list.")
+            return false
+        }
+        var next = existing.object
         newPlan.reset()
         next["first_message"] = .string(job.text)
         next["folder"] = .string(job.folder)
@@ -268,7 +273,8 @@ extension WorkspaceModel {
         next["uploads"] = []
         next["new_id"] = nil
         keep(key, .object(next))
-        if !job.images.array.isEmpty { newNote = "照片没有跟着恢复，请重新添加" }
+        if !job.images.array.isEmpty { error = "照片没有跟着恢复，请重新添加" }
+        return true
     }
 
     /// 项目 of a new conversation: a folder, or 无项目. Chosen skills belong to the old folder and are dropped (web).

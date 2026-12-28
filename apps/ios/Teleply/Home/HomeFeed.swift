@@ -18,6 +18,7 @@ private struct HomeInput: Equatable {
     let jobs: [NewJob]
     let layout: [String: Chat]
     let chats: [Chat]
+    let tree: JSONValue
     let extra: [String: [DeskItem]]
     let order: HomeOrder
     let sort: HomeSort
@@ -25,7 +26,10 @@ private struct HomeInput: Equatable {
     @MainActor init(_ model: AppModel, _ state: HomeState) {
         place = model.homePlace
         live = model.desk.on
-        book = model.desk.on ? model.desk.book : model.shelf.book
+        var feed = model.desk.on ? model.desk.book : model.shelf.book
+        // Heartbeat clock adjustments never change membership or order.
+        feed.offset = 0
+        book = feed
         clicks = model.desk.clicks
         open = model.desk.open
         down = model.desk.down
@@ -34,6 +38,7 @@ private struct HomeInput: Equatable {
         jobs = model.dockJobs
         layout = model.layoutRows
         chats = model.chats
+        tree = model.tree
         extra = state.extra
         order = state.order
         sort = state.sort
@@ -44,8 +49,9 @@ struct HomeFeed: ViewModifier {
     let model: AppModel
     @State private var state = HomeState()
     @Environment(Chrome.self) private var chrome
+    @Environment(HoldStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var selection: DeskItem?
+    @State private var selection: Chat?
 
     func body(content: Content) -> some View {
         @Bindable var page = state
@@ -63,9 +69,13 @@ struct HomeFeed: ViewModifier {
                 } else if !state.extra.isEmpty, old.book.rows != new.book.rows {
                     state.extra = state.extra.filter { old.book.rows[$0.key]?.count == new.book.rows[$0.key]?.count }
                 }
-                state.refresh(model, force: changed || old.down != new.down)
+                if state.known == nil || old.layout != new.layout || old.chats != new.chats || old.tree != new.tree {
+                    state.known = model.homeChats
+                }
+                if stage.busy && !changed && old.down == new.down { state.needsUpdate = true }
+                else { state.refresh(model, force: changed || old.down != new.down) }
             }
-            .onChange(of: state.scrolling || state.sliding) { _, moving in
+            .onChange(of: state.scrolling || state.sliding || stage.busy) { _, moving in
                 if !moving && state.needsUpdate { state.refresh(model) }
             }
             .task(id: model.homePlace) {
@@ -75,7 +85,7 @@ struct HomeFeed: ViewModifier {
             .sheet(item: $page.childrenOf, onDismiss: {
                 if let item = selection {
                     selection = nil
-                    if model.openItem?.key != item.key { model.open(item) }
+                    if model.openItem?.key != rowKey(item) { model.open(item) }
                 }
             }) { parent in
                 HomeChildren(model: model, parent: parent) { item in

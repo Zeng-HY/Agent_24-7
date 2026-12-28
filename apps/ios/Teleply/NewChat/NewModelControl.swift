@@ -5,6 +5,7 @@ import TeleplyState
 struct NewModelControl: View {
     let workspace: WorkspaceModel
     @State private var showing = false
+    @State private var tracking: Int?
     private var options: NewChatOptions { workspace.newOptions }
     private var goal: Bool { options.mode == "goal" && options.offers("goal") }
     private var title: String {
@@ -25,7 +26,9 @@ struct NewModelControl: View {
         let levels = options.efforts
         let names = levels.map { effortLabel($0) } + (options.offers("goal") ? [Labels.pick("一直做", english: "Goal")] : [])
         let selected = goal ? names.indices.last : levels.firstIndex { $0["id"].string() == options.effort }
-        let level = selected.map { names[$0] } ?? (levels.isEmpty ? "" : L("默认"))
+        let live = tracking.flatMap { names.indices.contains($0) ? $0 : nil } ?? selected
+        let level = live.map { names[$0] } ?? (levels.isEmpty ? "" : L("默认"))
+        let atGoal = options.offers("goal") && live == names.indices.last
         VStack(spacing: 8) {
             if !options.models.isEmpty || !options.options["default_model_label"].string().isEmpty {
                 HStack(spacing: 8) {
@@ -55,7 +58,8 @@ struct NewModelControl: View {
             }
             if !levels.isEmpty {
                 NewChoiceRail(label: L("推理强度"), names: names, selected: selected, gold: true,
-                              ultra: options.effort.lowercased() == "ultra" || goal, fast: options.fast, goal: goal) { i in
+                              ultra: level.lowercased() == "ultra" || atGoal, fast: options.fast, goal: atGoal,
+                              preview: { tracking = $0 }) { i in
                     if levels.indices.contains(i) { workspace.selectNewEffort(levels[i]) }
                     else if !goal { workspace.toggleNewMode("goal") }
                 }
@@ -116,7 +120,7 @@ private struct NewModelTable: View {
                 pick([:], label: L("自动"))
                 ForEach(Array(families.enumerated()), id: \.offset) { _, family in
                     if family.versions.count == 1 || typeSize.isAccessibilitySize {
-                        ForEach(family.versions, id: \.selfID) { row in
+                        ForEach(Array(family.versions.enumerated()), id: \.offset) { _, row in
                             pick(row, label: title(row))
                         }
                     } else {
@@ -124,7 +128,7 @@ private struct NewModelTable: View {
                             Text(family.name).fontWeight(.medium).frame(width: 104, alignment: .leading)
                             ScrollView(.horizontal) {
                                 HStack(spacing: 2) {
-                                    ForEach(family.versions, id: \.selfID) { row in pick(row, label: split(row).1) }
+                                    ForEach(Array(family.versions.enumerated()), id: \.offset) { _, row in pick(row, label: split(row).1) }
                                 }
                             }
                             .scrollIndicators(.hidden)
@@ -160,13 +164,10 @@ private struct NewModelTable: View {
     }
 }
 
-private extension JSONValue {
-    var selfID: String { self["id"].string() }
-}
-
 struct NewPermissionControl: View {
     let workspace: WorkspaceModel
     @Binding var confirming: JSONValue?
+    @State private var tracking: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private func title(_ row: JSONValue) -> String {
@@ -179,13 +180,14 @@ struct NewPermissionControl: View {
         let picked = confirming?["value"].string() ?? workspace.saved["new_permission"].string()
         let current = picked.isEmpty ? options.permissions["effective_value"].string() : picked
         let index = rows.firstIndex { $0["value"].string() == current }
-        let label = index.map { title(rows[$0]) } ?? options.permissions["default_label"].string(or: L("默认权限"))
+        let live = tracking.flatMap { rows.indices.contains($0) ? $0 : nil } ?? index
+        let label = live.map { title(rows[$0]) } ?? options.permissions["default_label"].string(or: L("默认权限"))
         if !rows.isEmpty {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
                 Button {
-                    confirming = nil
-                    workspace.setNewPermission([:])
+                    if confirming != nil { confirming = nil }
+                    else { workspace.setNewPermission([:]) }
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 24)
@@ -197,9 +199,9 @@ struct NewPermissionControl: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(LF("权限：%@", label)))
-                .accessibilityHint(Text("默认权限"))
+                .accessibilityHint(Text(confirming == nil ? L("默认权限") : L("取消")))
                 NewChoiceRail(label: L("权限"), names: rows.map { title($0) }, selected: index, pending: confirming != nil,
-                              confirm: {
+                              preview: { tracking = $0 }, confirm: {
                     guard let choice = confirming, workspace.newOptions.permissionRows.contains(choice) else { return }
                     workspace.setNewPermission(choice, confirmed: true)
                     confirming = nil
@@ -212,7 +214,7 @@ struct NewPermissionControl: View {
                 .accessibilityIdentifier("new.permission")
             }
             if let choice = confirming {
-                Text(choice["description"].string(or: L("确认选择此权限")))
+                Text(label + " · " + choice["description"].string(or: L("确认选择此权限")))
                     .font(.footnote).foregroundStyle(.red)
                     .onTapGesture { confirming = nil }
                     .onAppear { AccessibilityNotification.Announcement(label + "，" + L("确认选择此权限")).post() }

@@ -217,7 +217,8 @@ private struct QuickUsage: View {
                             Text(verbatim: reset(window, left)).font(.subheadline).monospacedDigit()
                         }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(verbatim: "\(model.catalog.name(app)) \(window.name) \(L("剩余")) \(left)% \(reset(window, left))"))
+                        .accessibilityLabel(Text(verbatim: [model.catalog.name(app), window.name, L("剩余"),
+                                                            "\(left)%", reset(window, left)].joined(separator: " ")))
                     }
                 }
             }

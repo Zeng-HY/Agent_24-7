@@ -259,6 +259,7 @@ struct DeskTests {
         }
         let feed = try #require(await old.log.items.first)
         #expect(feed.url.path == "/d/\(device)/api/desk/feed" && queryValue(feed, "rows") == "40" && queryValue(feed, "client") == "phone" && queryValue(feed, "again") == nil)
+        #expect(queryValue(feed, "layout") == "threads")
     }
 
     // MARK: Counting steps (12-23: 数清做完几步和正在做第几步，跳过的、失败的有记号)

@@ -222,6 +222,7 @@ public final class WorkspaceModel {
         choicesError = nil
         cards = [:]
         guard let next else { return }
+        let sameDraft = next.chat == "@new" && modes[next] == synthetic
         modes[next] = synthetic
         read = Task { [weak self] in
             guard let self else { return }
@@ -256,6 +257,9 @@ public final class WorkspaceModel {
                 }
             }
             guard g == self.generation else { return }
+            // An in-process @new draft may have acquired files or a request id
+            // during the store read. Only an interrupted launch lacks a live copy.
+            if sameDraft, let latest = self.cache[next] { stored = latest }
             self.cache[next] = stored
             self.saved = stored
             self.newData = self.lists[next] ?? [:]

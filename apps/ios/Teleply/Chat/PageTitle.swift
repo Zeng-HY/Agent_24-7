@@ -39,10 +39,9 @@ struct PageTitle: View {
             label.accessibilityIdentifier("page.title")
         }
     }
-
 }
 
-struct TitleConversations: View {
+private struct TitleConversations: View {
     let model: AppModel
     let row: DeskRow
     @Binding var showing: Bool

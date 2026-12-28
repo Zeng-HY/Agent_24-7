@@ -274,6 +274,7 @@ struct TimelineItem: View, Equatable {
 
 /// The fold's header: a light chevron and "处理过程 · N 步" (正在处理 while live, 需要你回答 while waiting).
 private struct ProcessHeader: View {
+    @Environment(\.newLook) private var newLook
     let group: ProcessGroup
     let open: Bool
     let toggle: () -> Void
@@ -294,16 +295,17 @@ private struct ProcessHeader: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 6) {
+                if newLook { Image(systemName: "clock").foregroundStyle(.secondary) }
+                title
+                    .processFont()
+                    .foregroundStyle(group.waiting && !newLook ? Palette.askGo : Palette.muted)
+                    .monospacedDigit()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.muted)
                     .rotationEffect(.degrees(open ? 90 : 0))
-                title
-                    .processFont()
-                    .foregroundStyle(group.waiting ? Palette.askGo : Palette.muted)
-                    .monospacedDigit()
             }
-            .frame(minHeight: 36)
+            .frame(minHeight: 44)
             .padding(.trailing, 8)
             .contentShape(Rectangle())
         }
@@ -424,7 +426,7 @@ struct UserBubble: View {
             .background(fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(newLook ? Color.clear : Palette.bubbleEdge, lineWidth: 1))
             if newLook {
-                content.holdToSay { _ in
+                content.holdToSay(after: 0.38) { _ in
                     HoldTarget(id: message.id + "|me", what: nil, name: String(words.prefix(20)),
                                actions: actions.held(message), radius: 20)
                 }
@@ -531,6 +533,8 @@ private struct SentPictureGrid: View {
 }
 
 private struct SentPictureTile: View {
+    @Environment(\.newLook) private var newLook
+    private var ink: Color { newLook ? .primary : Palette.onBubble }
     let picture: SentPicture
     let load: (SentPicture, Bool) async -> URL?
     let open: (URL) -> Void
@@ -557,13 +561,13 @@ private struct SentPictureTile: View {
                     } else {
                         Image(systemName: "photo")
                             .font(.system(size: 20))
-                            .foregroundStyle(Palette.onBubble.opacity(0.7))
+                            .foregroundStyle(ink.opacity(0.7))
                     }
                 }
                 .overlay {
                     if opening {
                         ProgressView()
-                            .tint(Palette.onBubble)
+                            .tint(ink)
                     }
                 }
                 .background(ink.opacity(0.18))
@@ -612,7 +616,7 @@ private struct AnswerBlock: View {
                              thumb: actions.thumb, openPicture: openPicture, passages: passages)
                     .contentShape(Rectangle())
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                    .holdToSay { point in target(point) }
+                    .holdToSay(after: 0.38) { point in target(point) }
             } else {
                 MarkdownView(source: message.text, files: message.files, notes: message.fileNotes,
                              thumb: actions.thumb, openPicture: openPicture)

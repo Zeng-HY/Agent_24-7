@@ -57,6 +57,8 @@ public final class DeskLink {
         let hand: DeskHand
     }
     @ObservationIgnored private var checking: [String: Check] = [:]
+    private var uncertainStops: [String: String] = [:]
+    private var previousNames: [String: [String]] = [:]
     public struct Receipt: Equatable, Sendable {
         public let id: String
         public let key: String
@@ -90,6 +92,10 @@ public final class DeskLink {
     public func record(_ key: String) -> DeskRecord? {
         guard on, let rec = book.live[key] else { return nil }
         var shown = clicks.over(rec, open: open)
+        if uncertainStops[key] == rec.turn { shown.stopUnconfirmed = true }
+        if let names = previousNames[key] {
+            shown.previousNames += names.filter { !rec.previousNames.contains($0) }
+        }
         if let receipt = receipts[key], clicks.picked[key]?["permission"] == nil {
             shown.want["permission"] = receipt.permission.pick
         }
@@ -163,6 +169,8 @@ public final class DeskLink {
         bindingID += 1
         requests = [:]
         checking = [:]
+        uncertainStops = [:]
+        previousNames = [:]
         receipts = [:]
         accepted = [:]
         stopping = [:]
@@ -266,6 +274,9 @@ public final class DeskLink {
         for (key, rec) in next.live where whole || book.live[key] != rec {
             after.follow(rec)
             let previous = book.live[key]
+            if whole || !rec.active || previous?.turn != rec.turn || rec.stopping || rec.stopUnconfirmed {
+                uncertainStops[key] = nil
+            }
             if let receipt = receipts[key], let value = rec.pick("permission")?.value,
                value != previous?.pick("permission")?.value, value != receipt.permission.pick.value {
                 receipts[key] = nil
@@ -291,13 +302,15 @@ public final class DeskLink {
                 requests[card.qid] = nil
             }
         }
-        if whole {
+        if whole || frame.name == "change" {
             for (qid, check) in checking {
+                guard whole || book.live[check.key] != next.live[check.key] else { continue }
                 guard let rec = next.live[check.key], !rec.unverified, !rec.stopUnconfirmed else { continue }
                 let card = rec.cards.first { $0.qid == qid && $0.id == check.pending }
-                // Keep the original request number only for the same action on the same permission.
+                // Never replay automatically. If the permission moved, refresh the offer before
+                // doing anything else. An identical manual retry retains the original request id.
                 if card?.hand != check.hand || rec.pick("permission")?.value != check.before {
-                    requests[qid] = nil
+                    quietly("look", ["key": .string(check.key)])
                 }
                 after.sending[qid] = nil
                 checking[qid] = nil
@@ -422,12 +435,13 @@ public final class DeskLink {
                                                            "request_id": .string(request)])))
         guard owner == bindingID else { return DeskOutcome(false) }
         let current = requests[qid]?[mark] == request && book.live[key]?.cards.contains { $0.qid == qid && $0.id == card.id } == true
-        if current, let hand = say.hand, reply == nil {
+        if current, let hand = say.hand, reply == nil || [502, 503, 504].contains(reply?.status ?? 0) {
             checking[qid] = Check(key: key, pending: card.id, before: before, hand: hand)
             if front { connect() }
             return DeskOutcome(false, reason: "offline")
         }
         if current { clicks.sending[qid] = nil }
+        if !current, reply == nil { return DeskOutcome(false, reason: "offline") }
         let permission = reply.flatMap { DeskPermission($0.data["permission"]) }
         if let permission, permission.pick.value == say.hand?.value,
            clicks.picked[key]?["permission"] == nil {
@@ -455,13 +469,14 @@ public final class DeskLink {
         }
         // It changed meanwhile: the card as it stands now, to be read again.
         if current, reply?.reason == "pending_changed", let fresh = reply.flatMap({ DeskCard(reply: $0) }),
-           fresh.qid == qid, !fresh.id.isEmpty, var rec = book.live[key] {
+           !fresh.id.isEmpty, var rec = book.live[key],
+           fresh.qid == qid || !rec.cards.contains(where: { $0.qid == fresh.qid }) {
             requests[qid] = nil
             rec.cards = rec.cards.map { $0.qid == qid ? fresh : $0 }
             book.live[key] = rec
         }
         let lost = Labels.pick("没送到，再点一次", english: "That didn’t get through. Tap once more.")
-        if current, reply != nil { requests[qid] = nil }
+        if current, reply != nil, say.hand != nil { requests[qid] = nil }
         var result = refused(reply, lost, offline: lost)
         result.permission = permission
         return result
@@ -564,6 +579,10 @@ public final class DeskLink {
             return DeskOutcome(true, moment: reply.data["how"].string())
         }
         back(self)
+        if reply == nil, let live = book.live[key], live.turn == rec.turn, live.active, !live.stopping {
+            uncertainStops[key] = rec.turn
+            if front { connect() }
+        }
         return refused(reply, Labels.pick("没停下来，再点一次试试", english: "It didn’t stop. Try once more."),
                        offline: Labels.pick("和电脑断开了，停止结果待核实", english: "Disconnected. Stop not confirmed."))
     }
@@ -608,9 +627,12 @@ public final class DeskLink {
     public func askChoices(_ key: String, fresh: Bool = false) {
         guard !key.isEmpty, on, fresh || !recently(asked[key], 5_000) else { return }
         asked[key] = now()
-        let target = device
+        let target = device, owner = bindingID
         Task {
-            guard let reply = await ask("choices", [("key", key)], of: target), reply.ok else {
+            guard owner == bindingID else { return }
+            let response = await ask("choices", [("key", key)], of: target)
+            guard owner == bindingID else { return }
+            guard let reply = response, reply.ok else {
                 asked[key] = nil
                 return
             }
@@ -624,7 +646,18 @@ public final class DeskLink {
     // MARK: Rows
 
     public func pin(_ id: String, _ on: Bool) async -> DeskOutcome { await simply("pin", ["id": .string(id), "on": .bool(on)]) }
-    public func name(_ id: String, _ name: String) async -> DeskOutcome { await simply("name", ["id": .string(id), "name": .string(name)]) }
+    public func name(_ id: String, _ name: String) async -> DeskOutcome {
+        let owner = bindingID, row = book.rows[id]
+        let result = await simply("name", ["id": .string(id), "name": .string(name)])
+        // Older feeds do not include the history. Retain only successful, observed renames, in memory.
+        if owner == bindingID, result.ok, let row, !row.name.isEmpty, row.name != name {
+            for item in row.items {
+                let old = (previousNames[item.key] ?? []).filter { $0 != row.name && $0 != name }
+                previousNames[item.key] = [row.name] + Array(old.prefix(9))
+            }
+        }
+        return result
+    }
 
     private func simply(_ route: String, _ body: JSONValue) async -> DeskOutcome {
         let reply = await post(route, body)

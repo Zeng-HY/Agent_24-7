@@ -11,7 +11,7 @@ struct InputArea: View {
     /// The end of the conversation is on the screen, and with it a waiting card.
     var seen = false
     var typing: Binding<Bool> = .constant(true)
-    @State private var attachments = AttachmentSession()
+    @Environment(AttachmentSession.self) private var attachments
     @State private var voice = VoiceInput()
     @State private var folded = false
     @Environment(\.accessibilityReduceMotion) private var still
@@ -32,8 +32,8 @@ struct InputArea: View {
         // Words the computer keeps until the assistant takes them are not a send that failed: they stand in [DeskAbove].
         let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
         content(chat, rec, lost)
-            .modifier(AttachmentPresenter(model: model, session: attachments))
-            .onChange(of: chat.key) { attachments.cancel(); folded = false; quiet = false }
+            .onChange(of: chat.key) { folded = false; quiet = false }
+            .onChange(of: chat.focus) { quiet = false; typing.wrappedValue = true }
             .onChange(of: rec?.cards.first?.id) { folded = false }
             .onChange(of: voice.active) { stage?.dictating = voice.active }
             .onDisappear { stage?.dictating = false }
@@ -109,7 +109,7 @@ struct InputArea: View {
     private func pageInput(_ chat: ChatModel, _ stage: HoldStage) -> some View {
         let app: String = chat.key?.app ?? model.app
         let speaks: Bool = pageBarSpeaks(model, stage, beside: homeBeside)
-        let card: Bool = (typing.wrappedValue && !speaks)
+        let card: Bool = (typing.wrappedValue && (!speaks || voice.active))
             || isNewPage(model.chat?.id) || !model.offersSend(app)
         let saved: JSONValue = model.workspace.saved
         let files = PageAttachments(key: model.workspace.key, ready: model.workspace.ready,
@@ -131,7 +131,7 @@ struct InputArea: View {
         .animation(still ? nil : Gilt.motion, value: card)
         .onChange(of: files) { old, next in
             // Restoring another conversation's saved attachments is not a tap on the plus.
-            if old.key == next.key, next.key == chat.key, old.ready, next.ready,
+            if old.key == next.key, next.key == chat.key, old.ready, next.ready, !voice.active,
                next.uploads > old.uploads || next.references > old.references {
                 typing.wrappedValue = true
             }
@@ -141,10 +141,6 @@ struct InputArea: View {
         }
         .onChange(of: typing.wrappedValue) { _, now in
             if !now { quiet = false }
-        }
-        .onChange(of: chat.focus) {
-            quiet = false
-            typing.wrappedValue = true
         }
     }
 
@@ -355,8 +351,7 @@ private struct SteerWaitBar: View {
     }
 }
 
-/// The input card's own ground (12-23; Android composerSurface): what scrolls away under it does not show through, so that the
-/// words in it can be read. It was glass until then.
+/// The editor uses the same system glass as the resting field. Keep the legacy surface on older servers.
 private struct ComposerGround: ViewModifier {
     @Environment(\.newLook) private var newLook
     @Environment(\.colorScheme) private var scheme
@@ -367,8 +362,8 @@ private struct ComposerGround: ViewModifier {
             content.glassEffect(.regular, in: shape)
         } else {
             content
-            .background { shape.fill(Palette.sheet).shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.1), radius: 14, y: 4) }
-            .overlay { shape.strokeBorder(scheme == .dark ? Palette.controlBorder : Palette.line, lineWidth: 1).allowsHitTesting(false) }
+                .background { shape.fill(Palette.sheet).shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.1), radius: 14, y: 4) }
+                .overlay { shape.strokeBorder(scheme == .dark ? Palette.controlBorder : Palette.line, lineWidth: 1).allowsHitTesting(false) }
         }
     }
 }
@@ -517,6 +512,7 @@ struct ComposerCard: View {
             if now, chat.ready { focused = true }
         }
         .onChange(of: attachments?.busy) { scheduleRest() }
+        .onChange(of: model.workspace.picker == nil) { scheduleRest() }
         .onChange(of: voice.active || voice.pending || voice.pill != nil) { scheduleRest() }
         .onDisappear { restTask?.cancel() }
         .onChange(of: chat.focus) { focused = true }

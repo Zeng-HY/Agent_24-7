@@ -420,7 +420,7 @@ private struct DeskCardView: View {
                model.screen == .reading, !model.busy, !model.expired, model.anchor == nil {
                 model.latest()
             }
-            return result
+            return model.conversation.key == key && owner == desk.bindingID ? result : DeskOutcome(false)
         }
     }
 
@@ -514,13 +514,13 @@ private struct DeskCardView: View {
 
     @ViewBuilder private func actions(_ options: [DeskOption]) -> some View {
         ForEach(options) { option in
-            let primary = !option.danger && (card.hand.map { $0.optionKey == option.key } ?? (option.key == options.first?.key))
-            let title = sure == option.key ? L("再点一次") : L(option.label)
+            let primary = !option.danger && (card.hand.map { $0.optionKey == option.key } ?? (card.kind != "approval" && option.key == options.first(where: { !$0.danger })?.key))
+            let title = sure == option.key ? LF("再点一次，%@", L(option.label)) : L(option.label)
             Button(action: tap { say(DeskSay(option: option.key), danger: option.danger) }) {
                 HStack(spacing: 5) {
                     if card.sending == option.key { ProgressView() }
                     else if primary { Image(systemName: "checkmark") }
-                    Text(verbatim: title).font(.body.semibold())
+                    Text(verbatim: title).font(.body.weight(.semibold))
                 }
                 .padding(.horizontal, 14).frame(minHeight: 50)
                 .foregroundStyle(option.danger ? Color.red : primary ? Color(uiColor: .systemBackground) : Color.primary)
@@ -549,7 +549,7 @@ private struct DeskCardView: View {
                 else { Image(systemName: "checkmark.shield") }
                 Text(verbatim: armed ? L("再点一次") : hand.label)
             }
-            .font(.body.semibold())
+            .font(.body.weight(.semibold))
             .foregroundStyle(.black)
             .padding(.horizontal, 14).frame(minHeight: 50)
             .background(Gilt.gold, in: Capsule())

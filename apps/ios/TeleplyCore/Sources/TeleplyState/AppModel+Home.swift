@@ -54,9 +54,11 @@ extension AppModel {
 
     /// All conversations of a row, those the row itself carries when the computer cannot be asked.
     public func conversations(of row: DeskRow) async -> [DeskItem] {
-        let owner = homePlace
-        let items = await desk.thing(row.id) ?? row.items
-        guard owner == homePlace else { return [] }
+        guard let owner = homePlace, owner.device == desk.device else { return row.items }
+        let response = try? await client.desk(device: owner.device, route: "thing", query: [("id", row.id)])
+        guard !Task.isCancelled, owner == homePlace else { return [] }
+        guard let response, response.ok else { return row.items }
+        let items = HomeDirectory.expanded(response.data["items"], row: row)
         for item in items { placeOf[item.key] = row.id }
         return items
     }
@@ -404,21 +406,44 @@ extension AppModel {
     }
 }
 
-
 extension AppModel {
     public var homeAway: Set<String> { awayRows }
 
-    public func homeDirectory(order: HomeOrder, group: HomeSort, extra: [String: [DeskItem]],
-                              previous: [String: [String]]) -> HomeDirectory {
-        let book = desk.on ? desk.book : shelf.book
-        return HomeDirectory(book: book, record: { self.desk.record($0) }, chats: chatsByKey,
-                             hidden: hidden, away: awayRows, down: desk.down, extra: extra,
-                             previous: previous, order: order, group: group, jobs: dockJobs)
+    public var homeChats: [String: Chat] {
+        var known = chatsByKey
+        for group in tree["apps"].array {
+            for project in group["projects"].array {
+                for item in project["items"].array {
+                    guard var chat = try? parseChat(item) else { continue }
+                    if chat.app.isEmpty { chat.app = group["app"].string() }
+                    if chat.folder.isEmpty { chat.folder = project["folder"].string() }
+                    let key = rowKey(chat)
+                    if var current = known[key] {
+                        if current.folder.isEmpty { current.folder = chat.folder }
+                        if current.created == 0 { current.created = chat.created }
+                        if chat.children.count > current.children.count { current.children = chat.children }
+                        current.childCount = max(current.childCount, chat.childCount)
+                        known[key] = current
+                    } else { known[key] = chat }
+                }
+            }
+        }
+        for parent in Array(known.values) {
+            for var child in parent.children + parent.branches {
+                if child.app.isEmpty { child.app = parent.app }
+                if child.parent.isEmpty { child.parent = parent.id; child.parentApp = parent.app }
+                let key = rowKey(child)
+                if known[key] == nil { known[key] = child }
+            }
+        }
+        return known
     }
 
-    /// Refresh the stream without leaving the conversation or changing its reading position.
-    public func verifyHomeStatus() {
-        guard desk.on, desk.device == device?.id else { return }
-        desk.connect()
+    public func homeDirectory(order: HomeOrder, group: HomeSort, extra: [String: [DeskItem]],
+                              previous: [String: [String]], known: [String: Chat]? = nil) -> HomeDirectory {
+        let book = desk.on ? desk.book : shelf.book
+        return HomeDirectory(book: book, record: { self.desk.record($0) }, chats: known ?? homeChats,
+                             hidden: hidden, away: awayRows, down: desk.down, extra: extra,
+                             previous: previous, order: order, group: group, jobs: dockJobs)
     }
 }

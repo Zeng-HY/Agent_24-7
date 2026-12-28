@@ -10,8 +10,8 @@ import TeleplyState
         let item: DeskItem?
         var going: HomeGoing?
         var searchable = ""
-        var paper: HomeThing?
-        var ring = AgentDisc.Ring.none
+        var waiting = false
+        var fresh = false
 
         var matter: String {
             guard let item else { return going?.line ?? "" }
@@ -124,7 +124,7 @@ import TeleplyState
             let found = await model.desk.find(request.text, limit: 8)
             guard current(model, request) else { return }
             far = (found?.hits ?? []).map { hit in
-                let name = hit.name.isEmpty ? hit.item.title : hit.name
+                let name = hit.item.title.isEmpty ? hit.name : hit.item.title
                 return Match(id: hit.id, name: name, app: hit.item.app, item: hit.item)
             }
             show()
@@ -150,7 +150,8 @@ import TeleplyState
             results.append((match, match.fields))
         }
         for topic in directory.active + directory.quiet {
-            add(Match(id: topic.id, name: topic.title, app: topic.item.app, item: topic.item, searchable: topic.fields))
+            add(Match(id: topic.id, name: topic.title, app: topic.item.app, item: topic.item, searchable: topic.fields,
+                      waiting: topic.status == .waiting, fresh: topic.unread))
         }
         for job in directory.jobs {
             add(Match(id: job.id, name: job.name, app: job.app, item: nil, going: job))
@@ -222,8 +223,8 @@ private struct FoundLine: View {
     }
 
     private var spokenName: String {
-        if match.ring == .ask { return LF("%@，等你回答", match.name) }
-        if match.paper?.fresh == true { return LF("%@，做完了，还没看", match.name) }
+        if match.waiting { return LF("%@，等你回答", match.name) }
+        if match.fresh { return LF("%@，做完了，还没看", match.name) }
         return match.name
     }
 

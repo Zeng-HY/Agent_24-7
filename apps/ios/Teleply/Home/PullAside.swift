@@ -24,8 +24,22 @@ struct SidePan: UIGestureRecognizerRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UITextView || current is UITextField || current is UISlider { return false }
+                if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
+                if current === gestureRecognizer.view { break }
+                view = current.superview
+            }
             downX = touch.location(in: nil).x
             return true
+        }
+
+        // A child panel already open on the right must get the first chance to close.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            guard other is UIPanGestureRecognizer, let outer = recognizer.view, let inner = other.view,
+                  outer !== inner, !(inner is UIScrollView) else { return false }
+            return inner.isDescendant(of: outer)
         }
 
         // Only about 49 pt separate the button centre from the screen edge. Count the

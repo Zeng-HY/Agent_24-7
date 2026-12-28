@@ -35,6 +35,26 @@ final class DeskTour: XCTestCase {
         return walk
     }
 
+    /// Switch layouts in place, visit the directory, then open a draft without posting.
+    @MainActor func testGiltFlow() {
+        let w = launch(unhurried: true, failFast: true)
+        w.snap("gilt-list")
+        w.tap("home.all")
+        _ = w.ready("home.all.page")
+        w.snap("gilt-grid")
+        w.drag(from: w.at(0.12, 0.45), dx: w.app.frame.width * 0.68)
+        _ = w.ready("home.directory")
+        w.snap("gilt-return")
+        w.tap("home.directory")
+        _ = w.ready("directory.settings")
+        w.snap("gilt-sidebar")
+        w.tap("directory.recent")
+        _ = w.ready("home.new")
+        w.tap("home.new")
+        _ = w.ready("new.source.codex")
+        w.snap("gilt-new")
+    }
+
     @MainActor func testHome() {
         let w = launch()
         w.snap("home")

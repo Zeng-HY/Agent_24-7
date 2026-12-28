@@ -41,6 +41,52 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
     public var problem: Bool { state == "failed" || state == "unconfirmed" }
     public var createdID: String { pending["id"].string() }
     public var accepted: Bool { state == "accepted" && !createdID.isEmpty }
+    private var requestedOptions: [String] {
+        ["mode", "managed", "goal", "speed"].filter { body["settings"].has($0) }
+    }
+
+    /// Some servers only put the conversation id and folder in chat/new/state.
+    /// Read live settings for missing fields only. A contradictory receipt wins.
+    public var needsLiveSettings: Bool {
+        pending["needs_settings_check"] == true && !createdID.isEmpty && requestedOptions.contains { !pending["settings"].has($0) }
+    }
+
+    public mutating func verifyLiveSettings(_ control: Control) {
+        guard needsLiveSettings, control.available else { return }
+        let raw = control.raw
+        let settings = raw["settings"]
+        var actual = pending["settings"].object
+        for key in requestedOptions where !pending["settings"].has(key) {
+            switch key {
+            case "mode":
+                if app == "claude", !raw["mode_label"].string().isEmpty {
+                    if chipLabels(app: app, raw: raw, saved: [:]).plan { actual[key] = "plan" }
+                } else if settings["mode"] == "plan" { actual[key] = "plan" }
+            case "managed":
+                if raw["managed"] == true { actual[key] = true }
+            case "goal":
+                let actions = raw["mobile_actions"]
+                let objective = actions["goal"]["objective"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+                if actions["goal_known"] == true && !objective.isEmpty && objective == text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    actual[key] = true
+                }
+            case "speed":
+                if settings.has("speed") { actual[key] = settings["speed"] }
+                else if let tier = settings.object["service_tier"] {
+                    if tier == "priority" || tier == "fast" { actual[key] = "fast" }
+                    if tier.isNull || tier == "default" || tier == "standard" { actual[key] = "standard" }
+                }
+            default: break
+            }
+        }
+        var fields = pending.object
+        fields["settings"] = .object(actual)
+        fields["state"] = "accepted"
+        fields["message"] = nil
+        fields["needs_settings_check"] = nil
+        receive(.object(fields), fromState: true)
+    }
+
     /// A POST may return before the computer has applied anything. Keep its actual
     /// settings across sparse state polls, never copy requested values into a receipt.
     public mutating func receive(_ reply: JSONValue, fromState: Bool) {
@@ -50,11 +96,16 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
         guard (echoed.isEmpty || echoed == request), (source.isEmpty || source == app),
               (id.isEmpty || createdID.isEmpty || id == createdID) else {
             note = "回执身份不匹配，请核对结果"
-            if createdID.isEmpty { pending = ["state": "unconfirmed"] }
+            var kept = pending.object
+            kept["state"] = "unconfirmed"
+            kept["can_submit"] = false
+            kept["needs_settings_check"] = nil
+            pending = .object(kept)
             return
         }
         note = ""
         var fields = reply.object
+        fields["needs_settings_check"] = nil
         let state = reply["state"].string()
         if state == "failed" {
             pending = reply
@@ -69,12 +120,12 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
             fields["can_submit"] = false
         }
         let wanted = body["settings"]
-        let keys = ["mode", "managed", "goal", "speed"].filter { wanted.has($0) }
+        let keys = requestedOptions
         let folderName = body["new_folder"].string()
         let extended = !keys.isEmpty || !folderName.isEmpty
         if extended {
             var actual = pending["settings"].object
-            for key in keys {
+            for key in keys where state == "accepted" {
                 if let value = reply["settings"].object[key] ?? fields[key] { actual[key] = value }
             }
             fields["settings"] = .object(actual)
@@ -87,6 +138,7 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
                     fields["state"] = fromState ? "unconfirmed" : "dispatching"
                     fields["can_submit"] = false
                     if fromState {
+                        fields["needs_settings_check"] = true
                         fields["message"] = .string(Labels.pick("电脑已接收首句，但未确认所选设置或文件夹。请打开对话核对，勿重复发送。",
                                                                english: "Message received, but the settings or folder aren’t confirmed. Check the conversation before sending again."))
                     }
@@ -128,7 +180,7 @@ public func newJobState(_ job: NewJob) -> String {
     switch job.state {
     case "accepted": return "新对话已就绪"
     case "failed": return "没发出去"
-    case "unconfirmed": return "尚未确认发送"
+    case "unconfirmed": return job.createdID.isEmpty ? "尚未确认发送" : "首发设置尚未确认"
     case "dispatching": return "发送中…"
     default: return "对话创建中…"
     }

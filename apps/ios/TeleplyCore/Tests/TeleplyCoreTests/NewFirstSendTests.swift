@@ -33,14 +33,16 @@ struct NewFirstSendTests {
     }
 
     @Test func legacyAndDefaultBodiesStayUnchanged() throws {
-        for flags: JSONValue in [[:], ["fast": true, "plan": true, "goal": true, "managed": true]] {
+        let variants: [JSONValue] = [[:], ["fast": true, "plan": true, "goal": true, "managed": true]]
+        for flags in variants {
             var body: [String: JSONValue] = ["folder": "", "projectless": true, "text": "hello"]
             let original = body
             try snapshot(["id": "m", "supports_fast": true], flags: flags).apply(to: &body)
             #expect(body == original)
         }
-        for invalid: JSONValue in [["new_folder": "docs"], ["new_mode": "goal"], ["new_speed": "standard"],
-                                   ["new_mode": "managed"], ["new_mode": "plan"], ["new_model": "missing"]] {
+        let stale: [JSONValue] = [["new_folder": "docs"], ["new_mode": "goal"], ["new_speed": "standard"],
+                                  ["new_mode": "managed"], ["new_mode": "plan"], ["new_model": "missing"]]
+        for invalid in stale {
             #expect(snapshot(["id": "m"], flags: [:], saved: invalid).issue != nil)
         }
         for name in ["", "a/b", "..", ". ", "C:\\data", "name.", "CON.txt", "prn", "com2", "LPT¹.doc", "a|b", "a:b", " aux"] {
@@ -135,6 +137,52 @@ struct NewFirstSendTests {
         #expect(body["settings"] == ["model": "gemini", "effort": .null])
         #expect(body["permission"] == "turbo" && body["permission_confirmed"] == true)
         #expect(!options.offers("create_folder") && !options.offersFast)
+    }
+
+    @Test func liveStateChecksActualGoalAndTierInsteadOfOfferedCapabilities() {
+        var job = NewJob(request: rid, app: "codex", folder: "", projectless: true, label: "", text: "目标",
+                         body: ["settings": ["goal": true, "speed": "fast"]], pending: [:], created: 1)
+        job.receive(["state": "accepted", "id": "chat"], fromState: true)
+        #expect(job.needsLiveSettings && !job.retryable)
+        job.verifyLiveSettings(Control(available: true, raw: [
+            "settings": ["effort": "persistent", "service_tier": "priority"],
+            "mobile_actions": ["goal_known": true, "goal": ["objective": "其他目标"]]
+        ]))
+        #expect(!job.accepted && job.needsLiveSettings)
+        job.verifyLiveSettings(Control(available: true, raw: [
+            "mobile_actions": ["goal_known": true, "goal": ["objective": "目标"]]
+        ]))
+        #expect(job.accepted)
+        job.body = ["settings": ["managed": true]]
+        job.receive(["state": "accepted", "id": "chat"], fromState: true)
+        job.verifyLiveSettings(Control(available: true, raw: ["mobile_actions": ["managed": true]]))
+        #expect(!job.accepted)
+        job.verifyLiveSettings(Control(available: true, raw: ["managed": true]))
+        #expect(job.accepted)
+    }
+
+    @Test func attachedDraftSurvivesSwitchAndFailedRestore() async throws {
+        let demo = NewConversationTests()
+        let model = await demo.demoList()
+        await model.loadTreeAndSettle()
+        await demo.openSheet(model, app: "codex")
+        let w = model.workspace
+        w.edit("first_message", "attached")
+        w.edit("uploads", [["status": "ready", "image": true, "meta": ["id": "photo"]]])
+        await w.settle()
+        let original = w.saved
+        let other = try #require(model.sideChatApps.first { $0 != "codex" })
+        model.switchNewSource(to: other)
+        await model.applying?.value
+        await w.settle()
+        #expect(w.key?.app == other && w.saved["first_message"].string().isEmpty)
+        model.switchNewSource(to: "codex")
+        await model.applying?.value
+        await w.settle()
+        let failed = NewJob(request: rid, app: "codex", folder: "", projectless: true, label: "", text: "failed",
+                            body: [:], pending: ["state": "failed"], created: 1)
+        let restored = w.restoreNew(failed)
+        #expect(!restored && w.saved == original)
     }
 
     @Test func extendedAcceptanceRequiresTheRightReceiptAndAppliedValues() {

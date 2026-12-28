@@ -25,7 +25,7 @@ jobs:
         env:
           WHAT: phone
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testGiltFlow"
+          SHOT_ONLY: "DeskTour/testGiltFlow GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen DeskTour/testHomeDark"
         run: |
           export SHOT_RUNTIMES="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next((i["identifier"].split(".")[-1] for i in reversed(json.load(sys.stdin)["runtimes"]) if i["isAvailable"] and "iOS-26-" in i["identifier"]), "iOS-26-5"))')"
           bash .github/walk.sh

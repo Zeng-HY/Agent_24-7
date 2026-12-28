@@ -20,7 +20,10 @@ struct ChildButton: View {
                 HStack(spacing: 7) {
                     Image(systemName: "arrow.turn.down.right")
                     if count > 0 { Text(verbatim: String(count)).monospacedDigit() }
-                    if partial { Image(systemName: "ellipsis") }
+                    if let activity = page.directory.childActivity[topic.id] {
+                        HomeIndicator(topic: activity, compact: true)
+                    }
+                    if partial && count == 0 { Image(systemName: "ellipsis") }
                 }
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, glass ? 14 : 0)
@@ -29,7 +32,7 @@ struct ChildButton: View {
                 .background { if glass { Color.clear.glassEffect(.regular, in: Capsule()) } }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: partial ? L("展开对话") : LF("%lld 个子任务", count)))
+            .accessibilityLabel(Text(verbatim: partial && count == 0 ? L("展开对话") : LF("%lld 个子任务", count)))
             .accessibilityIdentifier("home.unfold." + (topic.row?.id ?? topic.id))
         }
     }
@@ -38,7 +41,7 @@ struct ChildButton: View {
 struct HomeChildren: View {
     let model: AppModel
     let parent: HomeTopic
-    let choose: (DeskItem) -> Void
+    let choose: (Chat) -> Void
     @Environment(HomeState.self) private var page
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -52,11 +55,23 @@ struct HomeChildren: View {
         return page.directory.partial.contains { $0.id == row.id }
     }
 
+    private var source: Chat { page.known?[parent.id] ?? model.chat(of: parent.item) }
+
+    private func destination(_ topic: HomeTopic) -> Chat {
+        let chat = source
+        let all = chat.children + chat.branches + (model.moreKids[parent.id] ?? [])
+        if var child = all.first(where: { $0.id == topic.item.chat && ($0.app.isEmpty || $0.app == topic.item.app) }) {
+            if child.app.isEmpty { child.app = topic.item.app }
+            return childDestination(child, parent: chat)
+        }
+        return model.chat(of: topic.item)
+    }
+
     private var children: [HomeTopic] {
         var topics = page.directory.children[parent.id] ?? []
-        let chat = model.chat(of: parent.item)
+        let chat = source
         var seen = Set(topics.map(\.id))
-        for child in chat.children + (model.moreKids[parent.id] ?? []) {
+        for child in chat.children + chat.branches + (model.moreKids[parent.id] ?? []) {
             let key = (child.app.isEmpty ? parent.item.app : child.app) + ":" + child.id
             guard seen.insert(key).inserted, !model.hidden.contains(key) else { continue }
             var item = DeskItem(key: key, title: child.title, at: child.updated, line: child.preview)
@@ -74,7 +89,7 @@ struct HomeChildren: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(all.filter { $0.matches(terms) }) { child in
-                    Button { choose(child.item) } label: {
+                    Button { choose(destination(child)) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(verbatim: child.title).scaledFont(17.5, .semibold).lineLimit(2)
@@ -128,8 +143,9 @@ struct HomeChildren: View {
             loading = true
             if partial, let row = parent.row { await page.fetch(row, model: model) }
             guard !Task.isCancelled else { return }
-            let chat = model.chat(of: parent.item)
-            if chat.children.count + (model.moreKids[parent.id]?.count ?? 0) < chat.childCount && all.count < count {
+            let chat = source
+            if parent.row?.id.hasPrefix("thread:") != true,
+               chat.children.count + (model.moreKids[parent.id]?.count ?? 0) < chat.childCount && all.count < count {
                 model.moreChildren(chat)
             }
             loading = false

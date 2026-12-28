@@ -96,14 +96,21 @@ final class AttachmentSession {
         let source: Source
         let limit: Int
     }
+    struct MenuTarget {
+        let key: ChatKey
+        let app: String
+        let onNew: Bool
+    }
+    var menu: MenuTarget?
     var shown: Batch?
     private var importing: UUID?
     private var work: Task<Void, Never>?
-    var busy: Bool { shown != nil || importing != nil }
+    var busy: Bool { menu != nil || shown != nil || importing != nil }
 
     func open(_ source: Source, for key: ChatKey?, model: AppModel) {
         let workspace = model.workspace
-        guard !busy, let key, key == workspace.key, workspace.ready else { return }
+        guard shown == nil, importing == nil, let key, key == workspace.key, workspace.ready else { return }
+        menu = nil
         let cap = model.isGeneric(key.app) ? model.catalog.info(key.app).params.maxImages : 5
         let left = cap - workspace.saved["uploads"].array.filter { $0["image"].bool() }.count
         if source != .files, left <= 0 {
@@ -125,6 +132,7 @@ final class AttachmentSession {
     }
 
     func cancel() {
+        menu = nil
         shown = nil
         work?.cancel()
         work = nil
@@ -137,8 +145,9 @@ final class AttachmentSession {
         func copy() async -> URL? {
             switch self {
             case .photo(let provider):
+                let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
                 return await withCheckedContinuation { done in
-                    _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                    _ = provider.loadFileRepresentation(forTypeIdentifier: type ?? UTType.image.identifier) { url, _ in
                         done.resume(returning: url.flatMap { try? stageUpload($0) })
                     }
                 }
@@ -218,6 +227,11 @@ struct AttachmentPresenter: ViewModifier {
         let batch = session.shown
         return content
             .environment(session)
+            .confirmationDialog("添加附件或引用", isPresented: Binding(
+                get: { session.menu != nil }, set: { if !$0 { session.menu = nil } }
+            ), presenting: session.menu) { target in
+                options(target)
+            }
             .fullScreenCover(item: Binding(get: { session.shown }, set: { next in
                 if next == nil, batch?.id == session.shown?.id { session.shown = nil }
             })) { request in
@@ -238,6 +252,21 @@ struct AttachmentPresenter: ViewModifier {
             }
             .onChange(of: model.workspace.key) { session.cancel() }
             .onChange(of: model.desk.bindingID) { session.cancel() }
+    }
+
+    @ViewBuilder private func options(_ target: AttachmentSession.MenuTarget) -> some View {
+        let key = target.key, app = target.app
+        let workspace = model.workspace
+        if (model.isGeneric(app) && target.onNew) || model.offersAttachments(app) {
+            Button("拍照", systemImage: "camera") { session.open(.camera, for: key, model: model) }
+            Button("手机照片", systemImage: "photo.on.rectangle") { session.open(.photos, for: key, model: model) }
+        }
+        Button("手机文件", systemImage: "doc") { session.open(.files, for: key, model: model) }
+        Button("从电脑选择文件", systemImage: "desktopcomputer") { if workspace.key == key { workspace.openPicker("remote") } }
+        Button("引用对话", systemImage: "bubble.left.and.bubble.right") { if workspace.key == key { workspace.openPicker("chat") } }
+        if model.allowsSkills(app) {
+            Button("引用技能", systemImage: "wand.and.stars") { if workspace.key == key { workspace.openPicker("skill") } }
+        }
     }
 }
 
@@ -281,17 +310,9 @@ struct AttachButton: View {
         let key = workspace.key
         let generic = model.isGeneric(app)
         if !generic || !onNew || model.catalog.caps(app).newAttachments {
-            Menu {
-                if (generic && onNew) || model.offersAttachments(app) {
-                    Button("拍照", systemImage: "camera") { session.open(.camera, for: key, model: model) }
-                    Button("手机照片", systemImage: "photo.on.rectangle") { session.open(.photos, for: key, model: model) }
-                }
-                Button("手机文件", systemImage: "doc") { session.open(.files, for: key, model: model) }
-                Button("从电脑选择文件", systemImage: "desktopcomputer") { if workspace.key == key { workspace.openPicker("remote") } }
-                Button("引用对话", systemImage: "bubble.left.and.bubble.right") { if workspace.key == key { workspace.openPicker("chat") } }
-                if model.allowsSkills(app) {
-                    Button("引用技能", systemImage: "wand.and.stars") { if workspace.key == key { workspace.openPicker("skill") } }
-                }
+            Button {
+                guard let key, key == workspace.key, !session.busy else { return }
+                session.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: onNew)
             } label: {
                 Image(systemName: "plus")
                     .scaledFont(19, .medium)
@@ -299,7 +320,7 @@ struct AttachButton: View {
                     .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44)
                     .contentShape(Circle())
             }
-            .menuOrder(.fixed)
+            .buttonStyle(.plain)
             .disabled(!enabled || session.busy)
             .accessibilityLabel(Text("添加附件或引用"))
         }
@@ -309,7 +330,6 @@ struct AttachButton: View {
 /// The system camera (photo only); the shot comes back as an image, a cancel as nil.
 struct CameraPicker: UIViewControllerRepresentable {
     let done: (UIImage?) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
@@ -322,10 +342,7 @@ struct CameraPicker: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
 
     func makeCoordinator() -> Coordinator {
-        Coordinator { image in
-            done(image)
-            dismiss()
-        }
+        Coordinator(finish: done)
     }
 
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {

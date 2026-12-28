@@ -34,9 +34,12 @@ public struct HomeTopic: Identifiable, Equatable, Sendable {
         let title = names.first { !$0.isEmpty } ?? item.chat
         self.title = title
         project = [record?.folder, chat?.folder, record?.cwd].compactMap { $0 }.first { !$0.isEmpty } ?? ""
-        childCount = max(chat?.childCount ?? 0, chat?.children.count ?? 0)
+        // Only the new thread format guarantees exactly one main conversation per server row.
+        let thread = row?.id == "thread:" + item.key
+        let advertised = thread ? max(0, (row?.count ?? 1) - 1) : 0
+        childCount = max(advertised, chat?.childCount ?? 0, chat?.children.count ?? 0)
         created = chat?.created ?? 0
-        at = max(item.at, record?.ended ?? 0, chat?.updated ?? 0, record?.started ?? 0)
+        at = max(item.at, record?.ended ?? 0, chat?.updated ?? 0, record?.started ?? 0, thread ? row?.at ?? 0 : 0)
         let pending = record?.stopUnconfirmed == true
         if pending || record?.unverified == true || (down && record?.active == true) {
             status = .checking
@@ -60,7 +63,9 @@ public struct HomeTopic: Identifiable, Equatable, Sendable {
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " ")
         seen = [title]
         aliases = (previous + Array(names.prefix(3))).filter { !$0.isEmpty && seen.insert($0).inserted }
-        let words = names + aliases + [line, item.line, item.app, project, models] + picks.map(\.value)
+        var words = names + aliases
+        words += [line, item.line, item.app, project, models]
+        words += picks.map(\.value)
         fields = words.joined(separator: " ")
     }
 
@@ -78,6 +83,7 @@ public struct HomeSection: Sendable, Identifiable {
 public struct HomeDirectory: Sendable {
     public private(set) var topics: [String: HomeTopic] = [:]
     public private(set) var children: [String: [HomeTopic]] = [:]
+    public private(set) var childActivity: [String: HomeTopic] = [:]
     public private(set) var roots: [String: String] = [:]
     public private(set) var active: [HomeTopic] = []
     public private(set) var quiet: [HomeTopic] = []
@@ -99,13 +105,22 @@ public struct HomeDirectory: Sendable {
         var parents: [String: String] = [:]
         for row in book.list where !away.contains(row.id) {
             var seen = Set<String>()
-            for var item in row.items + (extra[row.id] ?? []) where seen.insert(item.key).inserted {
+            let extraItems = extra[row.id] ?? []
+            for var item in row.items + extraItems where seen.insert(item.key).inserted {
                 guard !hidden.contains(item.key), topics[item.key] == nil else { continue }
                 let chat = chats[item.key]
-                if item.parent.isEmpty, let chat, !chat.parent.isEmpty {
+                let thread = row.id.hasPrefix("thread:") ? String(row.id.dropFirst(7)) : nil
+                if let thread, !thread.isEmpty {
+                    if item.key == thread { item.parent = "" }
+                    else if item.parent.isEmpty { item.parent = thread }
+                } else if item.parent.isEmpty, let chat, !chat.parent.isEmpty {
                     item.parent = (chat.parentApp.isEmpty ? item.app : chat.parentApp) + ":" + chat.parent
                 }
                 let rec = record(item.key)
+                if thread == nil, item.parent.isEmpty, let ancestor = rec?.root, !ancestor.isEmpty, ancestor != item.key {
+                    item.parent = ancestor
+                }
+                if hidden.contains(item.parent) { continue }
                 let topic = HomeTopic(item, row: row, record: rec, chat: chat, down: down, previous: previous[item.key] ?? [])
                 keys.append(item.key)
                 topics[item.key] = topic
@@ -129,18 +144,25 @@ public struct HomeDirectory: Sendable {
             if root == key { main.append(topic) }
             else { children[root, default: []].append(topic) }
         }
-        for key in Array(children.keys) { children[key]?.sort { $0.at > $1.at } }
+        for key in Array(children.keys) {
+            children[key]?.sort { $0.at > $1.at }
+            childActivity[key] = children[key]?.filter { $0.status != .quiet }.min { $0.status.rawValue < $1.status.rawValue }
+        }
+        let activity = childActivity
+        func rank(_ topic: HomeTopic) -> Int {
+            min(topic.status.rawValue, activity[topic.id]?.status.rawValue ?? HomeTopic.Status.quiet.rawValue)
+        }
         // Keep the computer's pin order. Missing creation dates stay behind known dates.
         main.sort { a, b in
-            if a.status != b.status { return a.status.rawValue < b.status.rawValue }
+            if rank(a) != rank(b) { return rank(a) < rank(b) }
             if a.pinned != b.pinned { return a.pinned }
             if a.pinned { return false }
             if order == .created, a.created != b.created { return a.created > b.created }
             if order == .oldest, a.at > 0, b.at > 0 { return a.at < b.at }
             return a.at > b.at
         }
-        active = main.filter { $0.status != .quiet }
-        quiet = main.filter { $0.status == .quiet }
+        active = main.filter { rank($0) < HomeTopic.Status.quiet.rawValue }
+        quiet = main.filter { rank($0) == HomeTopic.Status.quiet.rawValue }
         pins = main.filter(\.pinned)
         list = Self.sections(quiet, group)
         grid = group == .state ? Self.sections(quiet, .project) : list
@@ -149,6 +171,21 @@ public struct HomeDirectory: Sendable {
             self.jobs = homeBoard(book, record: record, hidden: hidden, away: away, jobs: jobs, all: extra)
                 .going.filter { $0.job != nil }
         }
+    }
+
+    /// Older /thing replies only mark a child. Complete the link only when the row has exactly one
+    /// possible parent. Never use the first item of a merged object as an arbitrary parent.
+    public static func expanded(_ json: JSONValue, row: DeskRow) -> [DeskItem] {
+        let marked = Set(json.array.filter { $0["child"].bool() }.map { $0["key"].string() })
+        var items = DeskItem.list(json)
+        let known = Dictionary(row.items.map { ($0.key, $0.parent) }, uniquingKeysWith: { first, _ in first })
+        let roots = items.filter { !marked.contains($0.key) && $0.parent.isEmpty && (known[$0.key] ?? "").isEmpty }
+        for i in items.indices where items[i].parent.isEmpty {
+            let key = items[i].key
+            if let parent = known[key], !parent.isEmpty { items[i].parent = parent }
+            else if marked.contains(key), roots.count == 1 { items[i].parent = roots[0].key }
+        }
+        return items
     }
 
     private static func sections(_ items: [HomeTopic], _ group: HomeSort) -> [HomeSection] {

@@ -12,7 +12,7 @@ struct HomeCollection: View {
     let grid: Bool
     @Environment(HomeState.self) private var state
     @Environment(HoldStage.self) private var stage
-    @Environment(\.dynamicTypeSize) private var size
+    @Environment(Chrome.self) private var chrome
     @ScaledMetric private var cell: CGFloat = 96
 
     var body: some View {
@@ -49,6 +49,7 @@ struct HomeCollection: View {
             .padding(.horizontal, 24).padding(.vertical, 9)
             .frame(maxWidth: 720)
         }
+        .environment(\.homeAnimating, grid == state.all && !state.searching && !chrome.drawer)
         .scrollDisabled(stage.busy)
         .scrollDismissesKeyboard(.interactively)
         .scrollIndicators(.hidden)
@@ -64,7 +65,7 @@ struct HomeCollection: View {
                 else { ContentUnavailableView("还没有对话", systemImage: "bubble.left") }
             }
         }
-        .onTapGesture { state.tuning = false; state.asking = nil }
+        .onTapGesture { state.tuning = false }
         .accessibilityIdentifier(grid ? "home.all.page" : "home")
         .onChange(of: state.all || state.searching, initial: true) { _, expanded in
             if expanded && model.desk.on { model.desk.show(400) }
