@@ -292,7 +292,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-26, macos-26-intel]
+        machine: [macos-26-intel]
     runs-on: ${{ matrix.machine }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
