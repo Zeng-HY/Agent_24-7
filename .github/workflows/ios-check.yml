@@ -10,7 +10,7 @@ concurrency:
 jobs:
   release:
     name: Rehearse the release archive
-    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ') && !contains(github.event.head_commit.message, '[optimised]') && !contains(github.event.head_commit.message, '[rest27]')"
+    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ') && !contains(github.event.head_commit.message, '[optimised]') && !contains(github.event.head_commit.message, '[rest27]') && !contains(github.event.head_commit.message, '[only27 ')"
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -386,6 +386,42 @@ jobs:
             xcode: "26.6"
             device: "iPhone 17 Pro Max"
             runtime: iOS-26-5
+    runs-on: ${{ matrix.machine }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Walk through the sample computer
+        shell: bash
+        env:
+          WHAT: again
+          MESSAGE: ${{ github.event.head_commit.message }}
+          SHOT_DEVICES: ${{ matrix.device }}
+          SHOT_RUNTIMES: ${{ matrix.runtime }}
+        run: |
+          SHOT_ONLY=$(sed -nE 's/.*\[only ([A-Za-z0-9_/ ]+)\].*/\1/p' <<< "$MESSAGE")
+          [ -n "$SHOT_ONLY" ] || exit 1
+          TELEPLY_CI_MEDIA=0; case "$SHOT_ONLY" in *GiltPhotoTests*) TELEPLY_CI_MEDIA=1 ;; esac
+          export SHOT_ONLY TELEPLY_CI_MEDIA
+          echo "$SHOT_ONLY"
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-again-${{ matrix.machine }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+  walk-only27:
+    name: Again 27 · ${{ matrix.machine }}
+    if: contains(github.event.head_commit.message, '[only27 ')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - machine: xcode-27
             xcode: "27.1"
             device: "iPhone 18 Pro Max"
@@ -406,7 +442,7 @@ jobs:
           SHOT_DEVICES: ${{ matrix.device }}
           SHOT_RUNTIMES: ${{ matrix.runtime }}
         run: |
-          SHOT_ONLY=$(sed -nE 's/.*\[only ([A-Za-z0-9_/ ]+)\].*/\1/p' <<< "$MESSAGE")
+          SHOT_ONLY=$(sed -nE 's/.*\[only27 ([A-Za-z0-9_/ ]+)\].*/\1/p' <<< "$MESSAGE")
           [ -n "$SHOT_ONLY" ] || exit 1
           TELEPLY_CI_MEDIA=0; case "$SHOT_ONLY" in *GiltPhotoTests*) TELEPLY_CI_MEDIA=1 ;; esac
           export SHOT_ONLY TELEPLY_CI_MEDIA
