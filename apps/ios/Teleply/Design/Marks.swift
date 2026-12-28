@@ -12,7 +12,22 @@ struct SourceMark: View {
 
     var body: some View {
         Group {
-            if let asset {
+            if app == "antigravity" {
+                // Same monochrome contour as the Android picker and directory.
+                Canvas { context, size in
+                    context.scaleBy(x: size.width / 360, y: size.height / 360)
+                    var p = Path()
+                    p.move(to: CGPoint(x: 180, y: 38))
+                    p.addCurve(to: CGPoint(x: 35, y: 295), control1: CGPoint(x: 100, y: 38), control2: CGPoint(x: 104, y: 220))
+                    p.addCurve(to: CGPoint(x: 61, y: 314), control1: CGPoint(x: 10, y: 321), control2: CGPoint(x: 40, y: 331))
+                    p.addCurve(to: CGPoint(x: 180, y: 190), control1: CGPoint(x: 124, y: 269), control2: CGPoint(x: 114, y: 190))
+                    p.addCurve(to: CGPoint(x: 299, y: 314), control1: CGPoint(x: 246, y: 190), control2: CGPoint(x: 236, y: 269))
+                    p.addCurve(to: CGPoint(x: 325, y: 295), control1: CGPoint(x: 320, y: 331), control2: CGPoint(x: 350, y: 321))
+                    p.addCurve(to: CGPoint(x: 180, y: 38), control1: CGPoint(x: 256, y: 220), control2: CGPoint(x: 260, y: 38))
+                    p.closeSubpath()
+                    context.fill(p, with: .foreground)
+                }
+            } else if let asset {
                 Image(asset)
                     .renderingMode(.template)
                     .resizable()
@@ -34,7 +49,6 @@ struct SourceMark: View {
         case "codex": return "CodexMark"
         case "claude": return "ClaudeMark"
         case "deepseek": return "DeepSeekMark"
-        case "antigravity": return "AntigravityMark"
         default: return nil
         }
     }

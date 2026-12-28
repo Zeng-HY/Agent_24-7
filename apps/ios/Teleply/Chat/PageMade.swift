@@ -7,6 +7,7 @@ struct PageMade: View {
     let model: AppModel
     let item: DeskItem
     let files: [DeskMade]
+    let references: [FileRef]
     @Environment(HoldStage.self) private var stage: HoldStage?
 
     var body: some View {
@@ -33,10 +34,11 @@ struct PageMade: View {
             }
             .buttonStyle(PressScaleStyle())
         } else {
-            MadeCard(file: file, picture: { await model.desk.picture(item.key, file.n) }) {
+            MadeCard(file: file, loading: model.workspace.resolvingFile == file.path,
+                     picture: { await model.desk.picture(item.key, file.n) }) {
                 guard stage?.tapsAllowed != false else { return }
                 // Even a file with no preview can be saved or shared from its page.
-                model.workspace.openLinkedFile(file.path)
+                model.workspace.openResultFile(file, references: references)
             }
             .holdToSay { _ in
                 HoldTarget(id: item.key + "|made|" + file.id, what: .chat(item, quote: file.name),

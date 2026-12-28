@@ -40,7 +40,29 @@ struct NewChatSheet: View {
     @FocusState private var naming: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
     @Namespace private var sourceSelection
+
+    private var opaque: Bool { reduceTransparency || contrast == .increased }
+    private var paper: Color { Look.pair(0xFAFAF9, 0x22211F) }
+
+    // Let the system sheet own the backdrop, shadow and corner masking. Keep
+    // material behind the whole form, including the keyboard and detent changes.
+    @ViewBuilder private var surface: some View {
+        if opaque {
+            Color(uiColor: .systemBackground)
+        } else {
+            Rectangle().fill(.thinMaterial)
+                .overlay {
+                    LinearGradient(colors: [
+                        paper.opacity(scheme == .dark ? 0.64 : 0.52),
+                        paper.opacity(scheme == .dark ? 0.79 : 0.70)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+        }
+    }
 
     private var workspace: WorkspaceModel { model.workspace }
     private var app: String { model.pendingNew?.app ?? workspace.key?.app ?? model.app }
@@ -48,7 +70,7 @@ struct NewChatSheet: View {
         workspace.key?.app == app && workspace.key?.chat == "@new" && workspace.ready && workspace.pane == "new"
     }
     private var available: Bool {
-        ready && !workspace.busy && !voice.active && !attachments.busy && model.sideChatApps.contains(app)
+        ready && !workspace.busy && !voice.active && !attachments.busy && !workspace.importingAttachments && model.sideChatApps.contains(app)
     }
     private var saved: JSONValue { ready ? workspace.saved : ["first_message": .string(model.pendingNew?.text ?? "")] }
     private var options: NewChatOptions { workspace.newOptions }
@@ -89,6 +111,7 @@ struct NewChatSheet: View {
                 .padding(.top, 24)
                 .padding(.bottom, 8)
             }
+            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -100,7 +123,7 @@ struct NewChatSheet: View {
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(46)
-        .presentationBackground(Look.pair(0xF6F5F2, 0x1D1D1F))
+        .presentationBackground { surface }
         // Install a presenter on this stable sheet, not the selected model's changing row.
         // Keep the entire batch with this draft, including the interval before its first upload.
         .modifier(AttachmentPresenter(model: model, session: attachments))
@@ -155,7 +178,9 @@ struct NewChatSheet: View {
                     .frame(minWidth: 44, maxWidth: selected && apps.count > 1 ? nil : .infinity, minHeight: 44)
                     .background {
                         if selected {
-                            Capsule().fill(.background).shadow(color: .black.opacity(0.09), radius: 3, y: 2)
+                            Capsule().fill(Look.pair(0xFFFFFF, 0x504F4B))
+                                .padding(.vertical, 2)
+                                .shadow(color: .black.opacity(opaque ? 0 : 0.11), radius: 5, y: 2)
                                 .matchedGeometryEffect(id: "source", in: sourceSelection)
                         }
                     }
@@ -168,9 +193,12 @@ struct NewChatSheet: View {
                 .accessibilityIdentifier("new.source.\(source)")
             }
         }
-        .disabled(!ready || voice.active || folderEntry || attachments.busy)
-        .padding(3)
-        .background(.secondary.opacity(0.12), in: Capsule())
+        .disabled(!ready || voice.active || folderEntry || attachments.busy || workspace.importingAttachments)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 1)
+        .background {
+            Capsule().fill(opaque ? Color(uiColor: .secondarySystemFill) : Color.primary.opacity(scheme == .dark ? 0.09 : 0.06))
+        }
         .animation(reduced ? nil : Gilt.motion, value: app)
     }
 
@@ -353,20 +381,23 @@ struct NewChatSheet: View {
                 }
                 .buttonStyle(.plain)
                 .padding(3)
-                .glassEffect(.regular, in: .capsule)
+                .background {
+                    if opaque {
+                        Capsule().fill(Color(uiColor: .secondarySystemBackground))
+                    } else {
+                        Color.clear.glassEffect(.regular, in: .capsule)
+                    }
+                }
+                .shadow(color: .black.opacity(opaque ? 0 : 0.07), radius: 8, y: 3)
                 Spacer(minLength: 0)
                 Button {
                     guard canCreate else { return }
                     if !model.fixture { RecentFolders.remember(app, folder) }
                     workspace.create()
                 } label: {
-                    Image(systemName: "arrow.up").font(.title3.weight(.medium))
-                        .foregroundStyle(canCreate ? Color(uiColor: .systemBackground) : Color.secondary)
-                        .frame(width: 54, height: 54)
-                        .background(canCreate ? Color.primary : Color.secondary.opacity(0.1), in: Circle())
-                        .contentShape(Circle())
+                    Image(systemName: "arrow.up")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NewSendStyle())
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canCreate)
                 .accessibilityLabel(Text("创建并发送"))
@@ -380,13 +411,26 @@ struct NewChatSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background {
+            if opaque {
+                Color(uiColor: .systemBackground)
+            } else {
+                LinearGradient(colors: [paper.opacity(0.36), paper.opacity(0.88)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
     }
 
     private func modeButton(_ mode: String, _ symbol: String, _ title: String) -> some View {
-        GiltDisc(symbol: symbol, label: title, active: options.mode == mode) {
-            workspace.toggleNewMode(mode)
+        let active = options.mode == mode
+        return Button { workspace.toggleNewMode(mode) } label: {
+            Image(systemName: symbol)
+                .foregroundStyle(active ? Color.black : Color.primary)
+                .frame(width: 44, height: 44)
+                .background { if active { Circle().fill(Gilt.gold).padding(1) } }
+                .contentShape(Circle())
         }
+        .accessibilityLabel(Text(verbatim: title))
         .disabled(!available)
         .accessibilityIdentifier("new.mode.\(mode)")
         .accessibilityAddTraits(options.mode == mode ? .isSelected : [])
@@ -458,3 +502,36 @@ private struct FolderSearch: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
+
+private struct NewSendStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundStyle(enabled ? Gilt.gold : Look.pair(0x777777, 0xB8B8B8))
+            .frame(width: 54, height: 54)
+            .background(enabled ? Color.black : Look.pair(0xE5E5E5, 0x484848), in: Circle())
+            .contentShape(Circle())
+            .opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
+#if DEBUG
+#Preview("New conversation · Send") {
+    VStack {
+        ForEach([ColorScheme.light, .dark], id: \.self) { appearance in
+            HStack(spacing: 16) {
+                ForEach([false, true], id: \.self) { enabled in
+                    Button {} label: { Image(systemName: "arrow.up") }
+                        .buttonStyle(NewSendStyle())
+                        .disabled(!enabled)
+                }
+            }
+            .padding()
+            .background(Look.pair(0xFAFAF9, 0x22211F))
+            .environment(\.colorScheme, appearance)
+        }
+    }
+}
+#endif

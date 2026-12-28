@@ -12,7 +12,8 @@ nonisolated struct ProcessGroup: Equatable, Sendable {
     let key: String
     /// How many there are, without the lines a program put in (isNote).
     let steps: Int
-    /// The run is the current turn's and the source is working on it: it starts open.
+    let failed: Bool
+    /// The run is the current turn's and the source is working on it: the summary keeps updating.
     let live: Bool
     /// The run ends in a question or approval waiting for an answer.
     let waiting: Bool
@@ -25,6 +26,7 @@ nonisolated struct ProcessGroup: Equatable, Sendable {
 
 /// What a message is in the timeline, in the order Android decides it.
 nonisolated enum TimelineRole: Equatable, Sendable {
+    case receipt
     case user
     /// [working]: its turn is under way.
     case checklist(working: Bool)
@@ -44,10 +46,10 @@ nonisolated enum TimelineRole: Equatable, Sendable {
         return false
     }
 
-    /// A run of steps is open as the reader left it, otherwise while the source works on it.
+    /// A live transcript stays folded until the reader chooses to inspect it.
     @MainActor func isOpen(_ folds: StepFolds) -> Bool {
         guard case .process(let group, _) = self else { return false }
-        return folds.isOpen(group.key, live: group.live)
+        return folds.isOpen(group.key, live: false)
     }
 
     /// Only an answer (展开全文, 打开新建对话) and a long message of the user's (展开全文) have buttons that wait while
@@ -55,7 +57,7 @@ nonisolated enum TimelineRole: Equatable, Sendable {
     func waitsWhileBusy(_ message: Message) -> Bool {
         switch self {
         case .answer: return true
-        case .user: return message.truncated
+        case .user, .process: return message.truncated
         default: return false
         }
     }
@@ -66,27 +68,35 @@ nonisolated enum TimelineRole: Equatable, Sendable {
 func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: Bool, asking: Bool, approving: Bool? = nil,
                    folds: StepFolds) -> [TimelineRole] {
     let count = messages.count
-    var runOf = [Int: (start: Int, end: Int, name: String, steps: Int)]()
-    var start = 0
-    while start < count {
-        guard isProcess(messages[start]) else {
-            start += 1
-            continue
-        }
-        var end = start
-        // 0.6.4: a new turn always starts a new fold, so its 思考了 is that turn's own time.
-        while end + 1 < count, isProcess(messages[end + 1]),
-              messages[end + 1].turnStarted == 0 || messages[start].turnStarted == 0
-                || messages[end + 1].turnStarted == messages[start].turnStarted { end += 1 }
-        let name = folds.run(messages[start...end]), steps = messages[start...end].filter { !isNote($0) }.count
-        for index in start...end { runOf[index] = (start, end, name, steps) }
-        start = end + 1
-    }
+    let receipts = messages.map(ProcessReading.receipt)
+    let process = messages.indices.map { receipts[$0] || isProcess(messages[$0]) }
+    var runOf = [Int: TimelineRole]()
     let lastUser = messages.lastIndex { $0.role == "user" } ?? -1
     let approvalWaits = approving ?? raw["questions"].array.contains {
         $0["status"].string() == "pending" && $0["kind"].string() == "approval"
     }
     let planNow = running ? planOfTurn(messages) : nil
+    let lastAnswer = messages.indices.last { !process[$0] && messages[$0].role != "event" } ?? -1
+    var start = 0
+    while start < count {
+        guard process[start] else { start += 1; continue }
+        var end = start
+        while end + 1 < count, process[end + 1],
+              messages[end + 1].turnStarted == 0 || messages[start].turnStarted == 0
+                || messages[end + 1].turnStarted == messages[start].turnStarted { end += 1 }
+        let visible = (start...end).filter { !receipts[$0] }
+        if let first = visible.first {
+            let last = start > lastUser && end >= lastAnswer
+            let group = ProcessGroup(key: folds.run(messages[start...end]),
+                                     steps: visible.filter { !isNote(messages[$0]) }.count,
+                                     failed: visible.contains { messages[$0].status == "failed" },
+                                     live: running && last, waiting: asking && last,
+                                     approval: approvalWaits && asking && last,
+                                     turnStarted: Int(messages[first].turnStarted), turnEnded: Int(messages[end].turnEnded))
+            for index in visible { runOf[index] = .process(group, first: index == first) }
+        }
+        start = end + 1
+    }
     return messages.enumerated().map { index, message in
         switch message.role {
         case "user": return .user
@@ -97,14 +107,8 @@ func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: 
         default: break
         }
         if app == "codex", let plan = codexPlan(raw, for: message) { return .codexPlan(plan) }
-        if let run = runOf[index] {
-            let last = run.start > lastUser && messages[(run.end + 1)...].allSatisfy { isProcess($0) || $0.role == "event" }
-            let first = messages[run.start], finish = messages[run.end]
-            let group = ProcessGroup(key: run.name, steps: run.steps, live: running && last, waiting: asking && last,
-                                     approval: approvalWaits && asking && last,
-                                     turnStarted: Int(first.turnStarted), turnEnded: Int(finish.turnEnded))
-            return .process(group, first: index == run.start)
-        }
+        if receipts[index] { return .receipt }
+        if let role = runOf[index] { return role }
         if message.kind.contains("question") || message.kind.contains("approval") { return .question(approval: message.kind.contains("approval")) }
         if message.role == "event" { return .event }
         return .answer(afterUser: index > 0 && messages[index - 1].role == "user")
@@ -118,8 +122,6 @@ func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: 
 final class TimelineMemo {
     struct Result {
         var roles: [TimelineRole] = []
-        /// The run of steps under way; empty when there is none.
-        var under = ""
         var pictures: [String: [SentPicture]] = [:]
         var cards: [InlineCard] = []
     }
@@ -137,8 +139,6 @@ final class TimelineMemo {
         let plan = app == "codex" ? raw["plan"] : .null
         if !(rolesFor.map { $0.messages == messages && $0.app == app && $0.plan == plan && $0.running == running && $0.asking == asking && $0.approving == approving && $0.folds === folds } ?? false) {
             result.roles = timelineRoles(messages, app: app, raw: raw, running: running, asking: asking, approving: approving, folds: folds)
-            result.under = ""
-            for case .process(let group, _) in result.roles where group.live { result.under = group.key }
             rolesFor = (messages, app, plan, running, asking, approving, folds)
         }
         let records = raw["images"]
@@ -178,13 +178,13 @@ struct MessageActions {
     var canSideChat = false
     var sideChat: (String) -> Void = { _ in }
     var say: (Message, Passage) -> SayTarget? = { _, _ in nil }
-    var made = false
 }
 
 /// One message in the timeline (spec 4.3; Android TimelineItem). Equatable, used with .equatable(): a redraw of the
 /// page leaves a message alone unless what it shows changed (10-27). [actions] and [fold] are left out of the
 /// comparison; they do the same each time. Cards that read the model (next step, task, plan) follow it themselves.
 struct TimelineItem: View, Equatable {
+    @Environment(\.accessibilityReduceMotion) private var still
     let model: AppModel
     let message: Message
     let role: TimelineRole
@@ -198,7 +198,7 @@ struct TimelineItem: View, Equatable {
     /// so such an item is drawn again with [actions] as they are now.
     var busy = false
     var canSideChat = false
-    var strip = true
+    var representedFiles: Set<String> = []
     var fold: (String, Bool) -> Void = { _, _ in }
     let actions: MessageActions
 
@@ -206,11 +206,12 @@ struct TimelineItem: View, Equatable {
     nonisolated static func == (lhs: TimelineItem, rhs: TimelineItem) -> Bool {
         lhs.message == rhs.message && lhs.role == rhs.role && lhs.raw == rhs.raw
             && lhs.pictures == rhs.pictures && lhs.open == rhs.open && lhs.busy == rhs.busy && lhs.canSideChat == rhs.canSideChat
-            && lhs.strip == rhs.strip
+            && lhs.representedFiles == rhs.representedFiles
     }
 
     var body: some View {
         switch role {
+        case .receipt: EmptyView()
         case .user:
             VStack(alignment: .trailing, spacing: 0) {
                 OriginLabel(message: message)
@@ -234,19 +235,19 @@ struct TimelineItem: View, Equatable {
             VStack(alignment: .leading, spacing: 0) {
                 if first {
                     ProcessHeader(group: group, open: open) {
-                        withAnimation(.easeOut(duration: 0.2)) { fold(group.key, !open) }
+                        withAnimation(still ? nil : .easeOut(duration: 0.2)) { fold(group.key, !open) }
                     }
                 }
                 if open {
                     HStack(spacing: 0) {
-                        Rectangle().fill(Palette.line).frame(width: 3)
+                        Rectangle().fill(Palette.line).frame(width: 1)
                             .padding(.leading, 7)
-                        ProcessStep(message: message, diff: actions.diff)
+                        ProcessStep(message: message, actions: actions)
                             .padding(.leading, 12)
                             .padding(.vertical, 4)
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
+                    .transition(still ? .identity : .opacity)
                 }
             }
             .padding(.top, first ? 16 : 0)
@@ -266,9 +267,28 @@ struct TimelineItem: View, Equatable {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 12)
         case .answer(let afterUser):
-            AnswerBlock(message: message, actions: actions, strip: strip)
+            AnswerBlock(message: message, actions: actions, representedFiles: representedFiles)
                 .padding(.top, afterUser ? 20 : 16)
         }
+    }
+}
+
+/// Kept in the scrollable transcript so a long update cannot displace the composer.
+struct ProcessParagraph: View {
+    let message: Message
+    let actions: MessageActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: message.text)
+                .bodyFont().fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .accessibilityIdentifier("page.progress")
+            if message.truncated {
+                Button(L("展开全文")) { actions.expand(message) }
+                    .buttonStyle(PillStyle(kind: .text)).disabled(actions.busy)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
     }
 }
 
@@ -300,6 +320,10 @@ private struct ProcessHeader: View {
                     .processFont()
                     .foregroundStyle(group.waiting && !newLook ? Palette.askGo : Palette.muted)
                     .monospacedDigit()
+                if group.failed {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.danger)
+                        .accessibilityLabel(Text("失败"))
+                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.muted)
@@ -311,63 +335,67 @@ private struct ProcessHeader: View {
         }
         .buttonStyle(.plain)
         .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
+        .accessibilityIdentifier("page.process." + group.key)
     }
 }
 
-/// One step: a tool with its mark (✓ done, ◌ running, ∅ nothing found, · otherwise), 失败 when it failed and the
-/// files it changed; commentary, thinking and the lines a program put in as grey text.
+/// The expanded log keeps every action, including failed commands, full text and diff links.
 private struct ProcessStep: View {
     let message: Message
-    let diff: (String) -> Void
+    let actions: MessageActions
+
+    private var title: String {
+        let label = message.details["title"].string()
+        return message.role == "tool" && !label.isEmpty ? label : message.text
+    }
 
     var body: some View {
-        if message.role == "tool" {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    let title = message.details["title"].string()
-                    Text(mark + " " + (title.isEmpty ? message.text : title))
-                        .processFont()
-                        .foregroundStyle(Palette.ink.opacity(0.85))
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if message.status == "failed" {
-                        Text("失败")
-                            .captionFont()
-                            .foregroundStyle(Palette.danger)
+        let failed = message.status == "failed"
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if message.role == "tool" { mark.frame(width: 19) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: title).processFont()
+                        .foregroundStyle(failed ? Palette.danger : message.role == "tool" ? Palette.ink : Palette.muted)
+                    if !message.text.isEmpty && message.text != title {
+                        Text(verbatim: message.text).processFont().foregroundStyle(Palette.muted)
                     }
                 }
-                // 本轮差异 opens the diff page; a change without a reference has no record to show (B12).
-                ForEach(Array(message.details["changes"].array.enumerated()), id: \.offset) { _, change in
-                    let ref = change["ref"].string()
-                    Button {
-                        diff(ref)
-                    } label: {
-                        Text(LF("本轮差异：%@", change["path"].string()))
-                            .processFont()
-                            .foregroundStyle(ref.isEmpty ? Palette.muted : Palette.accent)
-                            .multilineTextAlignment(.leading)
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(ref.isEmpty)
-                    .padding(.top, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                if failed { Text("失败").captionFont().foregroundStyle(Palette.danger) }
+                else if let date = ProcessReading.eventDate(message) {
+                    Text(date, format: .dateTime.hour().minute()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
-        } else {
-            Text(message.text)
-                .processFont()
-                .foregroundStyle(Palette.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Array(message.details["changes"].array.enumerated()), id: \.offset) { _, change in
+                let ref = change["ref"].string()
+                Button { actions.diff(ref) } label: {
+                    Text(LF("本轮差异：%@", change["path"].string()))
+                        .processFont()
+                        .foregroundStyle(ref.isEmpty ? Palette.muted : Palette.accent)
+                        .multilineTextAlignment(.leading)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(ref.isEmpty)
+            }
+            if message.files?.isEmpty == false {
+                Button("查看成果文件", systemImage: "doc.on.doc") { actions.files(message.id) }
+                    .buttonStyle(PillStyle(kind: .text))
+            }
+            if message.truncated {
+                Button(L("展开全文")) { actions.expand(message) }
+                    .buttonStyle(PillStyle(kind: .text)).disabled(actions.busy)
+            }
         }
     }
 
-    private var mark: String {
+    @ViewBuilder private var mark: some View {
         switch message.status {
-        case "running": return "◌"
-        case "no_matches": return "∅"
-        case "completed": return "✓"
-        default: return "·"
+        case "running": ProcessPointer().accessibilityLabel(Text(verbatim: stepWord("now")))
+        case "completed": Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel(Text(verbatim: stepWord("done")))
+        case "failed": Image(systemName: "xmark").foregroundStyle(Palette.danger).accessibilityHidden(true)
+        case "no_matches": Text("∅")
+        default: Circle().fill(.secondary).frame(width: 6, height: 6)
         }
     }
 }
@@ -588,7 +616,7 @@ private struct SentPictureTile: View {
 private struct AnswerBlock: View {
     let message: Message
     let actions: MessageActions
-    let strip: Bool
+    let representedFiles: Set<String>
     @Environment(\.newLook) private var newLook
     @State private var passages = Passages()
     @State private var width: CGFloat = 0
@@ -635,9 +663,8 @@ private struct AnswerBlock: View {
                     }
             }
             // The files this answer names that are not drawn where it put them (§6.1): a line each, at most five.
-            if strip {
-                AnswerFileStrip(message: message, thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
-            }
+            AnswerFileStrip(message: message, representedFiles: representedFiles,
+                            thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
             // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
             ForEach(Array(MarkdownReader.createdThreads(message.text).enumerated()), id: \.offset) { _, thread in
                 if thread.ready {

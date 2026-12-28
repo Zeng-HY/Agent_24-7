@@ -12,6 +12,7 @@ import UIKit
 struct RootView: View {
     let model: AppModel
     @State private var chrome = Chrome()
+    @State private var incoming = IncomingMedia()
     @Environment(\.scenePhase) private var scenePhase
     /// The App Store's own rating prompt (12-04, ReviewPrompt): Apple decides whether it shows.
     @Environment(\.requestReview) private var requestReview
@@ -72,12 +73,15 @@ struct RootView: View {
         GeometryReader { geometry in
             let wide = isWide(for: geometry.size.width)
             content(wide: wide, windowWidth: geometry.size.width, windowControlsInset: WindowControls.inset)
+                .environment(\.slideInsets, geometry.safeAreaInsets)
                 // The model runs the list's 10 s read beside an open conversation only in this mode.
                 .onChange(of: wide, initial: true) { _, on in model.setSideBySide(on) }
                 .frame(maxWidth: forceNarrow ? Self.narrowPreview : .infinity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Palette.page)
+        .background {
+            (newLook && page == .workspace ? HomeInk.under : Palette.page).ignoresSafeArea()
+        }
     }
 
     /// Two columns are an iPad's, and only from [columnsFrom] on; an iPhone, portrait or landscape, always stays on
@@ -133,6 +137,16 @@ struct RootView: View {
                 .environment(chrome)
                 .preferredColorScheme(colorScheme)
         }
+        .environment(incoming)
+        .task {
+            #if DEBUG
+            if LaunchOptions.usesDemo {
+                try? incoming.prepareFixture()
+                guard incoming.isDemo else { return }
+            }
+            #endif
+            incoming.scan()
+        }
         .dynamicTypeSize(adjustedType)
         .preferredColorScheme(colorScheme)
         // Only a real move to the background stops the live connection; Control Center pulled down for a
@@ -141,6 +155,7 @@ struct RootView: View {
             switch scenePhase {
             case .active:
                 model.setForeground(true)
+                incoming.scan()
                 model.retryPushOnForeground()
                 Task { await launchIsland() }
             case .background: model.setForeground(false)
@@ -157,7 +172,8 @@ struct RootView: View {
         // A tap on the island opens teleply://open?d=…&a=…&c=… (handoff 5.3): only 遥应's own three ids are taken,
         // and the computer and source are checked once signed in.
         .onOpenURL { url in
-            if let target = PushTarget(url: url) {
+            if url.isFileURL { incoming.receive(url) }
+            else if let target = PushTarget(url: url) {
                 if !model.openRecordingLink(target) { model.openNotification(target) }
             } else if let target = IslandListTarget(url: url) { model.openIslandList(target) }
         }
@@ -231,7 +247,13 @@ private struct WorkspaceView: View {
         }
         .modifier(MadePresentation(model: model))
         .modifier(NotificationGuide(model: model))
-        .sheet(isPresented: newShown) { NewChatSheet(model: model) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !newShown.wrappedValue { IncomingStrip(model: model, newChat: false) }
+        }
+        .sheet(isPresented: newShown) {
+            NewChatSheet(model: model)
+                .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
+        }
         .sheet(item: jobSheet) { route in NewJobSheet(model: model, request: route.id) }
     }
 

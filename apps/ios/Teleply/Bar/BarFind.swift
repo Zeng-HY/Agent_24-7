@@ -103,7 +103,7 @@ import TeleplyState
         for entry in index where !seen.contains(entry.match.id) && containsTerms(entry.fields) {
             seen.insert(entry.match.id)
             near.append(entry.match)
-            if near.count == key.limit { break }
+            if near.count == 100 { break }
         }
         // Keep only still-matching rows while waiting for the next reply.
         if changed { far = far.filter { containsTerms($0.fields) } }
@@ -121,7 +121,7 @@ import TeleplyState
             do { try await Task.sleep(for: .milliseconds(attempt == 0 ? 250 : 1_000)) }
             catch { return }
             guard current(model, request) else { return }
-            let found = await model.desk.find(request.text, limit: 8)
+            let found = await model.desk.find(request.text, limit: 100)
             guard current(model, request) else { return }
             far = (found?.hits ?? []).map { hit in
                 let name = hit.item.title.isEmpty ? hit.name : hit.item.title
@@ -166,12 +166,19 @@ struct BarFind: View {
     let searchOnly: Bool
     let clear: () -> Void
     @State private var finder = Finder()
+    @Environment(HomeState.self) private var page: HomeState?
 
     var body: some View {
         let key = Finder.Request(scope: model.scope, device: model.device?.id,
                                  text: text.trimmingCharacters(in: .whitespacesAndNewlines), searchOnly: searchOnly)
         let version = Finder.Version(model)
-        let visible: ArraySlice<Finder.Match> = finder.request == key && key.belongs(to: model) ? finder.matches.prefix(key.limit) : []
+        let filtered = finder.matches.filter { match in
+            guard let page, !page.included.isEmpty else { return true }
+            guard let item = match.item else { return page.allows(match.app) }
+            let root = page.root(of: item, model: model)
+            return page.allows(String(root.prefix { $0 != ":" }))
+        }
+        let visible: ArraySlice<Finder.Match> = finder.request == key && key.belongs(to: model) ? filtered.prefix(key.limit) : []
         VStack(spacing: 0) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, match in
                 Button {
@@ -332,14 +339,22 @@ struct HomeSearch: View {
 
     private func results(_ key: Finder.Request, _ terms: [String]) -> [HomeTopic] {
         let data = state.directory
-        var matches = data.search(terms)
+        var matches = data.search(terms).filter { state.shows($0) }
         guard key == answered && key.belongs(to: model) else { return matches }
         var seen = Set(matches.map(\.id))
         for hit in remote where !model.hidden.contains(hit.id) && !model.homeAway.contains(hit.row) {
-            let root = data.roots[hit.id] ?? hit.id
-            guard seen.insert(root).inserted else { continue }
-            matches.append(data.topics[root] ?? HomeTopic(hit.item, record: model.desk.record(hit.id),
-                                                          down: model.desk.down, previous: [hit.name]))
+            let root = state.root(of: hit.item, model: model)
+            let app = data.topics[root]?.item.app ?? String(root.prefix { $0 != ":" })
+            guard state.allows(app), !model.hidden.contains(root), !model.homeAway.contains("thread:" + root),
+                  seen.insert(root).inserted else { continue }
+            if let main = data.topics[root] {
+                matches.append(main)
+            } else {
+                let chat = state.known?[root]
+                let rec = model.desk.record(root)
+                let item = root == hit.id ? hit.item : DeskItem(key: root, title: chat?.title ?? rec?.title ?? hit.name)
+                matches.append(HomeTopic(item, record: rec, chat: chat, down: model.desk.down, previous: [hit.name]))
+            }
         }
         return matches
     }

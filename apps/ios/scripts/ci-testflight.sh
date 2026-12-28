@@ -60,6 +60,25 @@ check_ipa() {
   [ "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$extpl")" = "com.apple.widgetkit-extension" ] ||
     fail "widget extension point"
   [ "$(family "$extpl" 0)" = "1" ] && [ "$(family "$extpl" 1)" = "2" ] || fail "widget device family (iPhone and iPad)"
+  # An IPA without the receiving extension, or with different containers, would leave
+  # files in the share sheet even if the build itself had succeeded.
+  local share="$app/PlugIns/TeleplyShare.appex" component
+  [ -d "$share" ] || fail "missing share extension"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$share/Info.plist")" = "$BUNDLE_ID.share" ] || fail "share bundle ID"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$share/Info.plist")" = "$build" ] || fail "share build"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$share/Info.plist")" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" ] || fail "share version"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$share/Info.plist")" = "com.apple.share-services" ] || fail "share extension point"
+  for component in "$app" "$share"; do
+    codesign --verify --strict "$component" || fail "invalid app or share extension signature"
+    codesign -d --entitlements :- "$component" > "$unpacked/signed-entitlements.plist"
+    python3 - "$unpacked/signed-entitlements.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as stream:
+    groups = plistlib.load(stream).get("com.apple.security.application-groups", [])
+if "group.com.pocketagentdesk.teleply.media" not in groups:
+    sys.exit("IPA check failed: missing media inbox entitlement")
+PY
+  done
   [ "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$plist")" = "true" ] || fail "NSSupportsLiveActivities"
   echo "IPA checks passed for build $build"
 }

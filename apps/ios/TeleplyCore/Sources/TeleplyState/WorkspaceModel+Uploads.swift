@@ -19,6 +19,17 @@ extension WorkspaceModel {
             dropPreview(preview)
             return
         }
+        guard Self.attachmentCount(current(key)) < Self.attachmentLimit else {
+            try? FileManager.default.removeItem(at: file)
+            dropPreview(preview)
+            error = Self.attachmentLimitMessage
+            return
+        }
+        enqueueAttachment(file, name: name, image: image, preview: preview, for: key, client: client)
+    }
+
+    // Detached from the view's lifetime, but always bound to the selected draft and client.
+    func enqueueAttachment(_ file: URL, name: String, image: Bool, preview: String?, for key: ChatKey, client: RelayClient) {
         let catalog = self.catalog
         let generic = !catalog.isLegacy(key.app)
         let params = catalog.info(key.app).params
@@ -52,22 +63,29 @@ extension WorkspaceModel {
         if let preview { row["preview"] = .string(preview) }
         next["uploads"] = .array(uploads + [.object(row)])
         keep(key, .object(next))
-        error = nil
+        if self.key == key { error = nil }
         uploadTasks[local] = Task { [weak self] in
-            defer { try? FileManager.default.removeItem(at: file) }
+            defer { AttachmentCopy.discard(file) }
             let started = ContinuousClock.now
             let label = image ? "图片上传" : "文件上传"
             do {
                 guard let self else { return }
                 let target = key.chat == "@new" ? try await self.ensureNewID(key, client) : key.chat
+                try Task.checkCancellation()
                 let meta = try await client.upload(device: key.device, app: key.app, chat: target, draft: key.chat == "@new", name: name,
-                                                   file: file, size: size, image: image, catalog: self.catalog)
+                                                   file: file, size: size, image: image, catalog: catalog)
+                try Task.checkCancellation()
+                guard !meta["id"].string().isEmpty else { throw ReadFailure("上传失败") }
                 self.timed(label, ContinuousClock.now - started, speedOutcome(meta))
                 self.updateUpload(key, local) { row in
                     row["status"] = "ready"
                     row["meta"] = meta
                 }
             } catch is CancellationError {
+                self?.updateUpload(key, local) { row in
+                    row["status"] = "failed"
+                    row["error"] = "上传中断，请重新选择文件"
+                }
             } catch {
                 guard let self else { return }
                 self.timed(label, ContinuousClock.now - started, (error as? ServiceFailure).map { "HTTP \($0.status)" } ?? "网络失败")
@@ -101,6 +119,7 @@ extension WorkspaceModel {
 
     func updateUpload(_ key: ChatKey, _ local: String, _ change: (inout [String: JSONValue]) -> Void) {
         let saved = current(key)
+        guard saved["uploads"].array.contains(where: { $0["local"].string() == local }) else { return }
         var next = saved.object
         next["uploads"] = .array(saved["uploads"].array.map { row in
             guard row["local"].string() == local, case .object(var fields) = row else { return row }

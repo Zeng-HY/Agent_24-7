@@ -157,6 +157,8 @@ public struct DeskCard: Sendable, Equatable, Identifiable {
 public struct DeskStep: Sendable, Equatable {
     public var text: String
     public var state: String
+    /// Unix ms of the live transition the computer observed. Absent on historical snapshots.
+    public var reportedAt: Int64 = 0
 }
 
 public struct DeskPlan: Sendable, Equatable {
@@ -339,7 +341,11 @@ public struct DeskRecord: Sendable, Equatable, Identifiable {
         started = json["started"].int64()
         ended = json["ended"].int64()
         step = json["step"].string()
-        let items = json["plan"]["items"].array.map { DeskStep(text: $0["text"].string(), state: $0["state"].string()) }
+        let items = json["plan"]["items"].array.map { row in
+            let state = row["state"].string(), stamp = row["reported_at"].int64()
+            let show = stepState(state) == "done" && (1_000_000_000_000...4_102_444_800_000).contains(stamp)
+            return DeskStep(text: row["text"].string(), state: state, reportedAt: show ? stamp : 0)
+        }
         let total = json["plan"]["total"].int()
         plan = total > 0 ? DeskPlan(done: json["plan"]["done"].int(), total: total, items: items) : nil
         latest = json["latest"].string()
@@ -966,5 +972,90 @@ extension RelayClient {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+}
+
+/// Presentation-only metadata. The record, user text, Markdown and tool results stay intact.
+public enum ProcessReading {
+    public static func receipt(_ message: Message) -> Bool {
+        guard message.role == "assistant", message.text.hasPrefix("::browser-complete{"),
+              ["", "commentary"].contains(message.phase), ["", "message"].contains(message.kind),
+              message.status.isEmpty, !message.truncated, message.files?.isEmpty != false,
+              message.fileNotes.isEmpty, message.details["images"].array.isEmpty else { return false }
+        return message.text.range(of: #"^::browser-complete\{title="[^"\r\n]+"\}\s*$"#, options: .regularExpression) != nil
+    }
+
+    public struct Progress: Equatable, Sendable {
+        public var index: Int?
+        public var replacesStep = false
+
+        public func visibleIndex(open: Bool) -> Int? { open ? nil : index }
+    }
+
+    /// Only explicitly public commentary may be promoted out of the log. A later tool, note or
+    /// private thinking record is not a new progress report. Never cross a user or turn boundary.
+    public static func progress(_ messages: [Message], rec: DeskRecord?, running: Bool) -> Progress {
+        guard running else { return Progress() }
+        if let rec, rec.state != "running" || rec.stopping || rec.unverified || rec.stopUnconfirmed { return Progress() }
+        var answered = false
+        for i in messages.indices.reversed() {
+            let m = messages[i]
+            if m.role == "user" { break }
+            guard m.role == "assistant", !receipt(m), m.phase != "thinking",
+                  !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !m.kind.contains("question"), !m.kind.contains("approval"),
+                  !m.details["thinking"].bool(), !m.details["source_id"].string().hasSuffix(":question") else { continue }
+            guard m.phase == "commentary" else { answered = true; continue }
+            if let rec, !belongs(m, to: rec) { break }
+            return Progress(index: answered ? nil : i, replacesStep: true)
+        }
+        let marker = rec.map { receipt(Message(id: "", role: "assistant", text: $0.step)) } ?? false
+        return Progress(replacesStep: marker)
+    }
+
+    private static func belongs(_ m: Message, to rec: DeskRecord) -> Bool {
+        let turn = m.details["activity_turn"].string()
+        let stamp = writtenAt(m)
+        if let stamp, rec.started > 0, stamp * 1_000 + 1_000 < Double(rec.started) { return false }
+        if !turn.isEmpty, !rec.turn.isEmpty, turn != rec.turn {
+            return stamp != nil && rec.started > 0 && (turn.hasPrefix("user:") || rec.turn.hasPrefix("sent:"))
+        }
+        return true
+    }
+
+    public static func eventDate(_ message: Message) -> Date? {
+        guard let seconds = writtenAt(message), (1_000_000_000...4_102_444_800).contains(seconds) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    /// Never infer a filename from arbitrary shell text or from a previous turn's completed change.
+    public static func currentFile(_ messages: [Message], _ rec: DeskRecord) -> String? {
+        guard rec.state == "running", !rec.stopping, !rec.unverified, !rec.stopUnconfirmed,
+              let tool = messages.last(where: { !receipt($0) && !isNote($0) }),
+              tool.role == "tool", tool.status == "running" else { return nil }
+        let turn = tool.details["activity_turn"].string()
+        guard belongs(tool, to: rec) else { return nil }
+        if turn.isEmpty, writtenAt(tool) == nil, !messages.contains(where: { $0.role == "user" }) { return nil }
+        let changes = tool.details["changes"].array
+        let files = (tool.files ?? []).filter { $0.via.contains("tool") }
+        let path: String
+        if changes.count == 1 { path = changes[0]["path"].string() }
+        else if files.count == 1 { path = files[0].name }
+        else {
+            let title = tool.details["title"].string()
+            let label = title.isEmpty ? tool.text : title
+            let pair = label.split(separator: "：", maxSplits: 1)
+            if pair.count == 2, ["Read", "Edit", "Write", "看文件", "改文件", "写文件"].contains(String(pair[0])),
+               !pair[1].hasSuffix("…") {
+                path = String(pair[1])
+            } else {
+                let parts = label.components(separatedBy: " · ")
+                guard parts.count > 1, let name = parts.last,
+                      name.range(of: #"^[\p{L}\p{N}_.-]{1,100}\.[a-zA-Z0-9]{1,12}$"#, options: .regularExpression) != nil else { return nil }
+                path = name
+            }
+        }
+        guard let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last, !rec.step.contains(name) else { return nil }
+        return String(name)
     }
 }

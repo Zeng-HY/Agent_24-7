@@ -48,8 +48,12 @@ struct DemoDeskStory: Sendable {
                 chat.append("user", word("下个月要去日本玩七天，帮我排个行程，不要太赶", "Plan a relaxed week in Japan next month."), Self.date(20, 19, 0))
                 chat.append("assistant", word("排好了：大阪 3 晚，京都 3 晚，每天最多两个地方。", "Three nights each in Osaka and Kyoto, with no more than two stops a day."), Self.date(20, 19, 3))
             }
-            chat.append("user", prompt, at - 180_000)
-            chat.append("assistant", answer, at, file: file, mid: id == "cust" || id == "ppt")
+            // The two ongoing samples have fixed start times below. Their progress
+            // belongs to the running turn, not to the date of an older list entry.
+            let ongoing = id == "cust" || id == "ppt"
+            let reportAt = ongoing ? Self.date(27, 21, 11) : at
+            chat.append("user", prompt, reportAt - 180_000)
+            chat.append("assistant", answer, reportAt, file: file, mid: ongoing)
             switch id {
             case "trip", "gift":
                 chat.question = card(chat, since: at)

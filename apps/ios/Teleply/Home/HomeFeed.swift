@@ -8,6 +8,7 @@ enum HomePanel { case settings, usage }
 /// walking the book for each frame of a drag or each keystroke.
 private struct HomeInput: Equatable {
     let place: ChatKey?
+    let binding: Int
     let book: DeskBook
     let clicks: DeskClicks
     let open: String
@@ -25,6 +26,7 @@ private struct HomeInput: Equatable {
 
     @MainActor init(_ model: AppModel, _ state: HomeState) {
         place = model.homePlace
+        binding = model.desk.bindingID
         live = model.desk.on
         var feed = model.desk.on ? model.desk.book : model.shelf.book
         // Heartbeat clock adjustments never change membership or order.
@@ -59,11 +61,12 @@ struct HomeFeed: ViewModifier {
             .environment(state)
             .onChange(of: still, initial: true) { state.still = still }
             .onChange(of: HomeInput(model, state), initial: true) { old, new in
-                let changed = old.place != new.place || old.book.run != new.book.run
-                if old.place != new.place {
+                let changed = old.place != new.place || old.binding != new.binding || old.book.run != new.book.run
+                if old.place != new.place || state.owner != new.place {
                     chrome.closeDrawer()
                     selection = nil
                     state.clear()
+                    state.bindSources(model)
                 } else if changed {
                     state.extra = [:]
                 } else if !state.extra.isEmpty, old.book.rows != new.book.rows {

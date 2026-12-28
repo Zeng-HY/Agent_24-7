@@ -150,7 +150,8 @@ struct TypeBox: View {
     }
 
     private func sendButton(_ target: SayTarget) -> some View {
-        Button {
+        let enabled = !find && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Button {
             guard !find, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             guard send(target, text) else { return }
             // The sender consumed this draft. An earlier draft may already be visible underneath it.
@@ -161,15 +162,16 @@ struct TypeBox: View {
         } label: {
             Image(systemName: "arrow.up")
                 .scaledFont(19, .semibold)
-                .foregroundStyle(Look.black)
+                .foregroundStyle(enabled ? Gilt.gold : Palette.muted)
                 .frame(width: 38, height: 38)
-                .background(Look.onBlack, in: Circle())
+                .background(enabled ? Color.black : Palette.controlFill, in: Circle())
                 .frame(width: 54, height: 56)
                 .contentShape(Rectangle())
         }
         .keyboardShortcut(.return, modifiers: .command)
         .accessibilityLabel(Text("发送"))
         .accessibilityIdentifier("home.send")
+        .disabled(!enabled)
     }
 
     private func finish() {

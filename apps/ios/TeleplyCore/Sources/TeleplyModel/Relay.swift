@@ -314,6 +314,12 @@ public struct RelayClient: Sendable {
 
     /// This conversation's state from the assistant's own address (GET /api/agents/<id>/state), within the timeout
     /// its manifest allows (`params.state_timeout_s`; handoff 3.4).
+    public func directoryUsage(device: String, agent: String, live: Bool = false) async throws -> JSONValue {
+        let route = try Self.agentPath(agent, "usage")
+        return try await json(get(Self.devicePath(device, route),
+                                  query: [("live", live ? "1" : "0")], deadline: 12))
+    }
+
     public func agentState(device: String, agent: String, chat: String, fresh: Bool = true,
                            catalog: AgentCatalogSnapshot = .current) async throws -> JSONValue {
         let params = catalog.info(agent).params

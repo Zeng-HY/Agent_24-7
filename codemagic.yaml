@@ -49,16 +49,16 @@ workflows:
       app_store_connect: "Teleply Codemagic"
     environment:
       xcode: 27.1
-      # Code signing identities in the Codemagic team: the Apple Distribution certificate and the App Store
-      # profiles "Teleply App Store" for com.pocketagentdesk.teleply and "Teleply Island App Store" for its widget
-      # extension com.pocketagentdesk.teleply.island (team CPSVJ7235A). xcode-project use-profiles gives each its own.
+      # The widget profile identifies the existing distribution certificate. Fetch
+      # the other two profiles only after validating their exact group entitlement.
       ios_signing:
         certificates:
           - teleply_distribution
         provisioning_profiles:
-          - teleply_appstore
           - teleply_island_appstore
     scripts:
+      - name: Fetch verified app and share extension profiles
+        script: python3 apps/ios/scripts/ci-share-profiles.py
       - name: Archive with the next build number and check the IPA
         script: bash apps/ios/scripts/ci-testflight.sh
     artifacts:
@@ -70,6 +70,21 @@ workflows:
         auth: integration
         submit_to_testflight: false
 
+  ios-share-profiles:
+    name: Teleply shared inbox provisioning only
+    instance_type: mac_mini_m2
+    max_build_duration: 6
+    integrations:
+      app_store_connect: "Teleply Codemagic"
+    environment:
+      ios_signing:
+        certificates:
+          - teleply_distribution
+        provisioning_profiles:
+          - teleply_island_appstore
+    scripts:
+      - name: Verify existing identity and prepare App Store profiles
+        script: TELEPLY_CREATE_PROFILES=1 python3 apps/ios/scripts/ci-share-profiles.py
   ios-testflight-status:
     name: Teleply iOS TestFlight status (read only)
     instance_type: mac_mini_m2

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import TeleplyModel
 import TeleplyState
 
@@ -19,7 +20,6 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var moving: Chat?
     @State private var group: DeskRow?
-    @State private var usage = false
     @State private var drag: CGFloat?
     @State private var mountedGrid = false
 
@@ -46,7 +46,7 @@ struct HomeView: View {
             .contentShape(Rectangle())
             .clipped()
             .gesture(SidePan(stage: stage, begins: { vx in
-                guard !chrome.drawer, !state.searching, !state.typing, state.quick == nil else { return false }
+                guard !chrome.drawer, !state.searching, !state.typing, !state.tuning, state.quick == nil else { return false }
                 return state.all ? vx > 0 : vx < 0
             }, change: { x in
                 state.sliding = true
@@ -63,14 +63,20 @@ struct HomeView: View {
                 }
             }))
             .safeAreaBar(edge: .top, spacing: 0) {
-                if !state.searching { header }
+                header
             }
             .safeAreaBar(edge: .bottom, spacing: 0) {
-                HomeBar(model: model, state: state).frame(maxWidth: 560)
+                VStack(spacing: 0) {
+                    if proxy.size.height > 360, !state.typing, !state.searching, !state.tuning,
+                       state.asking == nil, model.sayBox.words == nil, state.quick == nil {
+                        RecentChats(model: model)
+                    }
+                    HomeBar(model: model, state: state)
+                }.frame(maxWidth: 560)
             }
             .overlay(alignment: .bottom) {
-                if !chrome.drawer, let panel = state.quick {
-                    HomeQuickPanel(model: model, panel: panel) { usage = true }
+                if !chrome.drawer, state.quick == .settings {
+                    HomeQuickPanel(model: model, panel: .settings) {}
                 }
             }
         }
@@ -78,7 +84,6 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .environment(\.homeMoving, $moving)
         .environment(\.homeGroup, $group)
-        .sheet(isPresented: $usage) { NavigationStack { UsageView(model: model) } }
         .sheet(item: $group) { row in
             HomeGroupSheet(model: model, id: row.id).environment(state)
         }
@@ -106,20 +111,13 @@ struct HomeView: View {
     private var header: some View {
         VStack(spacing: 6) {
             HStack {
-                if state.all {
-                    GiltDisc(symbol: "line.3.horizontal", label: L("回去")) { state.turn(toAll: false) }
-                        .accessibilityIdentifier("home.all")
-                } else {
-                    GiltDisc(symbol: "line.3.horizontal.decrease", label: L("目录")) { chrome.openDrawer() }
-                        .accessibilityIdentifier("home.directory")
-                    Spacer()
-                    GiltDisc(symbol: "square.grid.2x2", label: L("全部")) {
-                        mountedGrid = true
-                        state.turn(toAll: true)
-                    }
-                    .accessibilityIdentifier("home.all")
-                }
-                if state.all { Spacer() }
+                GiltDisc(symbol: "line.3.horizontal", label: L("目录")) {
+                    guard !stage.busy, !stage.dictating else { return }
+                    dismissHomeKeyboard()
+                    chrome.openDrawer()
+                }.accessibilityIdentifier("home.directory")
+                Spacer()
+                NewConversationDisc(model: model, reading: false)
             }
             .padding(.horizontal, 18).padding(.leading, windowControlsInset)
             HomeNotes(model: model)
@@ -141,6 +139,98 @@ extension View {
             matchedGeometryEffect(id: id, in: pictures)
         } else {
             self
+        }
+    }
+}
+
+@MainActor
+func dismissHomeKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
+/// Use the same @new workspace as the original composer. Never pass a chat draft to startNew.
+struct NewConversationDisc: View {
+    let model: AppModel
+    let reading: Bool
+    @Environment(HomeState.self) private var page
+    @Environment(HoldStage.self) private var stage
+    @Environment(Chrome.self) private var chrome
+    @State private var starting = false
+
+    var body: some View {
+        GiltDisc(symbol: "square.and.pencil", label: L("新建对话")) {
+            guard !starting, !stage.busy, !stage.dictating, !chrome.drawer,
+                  let owner = model.homePlace, !model.expired, model.workspace.pane == nil,
+                  model.pendingNew == nil else { return }
+            let single = page.included.count == 1 ? page.included.first : nil
+            let current = model.openItem?.app ?? page.aim?.app ?? single ?? model.app
+            let target = model.freshApps.contains(current) ? current : model.freshTarget()?.app ?? model.app
+            let chat = model.chat?.id
+            let screen = model.screen
+            starting = true
+            dismissHomeKeyboard()
+            page.rest()
+            page.tuning = false
+            page.quick = nil
+            Task { @MainActor in
+                defer { starting = false }
+                // Let the IME commit any marked text before the old workspace is unbound.
+                await Task.yield()
+                if screen == .reading { await model.conversation.flushDraft() }
+                guard model.homePlace == owner, !model.expired, model.screen == screen,
+                      model.chat?.id == chat, model.workspace.pane == nil, model.pendingNew == nil else { return }
+                model.startNew(app: target)
+            }
+        }
+        .disabled(starting || model.expired || model.pendingNew != nil)
+        .accessibilityIdentifier(reading ? "page.new" : "home.new")
+    }
+}
+
+private struct RecentChats: View {
+    let model: AppModel
+    @Environment(HomeState.self) private var state
+    @Environment(HoldStage.self) private var stage
+
+    var body: some View {
+        let topics = state.recent(model)
+        let owner = state.owner
+        let binding = state.binding
+        if !topics.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(topics) { topic in
+                        let current = model.openItem?.key == topic.id
+                        Button(action: stage.tap {
+                            guard !current, owner == model.homePlace, binding == model.desk.bindingID,
+                                  let found = state.recent(model).first(where: { $0.id == topic.id }) else { return }
+                            dismissHomeKeyboard()
+                            model.open(found.item)
+                        }) {
+                            HStack(spacing: 6) {
+                                SourceMark(app: topic.item.app, size: 16)
+                                Text(verbatim: topic.title).font(.subheadline.weight(.medium))
+                                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 124, alignment: .leading)
+                            }
+                            .foregroundStyle(HomeInk.text)
+                            .padding(.horizontal, 12).frame(minHeight: 36)
+                            .background(current ? Gilt.gold.opacity(0.23) : HomeInk.under, in: Capsule())
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(Text(verbatim: model.catalog.name(topic.item.app) + " " + topic.title))
+                        .accessibilityAddTraits(current ? .isSelected : [])
+                        .accessibilityIdentifier("home.recent." + topic.id)
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("最近"))
+            .accessibilityIdentifier("home.recent")
         }
     }
 }

@@ -1,6 +1,186 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "会议录音.wav": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting.wav"
+          }
+        }
+      }
+    },
+    "无法读取附件，请从文件重新选择。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read this attachment. Please select it in Files."
+          }
+        }
+      }
+    },
+    "照片和视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos and Videos"
+          }
+        }
+      }
+    },
+    "可选择录音、视频和其他文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose recordings, videos or other files."
+          }
+        }
+      }
+    },
+    "单个文件不能超过 64 MB": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each file must be 64 MB or smaller."
+          }
+        }
+      }
+    },
+    "无法读取音频或视频，请从文件重新选择。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the recording or video. Pick it again in Files."
+          }
+        }
+      }
+    },
+    "选择对话或新建": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose or start a conversation"
+          }
+        }
+      }
+    },
+    "添加到草稿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to draft"
+          }
+        }
+      }
+    },
+    "移除待添加的附件？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove pending attachments?"
+          }
+        }
+      }
+    },
+    "助手顺序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant order"
+          }
+        }
+      }
+    },
+    "恢复默认顺序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore default order"
+          }
+        }
+      }
+    },
+    "上移 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move %@ up"
+          }
+        }
+      }
+    },
+    "下移 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move %@ down"
+          }
+        }
+      }
+    },
+    "待核实": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unverified"
+          }
+        }
+      }
+    },
+    "上次在线": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last online"
+          }
+        }
+      }
+    },
+    "暂时不可用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporarily unavailable"
+          }
+        }
+      }
+    },
+    "上次读取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last reading"
+          }
+        }
+      }
+    },
+    "分钟": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "min"
+          }
+        }
+      }
+    },
     "剩余": {
       "localizations": {
         "en": {
@@ -11175,6 +11355,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This conversation can’t take messages from the iPhone. Handle it on the computer."
+          }
+        }
+      }
+    },
+    "对话里没有可用的文件链接，请让助手重新附上文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation has no usable link to the file. Ask the assistant to attach it again."
           }
         }
       }

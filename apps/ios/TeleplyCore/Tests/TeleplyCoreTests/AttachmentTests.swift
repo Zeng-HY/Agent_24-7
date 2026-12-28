@@ -319,6 +319,26 @@ struct AttachmentTests {
         #expect(workspace.error?.contains("不在电脑列出的对话文件里") == true)
     }
 
+    @Test func aResultWithAnAnswerIDDoesNotWaitForTheDirectoryAndLeavingCancelsAnOlderLookup() async {
+        let model = await demoConversation("原生阅读示例")
+        let workspace = model.workspace
+        let result = DeskMade(name: "说明.md", path: "D:/fixture/说明.md", kind: "text")
+        let file = FileRef(id: "fixture-md", name: result.name, path: result.path, kind: "text", view: "code")
+        workspace.openResultFile(result, references: [])
+        #expect(workspace.resolvingFile == result.path)
+        workspace.close()
+        await workspace.settle()
+        #expect(workspace.pane == nil && workspace.resolvingFile == nil)
+        workspace.openResultFile(result, references: [file])
+        #expect(workspace.pane == "file" && workspace.resolvingFile == nil)
+        await workspace.settle()
+        #expect(workspace.data["id"].string() == "fixture-md")
+        workspace.close()
+        workspace.openResultFile(result, references: [])
+        await workspace.settle()
+        #expect(workspace.pane == "file" && workspace.data["id"].string() == "fixture-md")
+    }
+
     @Test func anHTMLPageGetsOnlyTheListedFileBesideIt() async {
         let model = await demoConversation("原生阅读示例")
         let page = DemoData.files[0]

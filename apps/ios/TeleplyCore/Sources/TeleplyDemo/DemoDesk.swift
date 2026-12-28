@@ -66,8 +66,9 @@ private struct ResultFile: Sendable {
 
     var ref: FileRef {
         let image = kind == "picture", web = kind == "web"
-        return FileRef(id: id, name: name, path: "Demo/" + name, kind: image ? "image" : web ? "text" : "download",
-                       view: image ? "image" : web ? "html" : kind == "excel" ? "table" : "download",
+        let fileKind = kind == "pdf" ? "pdf" : image ? "image" : web ? "text" : "download"
+        let view = kind == "pdf" ? "pdf" : image ? "image" : web ? "html" : kind == "excel" ? "table" : "download"
+        return FileRef(id: id, name: name, path: "Demo/" + name, kind: fileKind, view: view,
                        size: Int64(bytes.count), state: "current", version: id, width: image ? 320 : 0, height: image ? 320 : 0,
                        thumb: image, via: ["presented"])
     }
@@ -94,6 +95,12 @@ private extension DemoDeskStory {
         }
         let references = word("第三章 参考文献.docx", "Chapter 3 References.docx")
         add("paper", references, "word", english ? DemoDeskPictures.referencesEN : DemoDeskPictures.referencesZH)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-TeleplyTestPDF") {
+            add("paper", word("第三章 参考文献.pdf", "Chapter 3 References.pdf"), "pdf",
+                Data(base64Encoded: DemoData.pdf, options: .ignoreUnknownCharacters) ?? Data())
+        }
+        #endif
         add("revised", references, "word", english ? DemoDeskPictures.revisedEN : DemoDeskPictures.revisedZH)
         add("trip", word("日本七天.docx", "Seven days in Japan.docx"), "word", docx)
         add("cv", word("简历.docx", "Resume.docx"), "word", docx)
@@ -422,6 +429,13 @@ private extension ComputerState {
             result = created[rid] ?? ["state": "draft", "request_id": .string(rid)]
         case "/api/chat/files":
             guard let chat else { return missing }
+            #if DEBUG
+            // The current answer still has its signed-in file reference, even
+            // when the full conversation listing does not include that file.
+            if ProcessInfo.processInfo.arguments.contains("-TeleplyTestPDF") {
+                return DemoTransport.json(["items": []])
+            }
+            #endif
             let requested = query["message"] ?? ""
             var used = Set<String>()
             let items = chat.messages.reversed().compactMap { entry -> JSONValue? in

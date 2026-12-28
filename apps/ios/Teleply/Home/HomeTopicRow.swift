@@ -146,7 +146,6 @@ struct HomeTopicRow: View {
             title.scaledFont(15, topic.unread ? .bold : .medium)
                 .lineLimit(size.isAccessibilitySize ? nil : 2)
             HStack(spacing: 5) {
-                mark
                 if topic.pinned { Image(systemName: "pin") }
                 Text(verbatim: stamp).lineLimit(1)
             }.font(.caption).foregroundStyle(HomeInk.dim)
@@ -157,17 +156,16 @@ struct HomeTopicRow: View {
     }
 
     private var title: some View {
-        Text(highlight(topic.title))
-            .overlay(alignment: .leading) {
-                if topic.unread { Circle().frame(width: 6, height: 6).offset(x: -14) }
-            }
-            .accessibilityLabel(Text(verbatim: topic.unread ? LF("%@，做完了，还没看", topic.title) : topic.title))
-    }
-
-    private var mark: some View {
-        SourceMark(app: topic.item.app, size: 14, color: HomeInk.dim)
-            .accessibilityHidden(false)
-            .accessibilityLabel(Text(verbatim: model.catalog.name(topic.item.app)))
+        HStack(alignment: .center, spacing: 6) {
+            SourceMark(app: topic.item.app, size: tile ? 15 : 17)
+                .overlay(alignment: .leading) {
+                    if topic.unread { Circle().frame(width: 6, height: 6).offset(x: -13) }
+                }
+            Text(highlight(topic.title))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: model.catalog.name(topic.item.app) + " " +
+            (topic.unread ? LF("%@，做完了，还没看", topic.title) : topic.title)))
     }
 
     private var line: some View {
@@ -186,7 +184,7 @@ struct HomeTopicRow: View {
                 }
             }
             if detailed && !topic.models.isEmpty {
-                HStack(spacing: 6) { mark; Text(highlight(topic.models)) }
+                Text(highlight(topic.models))
                     .scaledFont(15).foregroundStyle(HomeInk.dim)
             }
             if detailed && !topic.aliases.isEmpty {
@@ -195,11 +193,8 @@ struct HomeTopicRow: View {
             }
             if (page.preview || searchIndex != nil || topic.status != .quiet) &&
                 (!detailed || terms.contains(where: { preview.localizedCaseInsensitiveContains($0) })) {
-                HStack(spacing: 6) {
-                    mark
-                    Text(highlight(preview)).lineLimit(size.isAccessibilitySize ? nil : 1)
-                }
-                .scaledFont(14.5).foregroundStyle(topic.unread || topic.status == .waiting ? HomeInk.text : HomeInk.dim)
+                Text(highlight(preview)).lineLimit(size.isAccessibilitySize ? nil : 1)
+                    .scaledFont(14.5).foregroundStyle(topic.unread || topic.status == .waiting ? HomeInk.text : HomeInk.dim)
             }
             if size.isAccessibilitySize && topic.status == .quiet { Text(verbatim: stamp).font(.caption) }
         }

@@ -13,7 +13,113 @@ final class HomeState {
     var preview = UserDefaults.standard.object(forKey: "teleply.home.preview") as? Bool ?? true {
         didSet { UserDefaults.standard.set(preview, forKey: "teleply.home.preview") }
     }
+    // Empty means all assistants, including ones installed later. Never persist demo choices.
+    private(set) var included: Set<String> = []
+    private(set) var owner: ChatKey?
+    private var sourceKey: String?
+    private(set) var assistantOrder = HomeAssistantOrder()
+    private(set) var binding = -1
     var tuning = false
+
+    func bindSources(_ model: AppModel) {
+        guard let place = model.homePlace else { return }
+        owner = place
+        guard !model.fixture, !place.scope.isEmpty else { return }
+        let key = "teleply.home.sources.\(place.scope).\(place.device)"
+        sourceKey = key
+        assistantOrder = HomeAssistantOrder(UserDefaults.standard.stringArray(forKey: key + ".order") ?? [])
+        included = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    func sources(_ model: AppModel) -> [String] {
+        var available = Set(model.knownApps ?? [])
+        available.formUnion(directory.topics.values.map { $0.item.app })
+        available.formUnion(directory.jobs.map(\.app))
+        let catalog = model.catalog.agents.map(\.id)
+        return assistantOrder.visible(available.isEmpty ? Set(catalog) : available, catalog: catalog)
+    }
+
+    func moveAssistant(_ app: String, by step: Int, model: AppModel) {
+        guard owner == model.homePlace else { return }
+        let visible = sources(model)
+        assistantOrder.move(app, by: step, visible: visible)
+        if let sourceKey { UserDefaults.standard.set(assistantOrder.ids, forKey: sourceKey + ".order") }
+    }
+
+    func resetAssistantOrder() {
+        assistantOrder = HomeAssistantOrder()
+        if let sourceKey { UserDefaults.standard.removeObject(forKey: sourceKey + ".order") }
+    }
+
+    // Leave the desktop's urgency/pin order and each section's time ordering intact.
+    func sections(_ input: [HomeSection], model: AppModel) -> [HomeSection] {
+        guard sort == .who else { return input }
+        let rank = Dictionary(uniqueKeysWithValues: sources(model).enumerated().map { ($0.element, $0.offset) })
+        return input.sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
+    }
+
+    func select(_ app: String?, from apps: [String]) {
+        var next = Set<String>()
+        if let app {
+            let all = Set(apps)
+            next = included.isEmpty ? all : included.intersection(all)
+            if !next.insert(app).inserted { next.remove(app) }
+            if next == all { next = [] }
+        }
+        included = next
+        asking = nil
+        if let sourceKey { UserDefaults.standard.set(next.sorted(), forKey: sourceKey) }
+    }
+
+    func allows(_ app: String) -> Bool { included.isEmpty || included.contains(app) }
+
+    /// Resolve ownership before filtering. A matching child may belong to another assistant.
+    func root(of item: DeskItem, model: AppModel) -> String {
+        var key = item.key
+        var visited = Set<String>()
+        while visited.insert(key).inserted {
+            if let root = directory.roots[key], root != key { return root }
+            let parent = directory.topics[key]?.item.parent ?? (key == item.key ? item.parent : "")
+            if !parent.isEmpty { key = parent }
+            else if let chat = known?[key], !chat.parent.isEmpty {
+                key = (chat.parentApp.isEmpty ? chat.app : chat.parentApp) + ":" + chat.parent
+            } else if let root = model.desk.record(key)?.root, !root.isEmpty, root != key { key = root }
+            else { break }
+        }
+        return key
+    }
+
+    func shows(_ topic: HomeTopic) -> Bool {
+        if included.isEmpty { return true }
+        let root = directory.roots[topic.id] ?? topic.id
+        if let parent = directory.topics[root], !parent.item.parent.isEmpty {
+            return allows(String(parent.item.parent.prefix { $0 != ":" }))
+        }
+        return allows(directory.topics[root]?.item.app ?? topic.item.app)
+    }
+
+    func recent(_ model: AppModel) -> [HomeTopic] {
+        guard let owner, owner == model.homePlace, owner.device == model.desk.device,
+              binding == model.desk.bindingID, model.desk.on, !model.fixture, model.recording == nil,
+              !model.expired, !model.desk.down else { return [] }
+        let live = model.desk.book.rows
+        let hidden = model.hidden, away = model.homeAway
+        let candidates = (directory.active + directory.quiet).filter { topic in
+            let item = topic.item
+            guard allows(item.app), item.parent.isEmpty, item.kind.isEmpty, item.by == "person",
+                  !item.chat.isEmpty, !item.chat.hasPrefix("@"), !isNewPage(item.chat),
+                  !hidden.contains(item.key), topic.at > 0, let row = topic.row, !away.contains(row.id),
+                  let current = live[row.id], current.items.contains(where: { $0.key == item.key }),
+                  !row.id.hasPrefix("thread:") || row.id == "thread:" + item.key else { return false }
+            if let chat = known?[item.key], chat.group || !chat.parent.isEmpty || !chat.kind.isEmpty || chat.readable == false { return false }
+            if let rec = topic.record, rec.by != "person" || (!rec.root.isEmpty && rec.root != item.key) { return false }
+            return true
+        }
+        let latest = candidates.sorted { lhs, rhs in
+            lhs.at == rhs.at ? lhs.id < rhs.id : lhs.at > rhs.at
+        }
+        return Array(latest.prefix(6))
+    }
     var searching = false
     var childrenOf: HomeTopic?
     var quick: HomePanel?
@@ -38,6 +144,7 @@ final class HomeState {
     func refresh(_ model: AppModel, force: Bool = false) {
         guard force || (!scrolling && !sliding) else { needsUpdate = true; return }
         needsUpdate = false
+        binding = model.desk.bindingID
         directory = model.homeDirectory(order: order, group: sort, extra: extra, previous: previous, known: known)
         // Session-local history only. Older names beyond this session are searched on the computer too.
         for (key, topic) in directory.topics where previous[key]?.first != topic.title {
@@ -136,6 +243,11 @@ final class HomeState {
     /// Forget the selection. Its draft stays with the original account and computer.
     func clear() {
         resetPages()
+        owner = nil
+        sourceKey = nil
+        assistantOrder = HomeAssistantOrder()
+        binding = -1
+        included = []
         extra = [:]
         previous = [:]
         known = nil

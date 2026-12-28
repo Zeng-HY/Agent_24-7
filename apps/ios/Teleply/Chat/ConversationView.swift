@@ -19,7 +19,6 @@ struct ConversationView: View {
     @Environment(Chrome.self) private var chrome
     @Environment(HoldStage.self) private var holdStage: HoldStage?
     @Environment(\.newLook) private var newLook
-    @Environment(\.colorScheme) private var phoneScheme
     @State private var typing = false
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var details = false
@@ -73,13 +72,15 @@ struct ConversationView: View {
         let folds: StepFolds = model.folds(of: model.conversation.key)
         let timeline = memo.update(messages: model.messages, app: model.app, cardsApp: model.conversation.key?.app ?? model.app,
                                    raw: state, running: works, asking: asks, approving: approving, catalog: model.catalog, folds: folds)
-        // The steps under way: read above the end of the page they do not close when the assistant is through with them.
-        let under: String = timeline.under, aside: Bool = !reading.following
+        let progress = ProcessReading.progress(model.messages, rec: rec, running: works && !asks && !model.newerAvailable)
+        let progressOpen = progress.index.map { timeline.roles[$0].isOpen(folds) } ?? false
         let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
         let saysNotice = rec != nil && (!wide || column.collapsed)
-        let madeItem: DeskItem? = newLook && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
-        let lastAnswer: String? = madeItem == nil ? nil : lastAnswerID(timeline.roles)
+        let madeItem: DeskItem? = newLook && !model.newerAvailable && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
+        let answer: Message? = madeItem == nil ? nil : lastAnswer(timeline.roles)
+        let references: [FileRef] = answer?.files ?? []
+        let represented = Set((rec?.made ?? []).compactMap { $0.reference(in: references)?.id })
         // TurnStatus presents the live plan. Leave the original message in history after the turn.
         let above: String? = rec.flatMap { $0.works && $0.plan != nil && (!newLook || $0.state == "running") ? planOfTurn(model.messages) : nil }
         let busy = model.busy
@@ -90,8 +91,7 @@ struct ConversationView: View {
                                      pictures: { model.workspace.openPictures($0, index: $1) },
                                      whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy,
                                      canSideChat: model.canOpenSideChat, sideChat: { sideChatLaunch = SideChatLaunch(quote: $0) },
-                                     say: { _, passage in model.openItem.map { .chat($0, quote: passage.text) } },
-                                     made: madeItem != nil)
+                                     say: { _, passage in model.openItem.map { .chat($0, quote: passage.text) } })
         // Sends still on their way that the record does not show yet (Android outbox). 0.6.5: a send taken by the
         // computer (已接收 etc.) stays here until the record has it, so it no longer disappears for 88 seconds while
         // Codex compacts a long conversation. While the page is still being read, only what goes out now is known to be missing.
@@ -107,20 +107,19 @@ struct ConversationView: View {
             // long demo 200; how that scrolls on a phone is T04.
             VStack(alignment: .leading, spacing: 0) {
                 historyTools
-                    .onChange(of: under + (aside ? "|" : ""), initial: true) { if !under.isEmpty { folds.reading(under, aside) } }
                 newFirst
                 ForEach(Array(zip(model.messages, timeline.roles)), id: \.0.id) { message, role in
                     if message.id != above {
                         TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
                                      pictures: timeline.pictures[message.id] ?? [],
                                      open: role.isOpen(folds), busy: role.waitsWhileBusy(message) && busy,
-                                     canSideChat: actions.canSideChat, strip: !actions.made || message.id != lastAnswer,
+                                     canSideChat: actions.canSideChat, representedFiles: message.id == answer?.id ? represented : [],
                                      fold: { key, open in folds.turn(key, open: open) }, actions: actions)
                             .equatable()
                     }
                 }
                 if let madeItem, let rec {
-                    PageMade(model: model, item: madeItem, files: rec.made)
+                    PageMade(model: model, item: madeItem, files: rec.made, references: references)
                         .id("made|" + String(rec.ended))
                 }
                 // Questions and approvals where the source asked: at the end of its turn (spec 4.3).
@@ -160,8 +159,11 @@ struct ConversationView: View {
                 // 0.6.4: where the answer will appear, like the GPT app's 正在思考, with the turn's own timer.
                 // 0.6.6: 正在压缩上下文 while the source compacts, with the compaction's own start when it says. With a record of
                 // the computer's, what runs stands above the input instead.
+                if let index = progress.visibleIndex(open: progressOpen) {
+                    ProcessParagraph(message: model.messages[index], actions: actions)
+                }
                 if newLook, let rec, rec.needsCheck(model.desk) || rec.stopping || rec.state == "stopped" || rec.state == "running" {
-                    TurnStatus(model: model, rec: rec)
+                    TurnStatus(model: model, rec: rec, hideStep: progress.replacesStep)
                         .id("turn|" + rec.key + "|" + rec.turn)
                 } else if control.compacting {
                     ThinkingRow(step: "compact", started: control.compactStarted > 0 ? control.compactStarted : model.turnStarted)
@@ -347,14 +349,20 @@ struct ConversationView: View {
 
     private func pageHeader(_ control: Control) -> some View {
         HStack(spacing: 8) {
-            GiltDisc(symbol: "text.alignleft", label: L("目录")) {
-                if wide { listCollapsed.toggle() }
-                else if holdStage?.busy != true, model.workspace.pane == nil, !details { chrome.openDrawer() }
+            GiltDisc(symbol: "line.3.horizontal", label: L("目录")) {
+                guard holdStage?.busy != true, holdStage?.dictating != true,
+                      model.workspace.pane == nil, !details else { return }
+                dismissHomeKeyboard()
+                chrome.openDrawer()
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
             .accessibilityIdentifier("page.directory")
-            PageTitle(model: model, phoneScheme: phoneScheme)
-                .frame(maxWidth: .infinity)
+            if wide {
+                GiltDisc(symbol: "sidebar.left", label: L(listCollapsed ? "展开对话列表" : "收起对话列表")) {
+                    listCollapsed.toggle()
+                }
+            }
+            conversationHeading
             if model.desk.record(of: model.conversation.key) == nil, canStop(control) {
                 StopPill(enabled: control.available && !model.conversation.submitting && !model.workspace.busy) {
                     if model.app == "claude" {
@@ -362,14 +370,42 @@ struct ConversationView: View {
                     } else { model.conversation.stop() }
                 }
             }
-            GiltDisc(symbol: "text.alignright", label: L("详情")) {
-                withAnimation(motion) { details = true }
-            }
-            .disabled(isNewPage(model.chat?.id))
-            .accessibilityIdentifier("page.details")
+            NewConversationDisc(model: model, reading: true)
+                .disabled(attachments.busy)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 4)
+    }
+
+    private var conversationHeading: some View {
+        let item = model.openItem
+        let rec = model.desk.record(of: model.conversation.key)
+        let names = [rec?.title, item?.title, model.chat?.title, item.flatMap { model.row(of: $0.key)?.name }]
+        let title = names.compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
+        let app = [item?.app, rec?.app, model.chat?.app, model.app].compactMap { $0 }.first { !$0.isEmpty } ?? model.app
+        // A single continuous target, including the gap and the disclosure arrow.
+        return Button(action: showDetails) {
+            HStack(spacing: 6) {
+                SourceMark(app: app, size: 18)
+                Text(verbatim: title).font(.headline).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+                    .frame(width: 20, height: 44)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(verbatim: model.catalog.name(app) + " " + title))
+        .accessibilityHint(Text("详情"))
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("page.title")
+        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .disabled(isNewPage(model.chat?.id))
+    }
+
+    private func showDetails() {
+        guard holdStage?.busy != true, !chrome.drawer, model.workspace.pane == nil else { return }
+        dismissHomeKeyboard()
+        withAnimation(motion) { details = true }
     }
 
     @ToolbarContentBuilder
@@ -467,9 +503,10 @@ struct ConversationView: View {
 
     // MARK: Messages
 
-    private func lastAnswerID(_ roles: [TimelineRole]) -> String? {
+    private func lastAnswer(_ roles: [TimelineRole]) -> Message? {
         for index in roles.indices.reversed() {
-            if case .answer = roles[index] { return model.messages[index].id }
+            if case .user = roles[index] { return nil }
+            if case .answer = roles[index] { return model.messages[index] }
         }
         return nil
     }
