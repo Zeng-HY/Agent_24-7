@@ -10,7 +10,7 @@ concurrency:
 jobs:
   release:
     name: Rehearse the release archive
-    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ')"
+    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ') && !contains(github.event.head_commit.message, '[optimised]')"
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -319,6 +319,48 @@ jobs:
         if: always()
         with:
           name: walk-again-${{ matrix.machine }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+  walk-optimised:
+    name: Optimised · walk
+    if: contains(github.event.head_commit.message, '[optimised]')
+    runs-on: macos-26-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Walk through the sample computer
+        shell: bash
+        env:
+          WHAT: optimised
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_RUNTIMES: iOS-26-5
+          TELEPLY_CI_MEDIA: "0"
+          SHOT_ONLY: >-
+            GoldTour/testModelsKeepTheLevel
+            GoldTour/testSendsWhatItShows
+            GoldTour/testLevelInsideAConversation
+            GoldTour/testFilter
+            GoldTour/testLivingDust
+        run: |
+          # The app as the phones get it (whole module, optimised), only with the switches of the sample left in.
+          python3 - apps/ios/scripts/ci-check.sh <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1]); t = p.read_text()
+          old = "xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug "
+          assert t.count(old) == 1
+          p.write_text(t.replace(old, old.replace("Debug", "Release") + "'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' "))
+          PY
+          grep -n "configuration Release" apps/ios/scripts/ci-check.sh
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-optimised
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
