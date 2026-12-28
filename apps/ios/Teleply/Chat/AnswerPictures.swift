@@ -176,6 +176,7 @@ struct ResourcePicture: View {
 /// computer says so. At most [fileStripMax]; 还有 N 个 opens the message's own file list.
 struct AnswerFileStrip: View {
     let message: Message
+    var representedFiles: Set<String> = []
     var thumb: ((FileRef, Int) async -> Data?)? = nil
     /// A picture card opens the answer's pictures at that one (§6.2); other cards still open their file page.
     var openPicture: ((FileRef) -> Bool)? = nil
@@ -185,7 +186,7 @@ struct AnswerFileStrip: View {
 
     var body: some View {
         let drawn = drawnPictureIDs(message)
-        let files = fileStripFiles(message, drawn: drawn)
+        let files = fileStripFiles(message, drawn: drawn.union(representedFiles))
         if !files.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(files.prefix(fileStripMax)) { file in
@@ -261,7 +262,7 @@ private struct FileStripRow: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .frame(minHeight: 52)
+            .frame(minHeight: 56)
             .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }

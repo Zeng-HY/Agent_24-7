@@ -104,6 +104,7 @@ public final class WorkspaceModel {
     @ObservationIgnored var copyTask: Task<URL, any Error>?
     /// A file link in an answer being looked up among the conversation's files.
     @ObservationIgnored var linkRead: Task<Void, Never>?
+    public internal(set) var resolvingFile: String?
     /// The sheet's lists by its workspace (kept on this phone as "new_lists").
     @ObservationIgnored var lists: [ChatKey: JSONValue] = [:]
     @ObservationIgnored var newReads: [String: Task<Void, Never>] = [:]
@@ -186,6 +187,7 @@ public final class WorkspaceModel {
 
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, synthetic: Bool) {
         if next == key && clientGeneration == self.clientGeneration { return }
+        cancelFileLookup()
         // Only a source change inside the same sheet carries the steps along with the goal.
         if next?.scope != key?.scope || next?.device != key?.device || (next?.app != key?.app && pane != "new") {
             newPlan.reset()

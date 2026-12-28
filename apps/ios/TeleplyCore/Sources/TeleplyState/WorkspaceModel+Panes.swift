@@ -78,16 +78,45 @@ extension WorkspaceModel {
     /// A file an answer links to (web reading-ui.js referencedFile): its page, found among the files the computer lists
     /// for this conversation by its exact path; the computer lists only files an answer names (message_files).
     public func openLinkedFile(_ path: String) {
+        lookUpFile(path, result: nil)
+    }
+
+    /// Prefer the same issued ID as the compact attachment in the message.
+    /// A result with no reference still needs the computer's list.
+    public func openResultFile(_ result: DeskMade, references: [FileRef]) {
+        guard !result.rest else { panel("files"); return }
+        if let file = result.reference(in: references) { openAnswerFile(file) }
+        else { lookUpFile(result.path, result: result) }
+    }
+
+    func cancelFileLookup() {
+        linkRead?.cancel()
+        linkRead = nil
+        resolvingFile = nil
+    }
+
+    private func lookUpFile(_ path: String, result: DeskMade?) {
         guard let key, let client else { return }
+        if result != nil, resolvingFile == path { return }
+        let page = paneGeneration
         let target = normalizePath(path)
         error = nil
-        linkRead?.cancel()
+        cancelFileLookup()
+        resolvingFile = result?.path
         linkRead = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.resolvingFile = nil } }
             do {
                 let listed = try await client.detail(device: key.device, route: "chat/files", query: [("app", key.app), ("id", key.chat)])
-                guard let self, self.key == key else { return }
-                guard let match = listed["items"].array.first(where: { normalizePath($0["path"].string()) == target }) else {
-                    self.error = "这个文件不在电脑列出的对话文件里，现在打不开；电脑端更新后再试"
+                guard !Task.isCancelled, let self, self.key == key, page == self.paneGeneration else { return }
+                let items = listed["items"].array
+                let found: JSONValue?
+                if let result {
+                    found = result.matchingFile(in: items) { $0["path"].string() }
+                } else {
+                    found = items.first { normalizePath($0["path"].string()) == target }
+                }
+                guard let match = found, !match["id"].string().isEmpty else {
+                    self.error = result == nil ? "这个文件不在电脑列出的对话文件里，现在打不开；电脑端更新后再试" : "对话里没有可用的文件链接，请让助手重新附上文件。"
                     return
                 }
                 if match["state"].string() == "missing" {
@@ -97,7 +126,7 @@ extension WorkspaceModel {
                 self.file(match)
             } catch is CancellationError {
             } catch {
-                guard let self, self.key == key else { return }
+                guard !Task.isCancelled, let self, self.key == key, page == self.paneGeneration else { return }
                 self.error = describe(error)
             }
         }
@@ -107,6 +136,7 @@ extension WorkspaceModel {
     /// the conversation's whole file list first, and the page still reads the file's meta and bytes as before.
     public func openAnswerFile(_ file: FileRef) {
         guard key != nil, client != nil, !file.id.isEmpty else { return }
+        cancelFileLookup()
         if file.state == "missing" {
             error = "文件已移动或删除"
             return
@@ -610,6 +640,7 @@ extension WorkspaceModel {
     /// A file page's own things go with it: its text, its temporary copy, a copy under way. A kept original stays in
     /// the cache (§7), so the next page, save or share finds it there.
     func dropFile() {
+        cancelFileLookup()
         fileChunkTask?.cancel()
         fileChunkTask = nil
         currentFileSpec = nil

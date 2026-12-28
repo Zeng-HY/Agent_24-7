@@ -18,6 +18,7 @@ final class DeskTour: XCTestCase {
         }
         if unhurried { arguments.append("-TeleplyUnhurried") }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
+        if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments = arguments
         app.launch()
@@ -47,6 +48,19 @@ final class DeskTour: XCTestCase {
         w.tap("incoming.attach")
         XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 8))
         w.snap("gilt-inbox-attached")
+    }
+
+    @MainActor func testResultPDFWithoutAListing() {
+        let w = launch("pdf", unhurried: true, failFast: true)
+        w.tap("home.thing.obj:paper")
+        guard let card = w.ready("page.made.0", timeout: 12) else { return }
+        XCTAssertTrue(card.label.contains("参考文献.pdf"), card.label)
+        XCTAssertLessThan(card.frame.height, 76)
+        w.snap("gilt-pdf-result")
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.5)).tap()
+        XCTAssertTrue(w.app.buttons["文件菜单"].firstMatch.waitForExistence(timeout: 18))
+        w.settle()
+        w.snap("gilt-pdf-preview")
     }
 
     @MainActor func testGiltFlow() {

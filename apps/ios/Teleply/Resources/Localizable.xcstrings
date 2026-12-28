@@ -11359,6 +11359,16 @@
         }
       }
     },
+    "对话里没有可用的文件链接，请让助手重新附上文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation has no usable link to the file. Ask the assistant to attach it again."
+          }
+        }
+      }
+    },
     "这个文件不在电脑列出的对话文件里，现在打不开；电脑端更新后再试": {
       "localizations": {
         "en": {

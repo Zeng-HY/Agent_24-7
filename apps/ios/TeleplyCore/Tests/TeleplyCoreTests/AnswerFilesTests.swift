@@ -58,6 +58,19 @@ struct AnswerFilesTests {
 
     // MARK: §5.1: what the computer sent
 
+    @Test func matchingResultsDoNotHideUnrelatedFilesOrOpenAnotherFolder() {
+        let result = DeskMade(name: "报告.pdf", path: "D:/交付/报告.pdf", kind: "pdf")
+        let correct = ref("pdf", #"d:\交付\报告.pdf"#, view: "pdf")
+        let other = ref("other", "D:/别处/报告.pdf", view: "pdf")
+        let duplicate = ref("second", #"d:\交付\报告.pdf"#, view: "pdf")
+        #expect(result.reference(in: [other, correct]) == correct)
+        #expect(result.reference(in: [other]) == nil)
+        #expect(result.reference(in: [correct, duplicate]) == nil)
+        #expect(result.reference(in: [ref("", result.path)]) == nil)
+        let unix = DeskMade(name: "A.pdf", path: "/folder/A.pdf", kind: "pdf")
+        #expect(unix.reference(in: [ref("lower", "/folder/a.pdf")]) == nil)
+    }
+
     @Test func aNewComputerSaysSoWithFilesEvenAnEmptyList() throws {
         let older = try parseMessage(JSONValue.parse(Data(#"{"id":"m1","role":"assistant","text":"hi"}"#.utf8)))
         #expect(older.files == nil)

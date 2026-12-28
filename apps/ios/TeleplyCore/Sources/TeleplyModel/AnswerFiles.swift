@@ -249,6 +249,26 @@ public func answerThumbWidth(_ pixels: Int) -> Int {
     return 4096
 }
 
+extension DeskMade {
+    /// A deliverable may already have an opaque file ID in this answer. Require a
+    /// unique path. Only Windows drive paths permit changes in case and slash.
+    public func matchingFile<T>(in entries: [T], pathOf: (T) -> String) -> T? {
+        guard !rest, !path.isEmpty else { return nil }
+        let exact = entries.filter { pathOf($0) == path }
+        if !exact.isEmpty { return exact.count == 1 ? exact.first : nil }
+        guard path.dropFirst().first == ":" else { return nil }
+        let wanted = path.replacingOccurrences(of: "\\", with: "/").lowercased()
+        let matches = entries.filter { pathOf($0).replacingOccurrences(of: "\\", with: "/").lowercased() == wanted }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    public func reference(in files: [FileRef]) -> FileRef? {
+        guard let ref = matchingFile(in: files, pathOf: { $0.path }),
+              !ref.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return ref
+    }
+}
+
 /// The ways a file reaches the strip: linked, cited or sent by an agent, not a path written in code (§6.1).
 public let fileStripVias: Set<String> = ["link", "citation", "presented", "tool"]
 

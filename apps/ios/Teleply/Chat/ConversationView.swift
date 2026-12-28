@@ -77,8 +77,10 @@ struct ConversationView: View {
         let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
         let saysNotice = rec != nil && (!wide || column.collapsed)
-        let madeItem: DeskItem? = newLook && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
-        let lastAnswer: String? = madeItem == nil ? nil : lastAnswerID(timeline.roles)
+        let madeItem: DeskItem? = newLook && !model.newerAvailable && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
+        let answer: Message? = madeItem == nil ? nil : lastAnswer(timeline.roles)
+        let references: [FileRef] = answer?.files ?? []
+        let represented = Set((rec?.made ?? []).compactMap { $0.reference(in: references)?.id })
         // TurnStatus presents the live plan. Leave the original message in history after the turn.
         let above: String? = rec.flatMap { $0.works && $0.plan != nil && (!newLook || $0.state == "running") ? planOfTurn(model.messages) : nil }
         let busy = model.busy
@@ -89,8 +91,7 @@ struct ConversationView: View {
                                      pictures: { model.workspace.openPictures($0, index: $1) },
                                      whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy,
                                      canSideChat: model.canOpenSideChat, sideChat: { sideChatLaunch = SideChatLaunch(quote: $0) },
-                                     say: { _, passage in model.openItem.map { .chat($0, quote: passage.text) } },
-                                     made: madeItem != nil)
+                                     say: { _, passage in model.openItem.map { .chat($0, quote: passage.text) } })
         // Sends still on their way that the record does not show yet (Android outbox). 0.6.5: a send taken by the
         // computer (已接收 etc.) stays here until the record has it, so it no longer disappears for 88 seconds while
         // Codex compacts a long conversation. While the page is still being read, only what goes out now is known to be missing.
@@ -112,13 +113,13 @@ struct ConversationView: View {
                         TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
                                      pictures: timeline.pictures[message.id] ?? [],
                                      open: role.isOpen(folds), busy: role.waitsWhileBusy(message) && busy,
-                                     canSideChat: actions.canSideChat, strip: !actions.made || message.id != lastAnswer,
+                                     canSideChat: actions.canSideChat, representedFiles: message.id == answer?.id ? represented : [],
                                      fold: { key, open in folds.turn(key, open: open) }, actions: actions)
                             .equatable()
                     }
                 }
                 if let madeItem, let rec {
-                    PageMade(model: model, item: madeItem, files: rec.made)
+                    PageMade(model: model, item: madeItem, files: rec.made, references: references)
                         .id("made|" + String(rec.ended))
                 }
                 // Questions and approvals where the source asked: at the end of its turn (spec 4.3).
@@ -502,9 +503,10 @@ struct ConversationView: View {
 
     // MARK: Messages
 
-    private func lastAnswerID(_ roles: [TimelineRole]) -> String? {
+    private func lastAnswer(_ roles: [TimelineRole]) -> Message? {
         for index in roles.indices.reversed() {
-            if case .answer = roles[index] { return model.messages[index].id }
+            if case .user = roles[index] { return nil }
+            if case .answer = roles[index] { return model.messages[index] }
         }
         return nil
     }

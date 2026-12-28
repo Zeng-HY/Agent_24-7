@@ -74,6 +74,7 @@ private nonisolated struct AtMost: Layout {
 /// The same as a card of its own at the end of the conversation (design.md §7.4).
 struct MadeCard: View {
     let file: DeskMade
+    var loading = false
     var picture: () async -> Data? = { nil }
     let open: () -> Void
 
@@ -86,18 +87,20 @@ struct MadeCard: View {
                         caption
                     }
                 } else {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         preview
                         caption
                     }
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 10)
+            .padding(.vertical, file.kind == "picture" ? 10 : 6)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: file.kind == "picture" ? 16 : 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle())
+        .disabled(loading)
     }
 
     private var caption: some View {
@@ -118,10 +121,14 @@ struct MadeCard: View {
             .scaledFont(13, relativeTo: .footnote)
             .foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right")
-                .scaledFont(13, relativeTo: .footnote)
-                .foregroundStyle(Palette.muted)
-                .accessibilityHidden(true)
+            if loading {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "chevron.right")
+                    .scaledFont(13, relativeTo: .footnote)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -130,28 +137,11 @@ struct MadeCard: View {
             Image(systemName: "folder")
                 .scaledFont(28)
                 .foregroundStyle(Look.dim)
-                .frame(width: 46, height: 58)
+                .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
         } else {
-            MadePaper(kind: file.kind)
+            FileTypeIcon(name: file.name, size: 32).frame(width: 40, height: 40)
         }
-    }
-}
-
-private struct MadePaper: View {
-    let kind: String
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let wide = ["ppt", "web", "film"].contains(kind)
-        let edge = RoundedRectangle(cornerRadius: 4)
-        PaperArt(kind: kind)
-            .frame(width: 46, height: wide ? 34.5 : 58)
-            .frame(width: 46, height: 58)
-            .background(.white)
-            .clipShape(edge)
-            .overlay(edge.stroke(Look.solid(0x141820).opacity(0.16), lineWidth: 0.5))
-            .brightness(scheme == .dark ? -0.08 : 0)
     }
 }
 

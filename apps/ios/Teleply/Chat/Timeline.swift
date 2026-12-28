@@ -178,7 +178,6 @@ struct MessageActions {
     var canSideChat = false
     var sideChat: (String) -> Void = { _ in }
     var say: (Message, Passage) -> SayTarget? = { _, _ in nil }
-    var made = false
 }
 
 /// One message in the timeline (spec 4.3; Android TimelineItem). Equatable, used with .equatable(): a redraw of the
@@ -199,7 +198,7 @@ struct TimelineItem: View, Equatable {
     /// so such an item is drawn again with [actions] as they are now.
     var busy = false
     var canSideChat = false
-    var strip = true
+    var representedFiles: Set<String> = []
     var fold: (String, Bool) -> Void = { _, _ in }
     let actions: MessageActions
 
@@ -207,7 +206,7 @@ struct TimelineItem: View, Equatable {
     nonisolated static func == (lhs: TimelineItem, rhs: TimelineItem) -> Bool {
         lhs.message == rhs.message && lhs.role == rhs.role && lhs.raw == rhs.raw
             && lhs.pictures == rhs.pictures && lhs.open == rhs.open && lhs.busy == rhs.busy && lhs.canSideChat == rhs.canSideChat
-            && lhs.strip == rhs.strip
+            && lhs.representedFiles == rhs.representedFiles
     }
 
     var body: some View {
@@ -268,7 +267,7 @@ struct TimelineItem: View, Equatable {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 12)
         case .answer(let afterUser):
-            AnswerBlock(message: message, actions: actions, strip: strip)
+            AnswerBlock(message: message, actions: actions, representedFiles: representedFiles)
                 .padding(.top, afterUser ? 20 : 16)
         }
     }
@@ -617,7 +616,7 @@ private struct SentPictureTile: View {
 private struct AnswerBlock: View {
     let message: Message
     let actions: MessageActions
-    let strip: Bool
+    let representedFiles: Set<String>
     @Environment(\.newLook) private var newLook
     @State private var passages = Passages()
     @State private var width: CGFloat = 0
@@ -664,9 +663,8 @@ private struct AnswerBlock: View {
                     }
             }
             // The files this answer names that are not drawn where it put them (§6.1): a line each, at most five.
-            if strip {
-                AnswerFileStrip(message: message, thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
-            }
+            AnswerFileStrip(message: message, representedFiles: representedFiles,
+                            thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
             // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
             ForEach(Array(MarkdownReader.createdThreads(message.text).enumerated()), id: \.offset) { _, thread in
                 if thread.ready {
