@@ -115,6 +115,10 @@ public final class WorkspaceModel {
     @ObservationIgnored var listing: (key: ChatKey, items: [JSONValue])?
     /// Uploads under way by their row's local id; removing the row stops its upload.
     @ObservationIgnored var uploadTasks: [String: Task<Void, Never>] = [:]
+    // A selection may still be copying from Photos when its page has disappeared.
+    var attachmentImports: [ChatKey: UUID] = [:]
+    @ObservationIgnored var importFailures: [ChatKey: String] = [:]
+    public var importingAttachments: Bool { key.flatMap { attachmentImports[$0] } != nil }
     /// 诊断测速 (开发者选项): an upload's time and what it came to.
     @ObservationIgnored public var timed: (_ label: String, _ elapsed: Duration, _ outcome: String) -> Void = { _, _, _ in }
 
@@ -222,7 +226,7 @@ public final class WorkspaceModel {
         choicesError = nil
         cards = [:]
         guard let next else { return }
-        let sameDraft = next.chat == "@new" && modes[next] == synthetic
+        let sameDraft = modes[next] == synthetic
         modes[next] = synthetic
         read = Task { [weak self] in
             guard let self else { return }
@@ -257,13 +261,16 @@ public final class WorkspaceModel {
                 }
             }
             guard g == self.generation else { return }
-            // An in-process @new draft may have acquired files or a request id
+            // Any in-process draft may have acquired files or a request id
             // during the store read. Only an interrupted launch lacks a live copy.
-            if sameDraft, let latest = self.cache[next] { stored = latest }
+            if sameDraft, let latest = self.cache[next], next.chat == "@new" || latest.has("uploads") {
+                stored = latest
+            }
             self.cache[next] = stored
             self.saved = stored
             self.newData = self.lists[next] ?? [:]
             self.ready = true
+            if let problem = self.importFailures.removeValue(forKey: next) { self.error = problem }
             self.loadAgentChoices()
         }
     }
@@ -377,7 +384,9 @@ public final class WorkspaceModel {
     public func sendExtras() throws -> JSONValue {
         guard let key else { throw ReadFailure("没有活动会话") }
         guard ready else { throw ReadFailure("附件和设置仍在恢复，请稍候") }
+        guard !importingAttachments else { throw ReadFailure("附件和设置仍在恢复，请稍候") }
         let saved = current(key)
+        guard Self.attachmentCount(saved) <= Self.attachmentLimit else { throw ReadFailure(Self.attachmentLimitMessage) }
         let uploads = saved["uploads"].array
         let pictures = uploads.filter { $0["image"].bool() }
         guard pictures.reduce(Int64(0), { $0 + $1["meta"]["original_size"].int64() }) <= 50 * 1024 * 1024 else { throw ReadFailure("图片合计不能超过50MB") }
@@ -394,7 +403,8 @@ public final class WorkspaceModel {
     /// message only (the chips show the computer's again). Its receipt now takes the status line.
     func clearSent(_ key: ChatKey, _ extras: JSONValue) {
         let saved = current(key)
-        let sent = Set(extras["attachments"].array.map { $0.string() } + extras["references"].array.map { $0["id"].string() })
+        let sent = Set((extras["attachments"].array.map { $0.string() } + extras["references"].array.map { $0["id"].string() })
+            .filter { !$0.isEmpty })
         for row in saved["uploads"].array where sent.contains(row["meta"]["id"].string()) { dropPreview(row["preview"].string()) }
         var next = saved.object
         next["uploads"] = .array(saved["uploads"].array.filter { !sent.contains($0["meta"]["id"].string()) })

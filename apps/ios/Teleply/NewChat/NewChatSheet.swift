@@ -70,7 +70,7 @@ struct NewChatSheet: View {
         workspace.key?.app == app && workspace.key?.chat == "@new" && workspace.ready && workspace.pane == "new"
     }
     private var available: Bool {
-        ready && !workspace.busy && !voice.active && !attachments.busy && model.sideChatApps.contains(app)
+        ready && !workspace.busy && !voice.active && !attachments.busy && !workspace.importingAttachments && model.sideChatApps.contains(app)
     }
     private var saved: JSONValue { ready ? workspace.saved : ["first_message": .string(model.pendingNew?.text ?? "")] }
     private var options: NewChatOptions { workspace.newOptions }
@@ -193,7 +193,7 @@ struct NewChatSheet: View {
                 .accessibilityIdentifier("new.source.\(source)")
             }
         }
-        .disabled(!ready || voice.active || folderEntry || attachments.busy)
+        .disabled(!ready || voice.active || folderEntry || attachments.busy || workspace.importingAttachments)
         .padding(.horizontal, 3)
         .padding(.vertical, 1)
         .background {

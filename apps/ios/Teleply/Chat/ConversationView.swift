@@ -382,25 +382,20 @@ struct ConversationView: View {
         let names = [rec?.title, item?.title, model.chat?.title, item.flatMap { model.row(of: $0.key)?.name }]
         let title = names.compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
         let app = [item?.app, rec?.app, model.chat?.app, model.app].compactMap { $0 }.first { !$0.isEmpty } ?? model.app
-        return HStack(spacing: 0) {
-            Button(action: showDetails) {
-                HStack(spacing: 6) {
-                    SourceMark(app: app, size: 18)
-                    Text(verbatim: title).font(.headline).lineLimit(1).truncationMode(.middle)
-                }
-                .frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text(verbatim: model.catalog.name(app) + " " + title))
-            .accessibilityHint(Text("详情"))
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("page.title")
-            Button(action: showDetails) {
+        // A single continuous target, including the gap and the disclosure arrow.
+        return Button(action: showDetails) {
+            HStack(spacing: 6) {
+                SourceMark(app: app, size: 18)
+                Text(verbatim: title).font(.headline).lineLimit(1).truncationMode(.middle)
                 Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                    .frame(width: 20, height: 44)
             }
-            .accessibilityLabel(Text("详情"))
-            .accessibilityIdentifier("page.details")
+            .frame(minHeight: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(verbatim: model.catalog.name(app) + " " + title))
+        .accessibilityHint(Text("详情"))
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("page.title")
         .frame(maxWidth: .infinity)
         .buttonStyle(.plain)
         .disabled(isNewPage(model.chat?.id))

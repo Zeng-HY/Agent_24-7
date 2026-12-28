@@ -3,17 +3,45 @@ import ImageIO
 import PhotosUI
 import QuickLook
 import SwiftUI
+import Synchronization
 import TeleplyModel
 import TeleplyState
 import UniformTypeIdentifiers
 
-/// A copy of a picked photo or file in a folder of our own, which the workspace uploads and then deletes.
-nonisolated func stageUpload(_ source: URL, name: String? = nil) throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("teleply-upload-" + UUID().uuidString)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let target = folder.appendingPathComponent(name ?? source.lastPathComponent)
-    try FileManager.default.copyItem(at: source, to: target)
-    return target
+/// Ask for the media itself, never the poster image an audio/video provider may also offer.
+/// A Live Photo retains the original still-photo behaviour.
+nonisolated private func preferredAsset(_ identifiers: [String], photos: Bool) -> UTType {
+    let types = identifiers.compactMap { UTType($0) }
+    let still = types.first { $0 != .livePhoto && $0.conforms(to: .image) }
+    if types.contains(.livePhoto), let still { return still }
+    if let media = types.first(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) || $0.conforms(to: .audio) }) {
+        return media
+    }
+    if let still { return still }
+    return photos ? .image : types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) } ?? .data
+}
+
+nonisolated private func providerName(_ suggested: String?, url: URL, type: UTType) -> String {
+    let source = url.lastPathComponent
+    let name = suggested?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let leaf = name.isEmpty ? source : name
+    let suffix = (leaf as NSString).pathExtension
+    let family: UTType?
+    if type.conforms(to: .movie) || type.conforms(to: .video) { family = .movie }
+    else if type.conforms(to: .audio) { family = .audio }
+    else if type.conforms(to: .image) { family = .image }
+    else { family = nil }
+    guard let family else { return droppedName(suggested, fileName: source) }
+    // File providers sometimes supply a UUID with no extension. The delivered representation
+    // wins when Photos has changed format; keep an original, compatible suffix otherwise.
+    let actual = [url.pathExtension, suffix].first { ext in
+        guard !ext.isEmpty, let format = UTType(filenameExtension: ext) else { return false }
+        return format.conforms(to: family) || (family == .movie && format.conforms(to: .video))
+    } ?? type.preferredFilenameExtension ?? url.pathExtension
+    guard !actual.isEmpty, suffix.lowercased() != actual.lowercased() else { return leaf }
+    let oldType = UTType(filenameExtension: suffix)
+    let replace = oldType?.conforms(to: .audiovisualContent) == true || oldType?.conforms(to: .image) == true || leaf == source
+    return (replace ? (leaf as NSString).deletingPathExtension : leaf) + "." + actual
 }
 
 /// A staged copy that goes the photo way (the list 手机文件 used before 12-15).
@@ -22,13 +50,21 @@ nonisolated func stagedIsPhoto(_ copy: URL) -> Bool {
         && ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(copy.pathExtension.lowercased())
 }
 
-/// A dragged item copied into a folder of our own (like stageUpload): the system's copy is gone once its callback returns.
-nonisolated func stageDropped(_ provider: NSItemProvider) async -> URL? {
-    let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .data) == true } ?? UTType.data.identifier
+/// The temporary provider URL expires when this callback returns. Copy file-to-file inside it.
+@MainActor private func stageProvider(_ provider: NSItemProvider, photos: Bool) async throws -> (URL, Bool) {
+    let type = preferredAsset(provider.registeredTypeIdentifiers, photos: photos)
     let suggested = provider.suggestedName
-    return await withCheckedContinuation { done in
-        _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-            done.resume(returning: url.flatMap { try? stageUpload($0, name: droppedName(suggested, fileName: $0.lastPathComponent)) })
+    let media = type.conforms(to: .movie) || type.conforms(to: .video) || type.conforms(to: .audio)
+    return try await withCheckedThrowingContinuation { done in
+        _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { @Sendable url, _ in
+            do {
+                guard let url else { throw ReadFailure("无法读取所选文件，请重新选择") }
+                let delivered = UTType(filenameExtension: url.pathExtension)
+                let isMedia = media || delivered?.conforms(to: .audiovisualContent) == true
+                let name = providerName(suggested, url: url, type: isMedia && !media ? delivered ?? type : type)
+                let copy = try AttachmentCopy.stage(url, name: name)
+                done.resume(returning: (copy, !isMedia && (photos || stagedIsPhoto(copy))))
+            } catch { done.resume(throwing: error) }
         }
     }
 }
@@ -62,28 +98,18 @@ nonisolated func shrunkForUpload(_ file: URL) -> URL {
     return output
 }
 
-/// The staged copy goes to the draft that was open when it was picked or dropped, or away. A picture first gets its
-/// preview for the tile (made away from the screen: a large photo takes a moment).
-@MainActor
-func handStaged(_ file: URL, image: Bool, model: AppModel, openedFor: ChatKey?) async {
-    let upload: URL
-    if image {
-        upload = await Task.detached { shrunkForUpload(file) }.value
-    } else {
-        upload = file
+/// Document providers may need to download a cloud item before a coordinated read.
+nonisolated private func stageDocument(_ url: URL) throws -> URL {
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    var problem: NSError?
+    let result = Mutex<Result<URL, any Error>?>(nil)
+    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &problem) { local in
+        let copy = Result { try AttachmentCopy.stage(local, name: url.lastPathComponent) }
+        result.withLock { $0 = copy }
     }
-    guard !Task.isCancelled, model.workspace.key == openedFor else {
-        try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
-        return
-    }
-    var preview: String?
-    if image { preview = await Task.detached { photoPreview(of: upload) }.value }
-    guard !Task.isCancelled, model.workspace.key == openedFor else {
-        try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
-        if let preview { try? FileManager.default.removeItem(at: WorkspaceModel.photoFolder.appendingPathComponent(preview)) }
-        return
-    }
-    model.workspace.importFile(upload, name: upload.lastPathComponent, image: image, preview: preview)
+    guard let answer = result.withLock({ $0 }) else { throw ReadFailure("无法读取所选文件，请重新选择") }
+    return try answer.get()
 }
 
 /// The menu can move between the collapsed bar and the editor. Only the presenter owns a picker.
@@ -95,6 +121,7 @@ final class AttachmentSession {
         let key: ChatKey
         let source: Source
         let limit: Int
+        let videosOnly: Bool
     }
     struct MenuTarget {
         let key: ChatKey
@@ -109,11 +136,16 @@ final class AttachmentSession {
 
     func open(_ source: Source, for key: ChatKey?, model: AppModel) {
         let workspace = model.workspace
-        guard shown == nil, importing == nil, let key, key == workspace.key, workspace.ready else { return }
+        guard shown == nil, importing == nil, let key, model.canAttachFiles(to: key),
+              !workspace.importingAttachments else { return }
         menu = nil
         let cap = model.isGeneric(key.app) ? model.catalog.info(key.app).params.maxImages : 5
         let left = cap - workspace.saved["uploads"].array.filter { $0["image"].bool() }.count
-        if source != .files, left <= 0 {
+        guard workspace.remainingAttachments > 0 else {
+            workspace.error = WorkspaceModel.attachmentLimitMessage
+            return
+        }
+        if source == .camera, left <= 0 {
             workspace.error = LF("最多%lld张图片", cap)
             return
         }
@@ -128,44 +160,77 @@ final class AttachmentSession {
                 return
             }
         }
-        shown = Batch(key: key, source: source, limit: left)
+        shown = Batch(key: key, source: source, limit: workspace.remainingAttachments, videosOnly: left <= 0)
     }
 
     func cancel() {
         menu = nil
         shown = nil
-        work?.cancel()
+        // A dismissed picker contributes no files. An accepted batch already belongs to the
+        // original workspace and may finish after the user changes conversation.
         work = nil
         importing = nil
     }
 
     enum Pick {
-        case photo(NSItemProvider), file(URL), shot(UIImage)
+        case photo(NSItemProvider), file(URL), shot(UIImage), dropped(NSItemProvider)
 
-        func copy() async -> URL? {
+        @MainActor func copy() async throws -> AttachmentCopy {
+            let source: URL
+            let image: Bool
             switch self {
             case .photo(let provider):
-                let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
-                return await withCheckedContinuation { done in
-                    _ = provider.loadFileRepresentation(forTypeIdentifier: type ?? UTType.image.identifier) { url, _ in
-                        done.resume(returning: url.flatMap { try? stageUpload($0) })
-                    }
-                }
+                (source, image) = try await stageProvider(provider, photos: true)
+            case .dropped(let provider):
+                (source, image) = try await stageProvider(provider, photos: false)
             case .file(let url):
-                return await Task.detached {
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    return try? stageUpload(url)
-                }.value
-            case .shot(let image):
-                guard let data = image.jpegData(compressionQuality: 0.9) else { return nil }
+                source = try await Task.detached(priority: .userInitiated) { try stageDocument(url) }.value
+                image = stagedIsPhoto(source)
+            case .shot(let photo):
+                guard let data = photo.jpegData(compressionQuality: 0.9) else { throw ReadFailure("无法读取所选文件，请重新选择") }
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent("teleply-upload-" + UUID().uuidString)
-                let file = folder.appendingPathComponent("拍照-\(Int(Date().timeIntervalSince1970)).jpg")
+                source = folder.appendingPathComponent("拍照-\(Int(Date().timeIntervalSince1970)).jpg")
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    try data.write(to: file)
-                    return file
-                } catch { return nil }
+                    try data.write(to: source)
+                } catch {
+                    AttachmentCopy.discard(source)
+                    throw ReadFailure("无法读取所选文件，请重新选择")
+                }
+                image = true
+            }
+            guard image else { return AttachmentCopy(file: source, image: false) }
+            return await Task.detached(priority: .userInitiated) {
+                let upload = shrunkForUpload(source)
+                return AttachmentCopy(file: upload, image: true, preview: AttachmentCopy.photoPreview(of: upload))
+            }.value
+        }
+    }
+
+    /// Reserve the whole selection synchronously before the first async provider read, so a
+    /// send cannot slip between two picks. Transfer in picker order even when iCloud is slow.
+    static func importPicks(_ picks: [Pick], for key: ChatKey, model: AppModel,
+                            finished: @escaping @MainActor () -> Void = {}) -> Task<Void, Never>? {
+        let batch: AttachmentBatch
+        do {
+            batch = try model.beginAttachmentImport(for: key, count: picks.count)
+        } catch {
+            if model.workspace.key == key { model.workspace.error = describe(error) }
+            finished()
+            return nil
+        }
+        return Task { @MainActor in
+            defer { finished() }
+            var files = [AttachmentCopy]()
+            do {
+                for pick in picks {
+                    try Task.checkCancellation()
+                    files.append(try await pick.copy())
+                }
+                try model.finishAttachmentImport(files, for: batch)
+            } catch {
+                model.workspace.discardCopies(files)
+                model.workspace.abandonImport(batch, error: describe(error))
             }
         }
     }
@@ -175,21 +240,10 @@ final class AttachmentSession {
         shown = nil
         guard !picks.isEmpty, model.workspace.key == batch.key else { return }
         importing = batch.id
-        work = Task {
-            defer {
-                if importing == batch.id { importing = nil; work = nil }
-            }
-            var problem: String?
-            for pick in picks {
-                guard !Task.isCancelled, model.workspace.key == batch.key else { return }
-                guard let file = await pick.copy() else {
-                    problem = batch.source == .files ? "无法读取所选文件，请重新选择" : "这张照片没读出来，请换一张或从手机文件里选"
-                    continue
-                }
-                await handStaged(file, image: batch.source != .files || stagedIsPhoto(file), model: model, openedFor: batch.key)
-                if let error = model.workspace.error { problem = error }
-            }
-            if !Task.isCancelled, model.workspace.key == batch.key, let problem { model.workspace.error = problem }
+        work = Self.importPicks(picks, for: batch.key, model: model) { [weak self] in
+            guard let self, self.importing == batch.id else { return }
+            self.importing = nil
+            self.work = nil
         }
     }
 }
@@ -197,12 +251,13 @@ final class AttachmentSession {
 /// A single callback delivers the final ordered selection, including an empty selection on cancel.
 private struct PhotoSelection: UIViewControllerRepresentable {
     let limit: Int
+    let videosOnly: Bool
     let finish: ([PHPickerResult]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var options = PHPickerConfiguration()
-        options.filter = .images
+        options.filter = videosOnly ? .videos : .any(of: [.images, .videos])
         options.selectionLimit = limit
         options.selection = .ordered
         options.preferredAssetRepresentationMode = .current
@@ -237,7 +292,7 @@ struct AttachmentPresenter: ViewModifier {
             })) { request in
                 switch request.source {
                 case .photos:
-                    PhotoSelection(limit: request.limit) { results in
+                    PhotoSelection(limit: request.limit, videosOnly: request.videosOnly) { results in
                         session.finish(request, results.map { .photo($0.itemProvider) }, model: model)
                     }.ignoresSafeArea()
                 case .camera:
@@ -257,11 +312,14 @@ struct AttachmentPresenter: ViewModifier {
     @ViewBuilder private func options(_ target: AttachmentSession.MenuTarget) -> some View {
         let key = target.key, app = target.app
         let workspace = model.workspace
+        let enabled = model.canAttachFiles(to: key) && !workspace.importingAttachments
         if (model.isGeneric(app) && target.onNew) || model.offersAttachments(app) {
-            Button("拍照", systemImage: "camera") { session.open(.camera, for: key, model: model) }
-            Button("手机照片", systemImage: "photo.on.rectangle") { session.open(.photos, for: key, model: model) }
+            Button("拍照", systemImage: "camera") { session.open(.camera, for: key, model: model) }.disabled(!enabled)
+            Button("照片和视频", systemImage: "photo.on.rectangle") { session.open(.photos, for: key, model: model) }
+                .disabled(!enabled).accessibilityIdentifier("手机照片")
         }
         Button("手机文件", systemImage: "doc") { session.open(.files, for: key, model: model) }
+            .disabled(!enabled).accessibilityHint(Text("可选择录音、视频和其他文件"))
         Button("从电脑选择文件", systemImage: "desktopcomputer") { if workspace.key == key { workspace.openPicker("remote") } }
         Button("引用对话", systemImage: "bubble.left.and.bubble.right") { if workspace.key == key { workspace.openPicker("chat") } }
         if model.allowsSkills(app) {
@@ -274,7 +332,7 @@ private struct FileSelection: UIViewControllerRepresentable {
     let finish: ([URL]) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item])
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
         picker.allowsMultipleSelection = true
         picker.delegate = context.coordinator
         return picker
@@ -321,7 +379,7 @@ struct AttachButton: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(!enabled || session.busy)
+            .disabled(!enabled || session.busy || workspace.importingAttachments)
             .accessibilityLabel(Text("添加附件或引用"))
         }
     }
@@ -378,6 +436,9 @@ struct AttachmentTiles: View {
     var body: some View {
         let uploads = saved["uploads"].array
         let references = saved["references"].array
+        if workspace.importingAttachments {
+            ProgressView().controlSize(.small).frame(minHeight: 44).accessibilityLabel(Text("上传中"))
+        }
         if !uploads.isEmpty || !references.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 if let warning = deepSeekImageWarning(uploads: uploads) {
@@ -512,7 +573,7 @@ private struct Tile: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.muted)
-                    .frame(width: 32, height: 36)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -525,27 +586,12 @@ private struct Tile: View {
         .accessibilityLabel(Text(status.map { LF("%@，%@", name, L($0)) } ?? name))
         // Drawn small from the preview, away from the screen.
         .task(id: preview) {
+            thumbnail = nil
             guard let preview else { return }
-            thumbnail = await UIImage(contentsOfFile: preview.path)?.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
+            let image = await UIImage(contentsOfFile: preview.path)?.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
+            if !Task.isCancelled { thumbnail = image }
         }
     }
-}
-
-/// A picture's preview for its tile and Quick Look: at most 1600 px, written to WorkspaceModel.photoFolder. Its file
-/// name, or nil when the picture cannot be read (the tile then shows its icon).
-nonisolated func photoPreview(of file: URL) -> String? {
-    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                    kCGImageSourceThumbnailMaxPixelSize: 1600]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-    let folder = WorkspaceModel.photoFolder
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let name = UUID().uuidString + ".jpg"
-    guard let target = CGImageDestinationCreateWithURL(folder.appendingPathComponent(name) as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-        return nil
-    }
-    CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-    return CGImageDestinationFinalize(target) ? name : nil
 }
 
 /// The one page a picker pushes: the computer file the workspace holds.
@@ -773,7 +819,8 @@ struct AttachmentDrop: ViewModifier {
     /// Only where ＋ offers 手机文件 and the workspace holds this view's draft: an open conversation's, or the new
     /// conversation's (a new assistant's only with new_attachments, as its ＋ shows).
     private var allowed: Bool {
-        guard model.workspace.ready, let key = model.workspace.key, key.app == app else { return false }
+        guard let key = model.workspace.key, key.app == app, model.canAttachFiles(to: key),
+              !model.workspace.importingAttachments else { return false }
         if onNew {
             return key.chat == "@new" && model.workspace.pane == "new"
                 && !(model.isGeneric(app) && !model.catalog.caps(app).newAttachments)
@@ -791,9 +838,8 @@ struct AttachmentDrop: ViewModifier {
                                          hasNonTextData: types.contains { $0.conforms(to: .data) && !$0.conforms(to: .text) && !$0.conforms(to: .url) })
                 }
                 guard !files.isEmpty, allowed else { return false }
-                let openedFor = model.workspace.key
-                Task { await importDropped(files, openedFor: openedFor) }
-                return true
+                guard let key = model.workspace.key else { return false }
+                return AttachmentSession.importPicks(files.map { .dropped($0) }, for: key, model: model) != nil
             }
             .overlay {
                 if targeted && allowed {
@@ -807,18 +853,6 @@ struct AttachmentDrop: ViewModifier {
             }
     }
 
-    private func importDropped(_ providers: [NSItemProvider], openedFor: ChatKey?) async {
-        if providers.count > dropMost {
-            model.workspace.error = LF("一次最多拖入 %lld 个文件，另外 %lld 个没加", dropMost, providers.count - dropMost)
-        }
-        for provider in providers.prefix(dropMost) {
-            guard let copy = await stageDropped(provider) else {
-                model.workspace.error = L("无法读取拖入的文件，请从「手机文件」里选")
-                continue
-            }
-            await handStaged(copy, image: stagedIsPhoto(copy), model: model, openedFor: openedFor)
-        }
-    }
 }
 
 extension View {

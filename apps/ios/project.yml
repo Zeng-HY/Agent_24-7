@@ -50,12 +50,15 @@ targets:
       - package: TeleplyCore
         product: TeleplyIsland
       - target: TeleplyIslandWidget
+      - target: TeleplyShare
     # 遥应通知 through Apple's push service. Every build that reaches a phone is signed with the App Store profile
     # (TestFlight), whose push environment is production; that profile needs Push Notifications on the App ID.
     entitlements:
       path: Teleply/Resources/Teleply.entitlements
       properties:
         aps-environment: production
+        com.apple.security.application-groups:
+          - group.com.pocketagentdesk.teleply.media
         com.apple.developer.associated-domains:
           - webcredentials:app.pocketagentdesk.com
           - webcredentials:global.pocketagentdesk.com
@@ -93,6 +96,29 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: TeleplyIslandWidget/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+  TeleplyShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TeleplyShare
+      - path: Teleply/Incoming/MediaInbox.swift
+    entitlements:
+      path: TeleplyShare/TeleplyShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.pocketagentdesk.teleply.media
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply.share
+        PRODUCT_NAME: TeleplyShare
+        INFOPLIST_FILE: TeleplyShare/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         APPLICATION_EXTENSION_API_ONLY: YES

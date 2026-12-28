@@ -109,9 +109,12 @@ struct InputArea: View {
     private func pageInput(_ chat: ChatModel, _ stage: HoldStage) -> some View {
         let app: String = chat.key?.app ?? model.app
         let speaks: Bool = pageBarSpeaks(model, stage, beside: homeBeside)
-        let card: Bool = (typing.wrappedValue && (!speaks || voice.active))
-            || isNewPage(model.chat?.id) || !model.offersSend(app)
         let saved: JSONValue = model.workspace.saved
+        // Reopening a draft must reveal its files even when there is no text and no keyboard.
+        let attached = model.workspace.key == chat.key && model.workspace.ready &&
+            (model.workspace.importingAttachments || !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty)
+        let card: Bool = ((typing.wrappedValue || attached) && (!speaks || voice.active))
+            || isNewPage(model.chat?.id) || !model.offersSend(app)
         let files = PageAttachments(key: model.workspace.key, ready: model.workspace.ready,
                                     uploads: saved["uploads"].array.count, references: saved["references"].array.count)
         return ZStack(alignment: .bottom) {
@@ -410,7 +413,10 @@ struct ComposerCard: View {
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv). A computer
         // with a record of the conversation takes words at any time.
         let reachable = model.offersSend(app) && (chat.control.available || rec != nil || sendsWhileAway(app))
-        let canSend = attachments?.busy != true && chat.ready && reachable && !chat.submitting && (!words.isEmpty || extras) && words.count <= 20_000
+        let filesReady = model.workspace.ready && model.workspace.key == chat.key && !model.workspace.importingAttachments
+            && saved["uploads"].array.allSatisfy { $0["status"].string() == "ready" }
+        let canSend = filesReady && attachments?.busy != true && chat.ready && reachable && !chat.submitting
+            && (!words.isEmpty || extras) && words.count <= 20_000
         // A new conversation's page: words only, sent once the conversation exists; no files or chips yet.
         let newPage = isNewPage(chat.key?.chat)
         let codexPlanHint = !newPage && app == "codex" && chat.hint.isEmpty && model.codexMobileActions.activeMode == .plan

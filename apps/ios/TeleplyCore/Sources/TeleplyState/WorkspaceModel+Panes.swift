@@ -709,6 +709,10 @@ extension WorkspaceModel {
         let saved = current(key)
         let references = saved["references"].array
         guard !references.contains(where: { $0["id"].string() == reference["id"].string() && $0["kind"].string() == reference["kind"].string() }) else { return }
+        if ["file", "folder"].contains(reference["kind"].string()), Self.attachmentCount(saved) >= Self.attachmentLimit {
+            error = Self.attachmentLimitMessage
+            return
+        }
         var next = saved.object
         next["references"] = .array(references + [reference])
         keep(key, .object(next))

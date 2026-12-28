@@ -98,7 +98,8 @@ final class DeskTour: XCTestCase {
         w.settle()
         w.snap("gilt-reading")
         XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 4))
-        w.tap("page.details")
+        guard let heading = w.ready("page.title") else { return }
+        heading.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         _ = w.ready("page.details.open")
         w.drag(from: w.at(0.25, 0.75), dx: w.app.frame.width * 0.6)
         XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 4))
@@ -113,7 +114,7 @@ final class DeskTour: XCTestCase {
 
     @MainActor func testGiltProgressFollowsTheFold() {
         let w = launch(unhurried: true, failFast: true)
-        w.tapElement(w.capsule("客户表"), "customer list")
+        w.tap("home.thing.codex:cust")
         _ = w.ready("page.stop")
         let progress = w.element("page.progress")
         XCTAssertTrue(progress.waitForExistence(timeout: 8))
@@ -152,8 +153,11 @@ final class DeskTour: XCTestCase {
         w.settle()
         XCTAssertTrue(source.waitForNonExistence(timeout: 5))
         w.tap("home.thing.obj:paper")
-        guard let bar = w.ready("page.bar.text") else { return }
-        XCTAssertTrue(bar.wait(for: \.label, toEqual: draft, timeout: 5))
+        _ = w.ready("page.new")
+        let restored = w.app.descendants(matching: .any).matching(
+            NSPredicate(format: "value == %@ OR label == %@", draft, draft)).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 8))
+        w.snap("gilt-draft-restored")
     }
 
     @MainActor func testHome() {

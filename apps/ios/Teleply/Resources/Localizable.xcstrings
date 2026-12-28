@@ -1,6 +1,86 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "无法读取附件，请从文件重新选择。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read this attachment. Please select it in Files."
+          }
+        }
+      }
+    },
+    "照片和视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos and Videos"
+          }
+        }
+      }
+    },
+    "可选择录音、视频和其他文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose recordings, videos or other files."
+          }
+        }
+      }
+    },
+    "单个文件不能超过 64 MB": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each file must be 64 MB or smaller."
+          }
+        }
+      }
+    },
+    "无法读取音频或视频，请从文件重新选择。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the recording or video. Pick it again in Files."
+          }
+        }
+      }
+    },
+    "选择对话或新建": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose or start a conversation"
+          }
+        }
+      }
+    },
+    "添加到草稿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to draft"
+          }
+        }
+      }
+    },
+    "移除待添加的附件？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove pending attachments?"
+          }
+        }
+      }
+    },
     "助手顺序": {
       "localizations": {
         "en": {

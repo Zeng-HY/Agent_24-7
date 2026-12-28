@@ -2,6 +2,10 @@ import XCTest
 
 /// Run against the sample computer. Never send the draft to a connected assistant.
 final class GiltPhotoTests: XCTestCase {
+    @MainActor private func photoMenu(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "手机照片", ["手机照片", "照片和视频"])).firstMatch
+    }
+
     @MainActor private func emptyEditor() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -34,10 +38,14 @@ final class GiltPhotoTests: XCTestCase {
             XCTAssertTrue(element.waitForExistence(timeout: 12))
             element.tap()
         }
-        for _ in 0..<2 {
+        for i in 0..<2 {
             tap(button("添加附件或引用"))
+            if i == 0 {
+                Thread.sleep(forTimeInterval: 0.6)
+                captureForInbox()
+            }
             Thread.sleep(forTimeInterval: 0.8)
-            tap(button("手机照片"))
+            tap(photoMenu(app))
             let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
             XCTAssertTrue(cancel.waitForExistence(timeout: 8))
             Thread.sleep(forTimeInterval: 10)
@@ -57,12 +65,20 @@ final class GiltPhotoTests: XCTestCase {
         catch { XCTFail("Could not save simulator evidence: \(error)") }
     }
 
+    @MainActor private func captureForInbox() {
+        let env = ProcessInfo.processInfo.environment
+        guard env["GILT_SAMPLE_PHOTOS"] == "1", let dir = env["SHOTS_DIR"], !dir.isEmpty else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("desk-gilt-media-light.png")
+        do { try XCUIScreen.main.screenshot().pngRepresentation.write(to: url) }
+        catch { XCTFail("Could not save the attachment menu") }
+    }
+
     @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws {
         // Only the CI simulator is seeded. No access to anyone's own Photo Library.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
         let app = emptyEditor()
         app.buttons["添加附件或引用"].firstMatch.tap()
-        let photos = app.buttons["手机照片"].firstMatch
+        let photos = photoMenu(app)
         XCTAssertTrue(photos.waitForExistence(timeout: 6))
         photos.tap()
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
