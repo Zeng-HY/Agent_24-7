@@ -10,7 +10,9 @@ concurrency:
 jobs:
   iphone:
     name: Compile iOS and run simulator checks
-    runs-on: macos-26
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 53
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -28,7 +30,7 @@ jobs:
           TELEPLY_CI_MEDIA: "1"
           SHOT_ONLY: "DeskTour/testGiltFlow DeskTour/testGiltInboxRequiresADestination DeskTour/testGiltProgressFollowsTheFold DeskTour/testGiltNewLeavesDraftWithOriginalChat DeskTour/testGiltNavigationAndSourceFilter GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen GiltPhotoTests/testOrderedMultiSelectionStaysPresentedUntilAdd DeskTour/testHomeDark"
         run: |
-          export SHOT_RUNTIMES="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next((i["identifier"].split(".")[-1] for i in reversed(json.load(sys.stdin)["runtimes"]) if i["isAvailable"] and "iOS-26-" in i["identifier"]), "iOS-26-5"))')"
+          export SHOT_RUNTIMES="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next((i["identifier"].split(".")[-1] for i in reversed(json.load(sys.stdin)["runtimes"]) if i["isAvailable"] and "iOS-26-" in i["identifier"]), "iOS-26-2"))')"
           bash .github/walk.sh
       - uses: actions/upload-artifact@v4
         if: always()
