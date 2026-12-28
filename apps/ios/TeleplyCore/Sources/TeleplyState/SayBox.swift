@@ -123,6 +123,12 @@ public final class SayBox {
         return true
     }
 
+    /// 不发: the unsent words for this recipient go. What an edited lost receipt covered stands there again.
+    public func drop(_ address: Address) {
+        guard let draft = drafts[address] else { return }
+        drafts[address] = draft.covered.isEmpty ? nil : Draft(text: draft.covered)
+    }
+
     /// Save the actual wire payload before the first create, while the parent still has its original answer.
     func rememberHand(_ body: JSONValue, for id: String) {
         if words?.id == id { words?.handBody = body }

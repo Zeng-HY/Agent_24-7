@@ -357,6 +357,7 @@ struct AttachButton: View {
     let enabled: Bool
     var onNew = false
     var onBlack = false
+    var lead: CGFloat? = nil
     @Environment(AttachmentSession.self) private var shared: AttachmentSession?
     @State private var local = AttachmentSession()
 
@@ -380,7 +381,8 @@ struct AttachButton: View {
                 Image(systemName: "plus")
                     .scaledFont(19, .medium)
                     .foregroundStyle(onBlack ? Color.primary : Palette.muted)
-                    .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44)
+                    .padding(.leading, lead ?? 0)
+                    .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44, alignment: lead == nil ? .center : .leading)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

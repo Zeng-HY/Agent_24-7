@@ -38,7 +38,7 @@ struct PageBar<Plus: View>: View {
             if let words = model.sayBox.words, barPlace(model, stage, beside: beside, about: words.target) == .page {
                 BarSay(model: model, words: words)
             } else if let other = stage.other {
-                TypeBox(model: model, text: $otherText, aim: $otherAim, find: false, send: { target, text in
+                TypeBox(model: model, text: $otherText, aim: $otherAim, send: { target, text in
                     model.sayBox.propose(target, text, open: false, wait: false)
                     return true
                 }, close: { clearOther() })
@@ -54,6 +54,7 @@ struct PageBar<Plus: View>: View {
         .animation(still ? nil : Look.grow, value: stage.holding == "bar|page")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("page.bar")
+        .onChange(of: pending?.id, initial: true) { takeOther() }
         .onChange(of: model.openItem?.key) {
             leaveOther()
         }
@@ -68,6 +69,16 @@ struct PageBar<Plus: View>: View {
             stage.dictating = false
             leaveOther()
         }
+    }
+
+    /// Words for somebody else than this conversation: the bar is a text box for them until they are sent or dropped.
+    private func takeOther() {
+        guard let typed = pending else { return }
+        leaveOther()
+        stage.other = typed
+        otherText = typed.text
+        otherAim = typed.target
+        stage.typed = nil
     }
 
     // A single navigation can change both keys and remove the bar. Only the first callback still has the draft.

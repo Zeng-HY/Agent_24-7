@@ -29,6 +29,10 @@ enum RecentFolders {
 /// An asynchronous source list must not rebind a draft while a system picker is open.
 struct NewChatSheet: View {
     let model: AppModel
+    @Environment(Chrome.self) private var chrome
+    @State private var choosing = false
+    @State private var speaking = false
+    @State private var entering: NewEntry?
     @State private var attachments = AttachmentSession()
     @State private var voice = VoiceInput()
     @State private var searching = false
@@ -97,7 +101,7 @@ struct NewChatSheet: View {
                         notices
                         if !folderEntry {
                             projects
-                            NewModelControl(workspace: workspace)
+                            NewModelControl(workspace: workspace, showing: $choosing)
                         }
                     }
                     .disabled(workspace.busy || confirming != nil)
@@ -130,7 +134,13 @@ struct NewChatSheet: View {
         .interactiveDismissDisabled(workspace.busy || attachments.busy)
         .onChange(of: workspace.key) { confirming = nil; folderEntry = false }
         .onChange(of: workspace.newData) { confirming = nil }
-        .onDisappear { confirming = nil }
+        .onChange(of: ready ? chrome.newEntry : nil, initial: true) { _, entry in
+            guard let entry else { return }
+            chrome.newEntry = nil
+            entering = entry
+        }
+        .task(id: entering) { await enter() }
+        .onDisappear { confirming = nil; chrome.newEntry = nil }
         .onChange(of: typing) { if typing { confirming = nil } }
         .task(id: confirming) {
             guard confirming != nil else { return }
@@ -146,6 +156,35 @@ struct NewChatSheet: View {
         )) {
             if let owner = workspace.newPlan.reviewing { NewPlanSheet(model: model, owner: owner) }
         }
+    }
+
+    private func enter() async {
+        guard let entry = entering, !Task.isCancelled else { return }
+        do {
+            switch entry {
+            case .write:
+                typing = true
+                // The sheet may still be moving when the field first asks for focus.
+                try await Task.sleep(for: .milliseconds(400))
+                if !typing && ready { typing = true }
+            case .speak:
+                speaking = true
+                try await Task.sleep(for: .seconds(3))
+                if speaking {
+                    speaking = false
+                    typing = true
+                }
+            case .choose:
+                try await Task.sleep(for: .milliseconds(550))
+                if ready && workspace.newPick.choosable { choosing = true }
+            case .add:
+                try await Task.sleep(for: .milliseconds(550))
+                if available, !attachments.busy, let key = workspace.key {
+                    attachments.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: true)
+                }
+            }
+        } catch { return }
+        entering = nil
     }
 
     @ViewBuilder private var cancelSurface: some View {
@@ -204,6 +243,7 @@ struct NewChatSheet: View {
 
     private var message: some View {
         let key = workspace.key
+        let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
         let draft = Binding(get: { text }, set: { if ready && workspace.key == key { workspace.edit("first_message", .string($0)) } })
         return VStack(alignment: .leading, spacing: 4) {
             TextField("", text: draft, prompt: Text("想做什么？"), axis: .vertical)
@@ -214,12 +254,16 @@ struct NewChatSheet: View {
                 .focused($typing)
                 .disabled(!ready || voice.active)
                 .accessibilityLabel(Text("首条消息"))
+                .frame(maxWidth: .infinity, minHeight: folderEntry ? 48 : attached ? 0 : 92, alignment: .topLeading)
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
             if ready {
                 AttachmentTiles(workspace: workspace, saved: saved)
                 if let key {
-                    DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder) {
+                    DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder, currentKey: {
                         guard workspace.key == key, workspace.pane == "new", workspace.ready, !workspace.busy else { return nil }
                         return key
+                    }, speak: $speaking, lead: -15.5) { mic in
+                        AnyView(AttachButton(model: model, app: app, enabled: available, onNew: true, lead: mic ? 2.5 : nil))
                     }
                 }
             }
@@ -252,7 +296,7 @@ struct NewChatSheet: View {
                 Label(L(note), systemImage: "arrow.clockwise")
             }.font(.footnote).foregroundStyle(.secondary)
         }
-        if ready, let issue = options.issue {
+        if ready, !workspace.newOptionsPending, let issue = options.issue {
             Button { workspace.resetNewChoices() } label: {
                 Label(issue + " · " + Labels.pick("重置首发设置", english: "Reset choices"), systemImage: "arrow.uturn.backward")
             }.font(.footnote).foregroundStyle(.red)
@@ -261,7 +305,7 @@ struct NewChatSheet: View {
 
     private var projects: some View {
         let folders = RecentFolders.ordered(app, workspace.newData["folders"]["items"].array)
-        return HStack(spacing: 4) {
+        return HStack(spacing: 2.5) {
             Button { searching = true } label: {
                 Image(systemName: "folder").frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -303,6 +347,7 @@ struct NewChatSheet: View {
                 .accessibilityIdentifier("new.folder")
             }
         }
+        .padding(.leading, -11.5)
         .foregroundStyle(.secondary)
         .buttonStyle(.plain)
         .disabled(!available)
@@ -316,7 +361,7 @@ struct NewChatSheet: View {
         Button(action: action) {
             Text(label).font(.body.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .lineLimit(1).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                .lineLimit(1).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
         .accessibilityValue(Text(path.hasPrefix("@") ? "" : path))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -363,8 +408,6 @@ struct NewChatSheet: View {
         ZStack {
             HStack(spacing: 8) {
                 HStack(spacing: 1) {
-                    AttachButton(model: model, app: app, enabled: available, onNew: true)
-                        .frame(minWidth: 44, minHeight: 44)
                     if options.mode != "goal" {
                         if options.offers("plan") { modeButton("plan", "checklist", Labels.pick("先出计划", english: "Plan first")) }
                         if options.offers("managed") { modeButton("managed", "desktopcomputer", Labels.pick("电脑后台", english: "Run in background")) }

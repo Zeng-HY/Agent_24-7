@@ -163,14 +163,13 @@ import TeleplyState
 struct BarFind: View {
     let model: AppModel
     let text: String
-    let searchOnly: Bool
     let clear: () -> Void
     @State private var finder = Finder()
     @Environment(HomeState.self) private var page: HomeState?
 
     var body: some View {
         let key = Finder.Request(scope: model.scope, device: model.device?.id,
-                                 text: text.trimmingCharacters(in: .whitespacesAndNewlines), searchOnly: searchOnly)
+                                 text: text.trimmingCharacters(in: .whitespacesAndNewlines), searchOnly: false)
         let version = Finder.Version(model)
         let filtered = finder.matches.filter { match in
             guard let page, page.filter.on else { return true }

@@ -214,6 +214,30 @@ struct HomeFlowTests {
         #expect(saved.count == 1 && saved.first?.request == lost.id)
     }
 
+    @Test func droppedEditUncoversTheEarlierDraft() async throws {
+        let model = try model()
+        let box = model.sayBox
+        let target = SayTarget.chat(item, quote: "quote")
+        let address = try #require(box.address(target))
+        box[address] = "other unsent words"
+        computer.answers { route, _ in
+            if route.hasSuffix("/codex/send") { throw DeskComputer.Cut() }
+            return DeskComputer.yes()
+        }
+        box.propose(target, "once", open: false, wait: false)
+        #expect(await soon { box.words?.uncertain == true })
+        let lost = try #require(box.words)
+        #expect(box.edit(lost))
+        #expect(box[address] == "once")
+        box[address] = "changed"
+        box.drop(address)
+        #expect(box[address] == "other unsent words")
+        #expect(!box.needsConfirmation(address))
+        box.drop(address)
+        #expect(box[address].isEmpty)
+        #expect(bodies("codex/send").count == 1)
+    }
+
     @Test func editedOriginalReplaysIntentAndTimestampWhenReceiptIsUnavailable() async throws {
         let model = try model()
         let box = model.sayBox
