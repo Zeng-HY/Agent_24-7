@@ -399,7 +399,14 @@ assert len(targets)==2 and not list(shared.glob('*.partial')), 'two completed ba
 batches=[sorted(p.glob('[0-9][0-9]/*')) for p in targets]
 single,multi=sorted(batches,key=len)
 assert len(single)==1 and len(multi)==2
-for source,received in zip(sources,single+multi):
+# UIKit may group the PDF and audio providers differently from the source app.
+# Check the membership of each batch and the exact bytes of every named file.
+assert [p.name for p in single]==[sources[0].name]
+assert sorted(p.name for p in multi)==sorted(p.name for p in sources[1:])
+received_by_name={p.name:p for p in single+multi}
+assert len(received_by_name)==3
+for source in sources:
+    received=received_by_name[source.name]
     assert source.suffix==received.suffix, (source.name, received.name)
     assert hashlib.sha256(source.read_bytes()).digest()==hashlib.sha256(received.read_bytes()).digest()
     print('Verified',source.name,received.name,received.stat().st_size,'bytes')
