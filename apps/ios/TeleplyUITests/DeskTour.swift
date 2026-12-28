@@ -52,6 +52,9 @@ final class DeskTour: XCTestCase {
         _ = w.ready("home.new")
         w.tap("home.new")
         _ = w.ready("new.source.codex")
+        w.tap("new.source.codex")
+        _ = w.ready("new.effort")
+        w.tap("new.fast")
         w.snap("gilt-new")
     }
 

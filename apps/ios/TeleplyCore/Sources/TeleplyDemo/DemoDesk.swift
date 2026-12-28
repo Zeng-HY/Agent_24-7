@@ -447,9 +447,21 @@ private extension ComputerState {
         case "/api/chat/projects": result = projects()
         case "/api/chat/folders": result = ["items": .array(folders)]
         case "/api/chat/new/options", "/api/agents/antigravity/options":
-            let models: [JSONValue] = story.choices(app)["model"]["options"].array.map { ["id": $0["value"], "label": $0["label"]] }
+            // Keep simulator tests on the same capability and receipt contract as a connected computer.
+            let native = route == "/api/chat/new/options"
+            let desktop = native && (app == "codex" || app == "claude")
+            let advanced = desktop && app == "codex"
+            let levels = advanced ? ["low", "medium", "high", "xhigh", "max", "ultra"] : ["low", "medium", "high"]
+            let models: [JSONValue] = story.choices(app)["model"]["options"].array.map { row in
+                ["id": row["value"], "label": row["label"], "supports_fast": .bool(advanced),
+                 "default_effort": "high", "efforts": .array(levels.map { ["id": .string($0), "label": .string($0)] })]
+            }
             let groups: [JSONValue] = folders.map { ["id": $0["path"], "name": $0["name"], "folders": [$0["path"]]] }
-            result = ["models": .array(route == "/api/chat/new/options" ? models : []), "projects": .array(groups),
+            result = ["models": .array(native ? models : []), "projects": .array(groups),
+                      "default_model_id": native ? models.first?["id"] ?? "" : "",
+                      "teleply_new": ["create_folder": .bool(desktop), "parent_label": "Demo Projects",
+                                      "plan": .bool(desktop), "managed": .bool(advanced),
+                                      "goal": .bool(advanced), "fast": .bool(advanced)],
                       "default_project": groups.first?["id"] ?? ""]
         case "/api/console/layout":
             let keys = pins.compactMap { pin in listed.first { $0.row == pin && $0.parent.isEmpty }?.key }
@@ -685,12 +697,17 @@ private extension ComputerState {
         let words = String(DeskWords.oneLine(text).prefix(12))
         let title = words.isEmpty ? story.word("新的一件", "Something new") : words
         let path = body["folder"].string().replacingOccurrences(of: "\\", with: "/")
-        let folder = body["projectless"].bool() ? "" : String(path.split(separator: "/").last ?? "")
+        let name = body["new_folder"].string()
+        let folder = name.isEmpty ? (body["projectless"].bool() ? "" : String(path.split(separator: "/").last ?? "")) : name
         var chat = DemoDeskChat(id: id, app: app, name: original?.name ?? title, matter: side ? title : "",
                                 folder: original?.folder ?? folder, at: now)
         chat.parent = original?.key ?? ""
         chat.row = original?.row ?? "one:" + chat.key
         chat.picks = story.defaults(app)
+        for key in ["model", "effort", "speed"] {
+            let value = body["settings"][key].string()
+            if !value.isEmpty { chat.picks[key] = ["value": .string(value), "label": .string(value)] }
+        }
         let quote = side ? quoted(body["quote"].string(), limit: 4_000) : ""
         chat.append("user", quote + text, now, rid: rid)
         chat.begin(story.next(id), at: now, rid: rid)
@@ -700,6 +717,8 @@ private extension ComputerState {
         fields["ok"] = true
         fields["request_id"] = .string(rid)
         fields["state"] = "accepted"
+        if body["settings"].isObject { fields["settings"] = body["settings"] }
+        if !name.isEmpty { fields["folder"] = .string(name) }
         if !rid.isEmpty { created[rid] = .object(fields) }
         if side { return DemoTransport.json(.object(fields)) }
         return DemoTransport.json(["request_id": .string(rid), "state": "creating"])

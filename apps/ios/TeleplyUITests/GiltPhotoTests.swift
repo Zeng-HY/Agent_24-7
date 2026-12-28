@@ -49,6 +49,14 @@ final class GiltPhotoTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor private func snapshot(_ name: String) {
+        let env = ProcessInfo.processInfo.environment
+        guard env["GILT_SAMPLE_PHOTOS"] == "1", let dir = env["SHOTS_DIR"], !dir.isEmpty else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("desk-photos-" + name + ".png")
+        do { try XCUIScreen.main.screenshot().pngRepresentation.write(to: url) }
+        catch { XCTFail("Could not save simulator evidence: \(error)") }
+    }
+
     @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws {
         // Only the CI simulator is seeded. No access to anyone's own Photo Library.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
@@ -58,6 +66,7 @@ final class GiltPhotoTests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 6))
         photos.tap()
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
+        defer { snapshot("end") }
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         let cells = app.collectionViews.cells
         XCTAssertTrue(cells.element(boundBy: 1).waitForExistence(timeout: 8))
@@ -66,6 +75,7 @@ final class GiltPhotoTests: XCTestCase {
             Thread.sleep(forTimeInterval: 2)
             XCTAssertTrue(cancel.exists && cancel.isHittable)
         }
+        snapshot("selected")
         let add = app.buttons.matching(NSPredicate(format: "label IN %@", ["添加", "Add", "完成", "Done"])).firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 6))
         add.tap()
