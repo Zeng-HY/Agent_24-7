@@ -33,8 +33,13 @@ def exact(identifier):
     if not matches:
         return None
     row = matches[0]
-    if row["attributes"].get("seedId") != "CPSVJ7235A" or row["attributes"].get("platform") != "IOS":
-        sys.exit("App ID prefix or platform mismatch")
+    seed = row["attributes"].get("seedId")
+    platform = row["attributes"].get("platform")
+    if seed != "CPSVJ7235A":
+        sys.exit("App ID prefix mismatch or absent, platform=" + str(platform))
+    if platform not in ("IOS","UNIVERSAL"):
+        sys.exit("App ID platform mismatch: " + str(platform))
+    print("Verified expected team and", platform, "for", identifier)
     return row["id"]
 
 
