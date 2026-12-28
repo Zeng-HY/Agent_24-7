@@ -103,7 +103,7 @@ struct DirectoryHost<Content: View>: View {
 
 /// The paper meets the content surface at its trailing edge. Only the fill extends
 /// above and below the row, leaving the ScrollView and button hit testing unchanged.
-private struct DirectorySelection: Shape {
+private nonisolated struct DirectorySelection: Shape {
     func path(in rect: CGRect) -> Path {
         let r = min(rect.height / 2, rect.width / 2)
         let join = min(CGFloat(14), rect.width / 2)
