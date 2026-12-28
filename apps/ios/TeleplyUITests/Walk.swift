@@ -284,22 +284,37 @@ class WalkCase: XCTestCase {
 
     /// How much of the empty room over the gold bar is warmer than grey: its light and its dust. Without them it is nothing.
     func warmth() -> Double {
-        guard let image = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage else { return 0 }
+        let now = air()
+        let warm = stride(from: 0, to: now.count, by: 4).filter { Int(now[$0]) - Int(now[$0 + 2]) > 6 }.count
+        return Double(warm) / Double(max(1, now.count / 4))
+    }
+
+    /// How much of it changes within a moment: the dust that floats.
+    func stir() -> Double {
+        let before = air()
+        Thread.sleep(forTimeInterval: 0.7)
+        let after = air()
+        guard before.count == after.count else { return 0 }
+        let moved = stride(from: 0, to: after.count, by: 4).filter { i in
+            (0..<3).contains { abs(Int(before[i + $0]) - Int(after[i + $0])) > 8 }
+        }.count
+        return Double(moved) / Double(max(1, after.count / 4))
+    }
+
+    /// The room between the last row and the model's name, four bytes a point.
+    private func air() -> [UInt8] {
+        guard let image = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage else { return [] }
         let width = image.width, height = image.height
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return 0 }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
-        var warm = 0, all = 0
-        for y in (height * 64 / 100)..<(height * 79 / 100) {
-            for x in 0..<width {
-                let i = (y * width + x) * 4
-                all += 1
-                if Int(bytes[i]) - Int(bytes[i + 2]) > 6 { warm += 1 }
-            }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { room -> Bool in
+            guard let context = CGContext(data: room.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
         }
-        return Double(warm) / Double(max(1, all))
+        guard drawn else { return [] }
+        return Array(bytes[(height * 64 / 100 * width * 4)..<(height * 79 / 100 * width * 4)])
     }
 
     private func save(_ shot: XCUIScreenshot, _ page: String) { keepPicture(shot, "\(page)-\(variant)", in: test) }

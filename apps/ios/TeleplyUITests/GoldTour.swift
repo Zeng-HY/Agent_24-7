@@ -462,7 +462,7 @@ final class GoldTour: WalkCase {
         w.snap("hold-list-sent")
     }
 
-    /// The dust floats: two pictures a moment apart, compared outside.
+    /// The dust floats, and goes on after the panel, after a conversation and after the list.
     @MainActor func testLivingDust() {
         let w = launch(unhurried: true, living: true)
         w.tapStop("main.effort", 4, of: 7)
@@ -471,9 +471,28 @@ final class GoldTour: WalkCase {
         Thread.sleep(forTimeInterval: 0.7)
         w.snap("dust-2")
         w.shows("main", "Standard", "最高", "With the dust moving")
+        floats(w, "at first")
         w.tap("main.box")
         Thread.sleep(forTimeInterval: 1)
         w.snap("dust-panel")
+        w.closePanel()
+        floats(w, "after the panel")
+        w.tap("main.suggestion.2")
+        guard w.ready("page.title", timeout: 15) != nil else { return }
+        w.backToMain()
+        floats(w, "after a conversation")
+        w.snap("dust-back")
+        _ = w.row("codex:cust")
+        w.drag(from: w.at(0.93, 0.5), dx: -w.app.frame.width * 0.68)
+        _ = w.hittable(w.element("main.box"), "the main page after the list")
+        floats(w, "after the list")
+    }
+
+    @MainActor private func floats(_ w: Walk, _ when: String) {
+        Thread.sleep(forTimeInterval: 1.5)
+        let stir = w.stir()
+        print("The dust \(when): \(stir)")
+        XCTAssertGreaterThan(stir, 0.0005, "The dust stands still \(when)")
     }
 
     // MARK: Other looks
