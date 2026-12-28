@@ -29,7 +29,8 @@ struct DetailControls: View {
                 } label: {
                     HStack {
                         Label(rec.pick("model")?.label ?? L("模型"), systemImage: "cpu")
-                        if let effort = rec.pick("effort") { Text(verbatim: effortPreview ?? effort.label).bold() }
+                        // The level keeps its width: offered half the row each, a short model name broke before a long level.
+                        if let effort = rec.pick("effort") { Text(verbatim: effortPreview ?? effort.label).bold().fixedSize() }
                     }
                     .frame(minHeight: 44).multilineTextAlignment(.leading)
                 }
@@ -117,7 +118,7 @@ private struct ChoiceTrack: View {
             if gold {
                 let value = dragging.map { values.indices.contains($0) ? values[$0].value : current.value } ?? current.value
                 ChampagneRail(label: title, names: values.map(\.label), selected: armed == nil ? index : displayed,
-                              ultra: value.lowercased() == "ultra", fast: fast, goal: value == "persistent",
+                              peak: max(0, (values.lastIndex { $0.value != "persistent" } ?? 0)), fast: fast, goal: value == "persistent",
                               pending: armed != nil, confirm: confirm, preview: { target in
                     dragging = target
                     preview(target.flatMap { values.indices.contains($0) ? values[$0].label : nil })

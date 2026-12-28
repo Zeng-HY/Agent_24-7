@@ -78,6 +78,11 @@ public struct HomeTopic: Identifiable, Equatable, Sendable {
 public struct HomeSection: Sendable, Identifiable {
     public let id: String
     public let topics: [HomeTopic]
+
+    public init(id: String, topics: [HomeTopic]) {
+        self.id = id
+        self.topics = topics
+    }
 }
 
 /// Shared by list, overview, directory and search. Build only when the source or preferences change.

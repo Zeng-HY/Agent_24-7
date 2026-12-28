@@ -36,8 +36,27 @@ public struct NewChatOptions {
         return models.first { $0["id"].string() == id } ?? .null
     }
 
-    public var efforts: [JSONValue] {
-        model["efforts"].array.filter {
+    /// The model's name for the main page and the panel. A chosen one that is not in the list keeps its own name: never the
+    /// default's in its place.
+    public var modelTitle: String {
+        if model.isObject { return model["label"].string(or: model["id"].string()) }
+        let picked = saved["new_model"].string()
+        if !picked.isEmpty { return saved["new_model_label"].string(or: picked) }
+        let label = options["default_model_label"].string()
+        if !label.isEmpty { return label }
+        return models.isEmpty ? "" : Labels.pick("默认模型", english: "Default Model")
+    }
+
+    /// A level was chosen that is not the one this model starts with.
+    public var changedEffort: Bool {
+        let picked = saved["new_effort"].string()
+        return !picked.isEmpty && picked != defaultEffort
+    }
+
+    public var efforts: [JSONValue] { Self.efforts(of: model) }
+
+    static func efforts(of row: JSONValue) -> [JSONValue] {
+        row["efforts"].array.filter {
             let id = $0["id"].string().lowercased()
             return !id.isEmpty && id != "persistent"
         }
@@ -45,23 +64,29 @@ public struct NewChatOptions {
 
     public var effort: String {
         let explicit = saved["new_effort"].string()
-        if !explicit.isEmpty { return explicit }
+        return explicit.isEmpty ? defaultEffort : explicit
+    }
+
+    public var defaultEffort: String {
         let desktop = options["default_effort_id"].string()
         if saved["new_model"].string().isEmpty, efforts.contains(where: { $0["id"].string() == desktop }) {
             return desktop
         }
-        return model["default_effort"].string()
+        let fallback = model["default_effort"].string()
+        return efforts.contains { $0["id"].string() == fallback } ? fallback : ""
     }
 
     public var mode: String { saved["new_mode"].string() }
     public var fast: Bool { saved["new_speed"].string() == "fast" }
 
-    public var offersFast: Bool {
-        guard offers("fast"), model.isObject else { return false }
-        let names = ["id", "label", "model_id", "name"].map { model[$0].string().lowercased() }
+    public var offersFast: Bool { offersFast(model) }
+
+    public func offersFast(_ row: JSONValue) -> Bool {
+        guard offers("fast"), row.isObject else { return false }
+        let names = ["id", "label", "model_id", "name"].map { row[$0].string().lowercased() }
         if names.contains(where: { $0.range(of: #"opus[\s._-]*5[._-]6(?!\d)"#, options: .regularExpression) != nil }) { return false }
-        if let support = model.object["supports_fast"] { return support == .bool(true) }
-        return model["service_tiers"].array.contains {
+        if let support = row.object["supports_fast"] { return support == .bool(true) }
+        return row["service_tiers"].array.contains {
             ["fast", "priority"].contains($0["id"].string(or: $0.string()).lowercased())
         }
     }
@@ -98,11 +123,12 @@ public struct NewChatOptions {
             if !offers("create_folder") { return Labels.pick("请重新选择项目，电脑未确认可以新建文件夹", english: "Choose a project again. Folder creation isn’t confirmed.") }
             if let error = Self.folderIssue(folder) { return error }
         }
-        if !saved["new_model"].string().isEmpty && (!current || model.isNull) {
+        let picked = saved["new_model"].string()
+        if !picked.isEmpty, model.isNull, current || !models.isEmpty || !caps.settings.contains("model") {
             return Labels.pick("之前选的模型不可用，请重新选择", english: "Select an available model.")
         }
         let level = saved["new_effort"].string()
-        if !level.isEmpty && !efforts.contains(where: { $0["id"].string() == level }) {
+        if !level.isEmpty, current || model.isObject, !efforts.contains(where: { $0["id"].string() == level }) {
             return Labels.pick("请重新选择推理强度", english: "Choose an available reasoning level.")
         }
         if !mode.isEmpty && (!["plan", "goal", "managed"].contains(mode) || !offers(mode)) {
@@ -133,8 +159,10 @@ public struct NewChatOptions {
         let speed = saved["new_speed"].string()
         // A speed/effort chosen on the desktop default belongs to that specific model.
         if !saved["new_model"].string().isEmpty || !saved["new_effort"].string().isEmpty || !speed.isEmpty {
-            settings["model"] = model["id"]
-            settings["effort"] = saved["new_effort"].string().isEmpty ? .null : saved["new_effort"]
+            let picked = saved["new_model"].string()
+            let level = effort
+            settings["model"] = picked.isEmpty ? model["id"] : .string(picked)
+            settings["effort"] = level.isEmpty ? .null : .string(level)
         }
         switch mode {
         case "plan": settings["mode"] = "plan"
@@ -171,17 +199,28 @@ extension WorkspaceModel {
 
     public func resetNewChoices() {
         updateNew { fields in
-            for field in ["new_model", "new_model_label", "new_effort", "new_speed", "new_mode", "new_folder",
+            for field in ["new_model", "new_model_label", "new_effort", "new_effort_pick", "new_speed", "new_mode", "new_folder",
                           "new_permission", "new_permission_name", "permission_confirmed"] { fields[field] = nil }
         }
     }
 
     public func selectNewModel(_ row: JSONValue) {
+        let options = newOptions
         updateNew { fields in
+            guard !row["id"].string().isEmpty else {
+                for field in ["new_model", "new_model_label", "new_effort", "new_effort_pick", "new_speed"] {
+                    fields[field] = nil
+                }
+                return
+            }
+            // An unsupported level falls back only until a model offers the user's pick again.
+            let pick = options.saved["new_effort_pick"].string()
+            let wanted = pick.isEmpty ? options.effort : pick
+            let available = NewChatOptions.efforts(of: row).contains { $0["id"].string() == wanted }
             fields["new_model"] = row["id"]
             fields["new_model_label"] = row["label"]
-            fields["new_effort"] = nil
-            fields["new_speed"] = nil
+            fields["new_effort"] = available ? .string(wanted) : nil
+            if !options.offersFast(row) { fields["new_speed"] = nil }
         }
     }
 
@@ -192,7 +231,16 @@ extension WorkspaceModel {
             fields["new_model"] = options.model["id"]
             fields["new_model_label"] = options.model["label"]
             fields["new_effort"] = .string(row["id"].string())
+            fields["new_effort_pick"] = fields["new_effort"]
             if options.mode == "goal" { fields["new_mode"] = nil }
+        }
+    }
+
+    /// 默认 · 推理强度 in the table: back to the level this model starts with.
+    public func resetNewEffort() {
+        updateNew { fields in
+            fields["new_effort"] = nil
+            fields["new_effort_pick"] = nil
         }
     }
 
@@ -202,6 +250,9 @@ extension WorkspaceModel {
         updateNew { fields in
             fields["new_model"] = options.model["id"]
             fields["new_model_label"] = options.model["label"]
+            if options.saved["new_effort"].string().isEmpty, !options.effort.isEmpty {
+                fields["new_effort"] = .string(options.effort)
+            }
             fields["new_speed"] = options.fast ? "standard" : "fast"
         }
     }

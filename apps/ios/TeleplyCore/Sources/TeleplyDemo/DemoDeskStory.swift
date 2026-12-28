@@ -278,6 +278,9 @@ struct DemoDeskStory: Sendable {
         }
     }
 
+    /// -TeleplyDemoLevels: open conversations offer levels as well, the way a connected computer does. For the simulated finger.
+    private var levels: Bool { ProcessInfo.processInfo.arguments.contains("-TeleplyDemoLevels") }
+
     func choices(_ app: String) -> JSONValue {
         let pair: [String]
         switch app {
@@ -286,7 +289,16 @@ struct DemoDeskStory: Sendable {
         case "deepseek": pair = ["Chat", "Reasoner"]
         default: return [:]
         }
-        let models: [JSONValue] = pair.map { ["value": .string($0.lowercased()), "label": .string($0)] }
+        let models: [JSONValue] = pair.enumerated().map { index, name in
+            var row: [String: JSONValue] = ["value": .string(name.lowercased()), "label": .string(name)]
+            if levels {
+                let all = [("low", "低"), ("medium", "中"), ("high", "高"), ("xhigh", "极高"), ("max", "最高"), ("ultra", "Ultra")]
+                let count = app == "codex" && index == 0 ? 6 : app == "claude" && index == 1 ? 5 : 3
+                row["efforts"] = .array(all.prefix(count).map { ["value": .string($0.0), "label": .string(word($0.1, $0.0.capitalized))] })
+                row["effort"] = "medium"
+            }
+            return .object(row)
+        }
         let permissions: [JSONValue] = [["value": "ask", "label": .string(word("先问我", "Ask first"))],
                                         ["value": "workspace", "label": .string(word("只改项目里的文件", "Edit project files"))]]
         return ["model": ["options": .array(models)], "permission": ["options": .array(permissions)],
@@ -296,6 +308,9 @@ struct DemoDeskStory: Sendable {
     func defaults(_ app: String) -> [String: JSONValue] {
         let menu = choices(app)
         guard menu.has("model") else { return [:] }
-        return ["model": menu["model"]["options"][0], "permission": menu["permission"]["options"][0]]
+        let model = menu["model"]["options"][0]
+        var picks = ["model": model, "permission": menu["permission"]["options"][0]]
+        if levels { picks["effort"] = model["efforts"][1] }
+        return picks
     }
 }

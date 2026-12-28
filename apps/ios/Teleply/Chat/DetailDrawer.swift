@@ -190,7 +190,10 @@ private struct ConversationDetails: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
+                .padding(.horizontal, 20)
             }
+            // As wide as the drawer: the knob of the gold bar stands a little beyond the bar's end and must not be cut there.
+            .padding(.horizontal, -20)
             .scrollBounceBehavior(.basedOnSize)
             if let note = model.notice {
                 Text(verbatim: note).font(.footnote).foregroundStyle(.secondary)

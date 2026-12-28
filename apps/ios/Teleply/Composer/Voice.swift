@@ -1709,6 +1709,7 @@ struct MicButton: View {
     /// Where the cursor or selection is now, in characters.
     let cursor: () -> (Int, Int)
     var target: VoiceTextTarget? = nil
+    var asked: Binding<Bool>? = nil
     @State private var touching = false
     /// This touch started the recording (a later tap on ✓ ends it instead).
     @State private var startedByTouch = false
@@ -1767,6 +1768,12 @@ struct MicButton: View {
         }
         .onChange(of: target.map { $0.key } ?? model.conversation.key) { if voice.active { voice.cancel() } }
         .onDisappear { if voice.active { voice.cancel() } }
+        // Asked for from the main page: as if tapped, once the computer or the phone can listen.
+        .onChange(of: asked?.wrappedValue == true && enabled && voice.mode == .idle, initial: true) { _, go in
+            guard go else { return }
+            asked?.wrappedValue = false
+            start(tap: true)
+        }
     }
 
     private var label: String {
@@ -1924,6 +1931,12 @@ struct DraftVoiceControls: View {
     let title: String
     let folder: String
     let currentKey: () -> ChatKey?
+    /// The main page asked for the microphone.
+    var speak: Binding<Bool>? = nil
+    /// Moves the row of buttons; the words above it stay.
+    var lead: CGFloat = 0
+    /// Stands right of the microphone, or in its place when nothing here can listen ([mic] false); away while it records.
+    var beside: (_ mic: Bool) -> AnyView = { _ in AnyView(EmptyView()) }
     @State private var visit: UUID?
 
     var body: some View {
@@ -1937,14 +1950,17 @@ struct DraftVoiceControls: View {
         VStack(alignment: .leading, spacing: 0) {
             if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill) }
             if voice.active { VoiceLive(voice: voice) }
-            HStack {
-                if voice.active { VoiceBar(voice: voice) }
+            HStack(spacing: 0) {
+                if voice.active { VoiceBar(voice: voice).padding(.trailing, 8) }
                 MicButton(model: model, voice: voice, cursor: {
                     let end = target.draft.count
                     return (end, end)
-                }, target: target)
+                }, target: target, asked: speak)
+                .frame(width: voice.route == nil ? 0 : nil)
                 .opacity(voice.route == nil ? 0 : 1)
+                if !voice.active { beside(voice.route != nil) }
             }
+            .padding(.leading, lead)
         }
         .onAppear { visit = UUID() }
         .onDisappear {

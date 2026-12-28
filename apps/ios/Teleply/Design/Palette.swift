@@ -73,9 +73,13 @@ enum Palette {
     }
 
     /// A new assistant's mark colour, light and dark, from its manifest; the neutral grey when it gave none.
+    /// Nothing tells a mark already drawn that the computer's list has come in: a row drawn before it stayed grey
+    /// until it was drawn anew. So Antigravity's pair, the one its manifest gives, is known from the start.
     private static func agentColor(_ app: String) -> Color {
         let catalog = AgentCatalogSnapshot.current
-        guard let light = color(hex: catalog.color(app)), let dark = color(hex: catalog.color(app, dark: true)) else { return muted }
+        let early = app == "antigravity" && !catalog.contains(app)
+        guard let light = color(hex: early ? "#4285F4" : catalog.color(app)),
+              let dark = color(hex: early ? "#8AB4F8" : catalog.color(app, dark: true)) else { return muted }
         return Color(uiColor: UIColor(dynamicProvider: { traits in
             UIColor(traits.userInterfaceStyle == .dark ? dark : light)
         }))

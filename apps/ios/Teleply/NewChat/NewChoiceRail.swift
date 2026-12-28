@@ -85,61 +85,27 @@ struct NewChoiceRail: View {
     }
 }
 
-/// A single coordinate system for layout, touches and snapping on either page.
-/// The track ends three points inside the rim of the 42-point thumb.
+/// One coordinate system for the drawing, the touches and the snapping: 0 … 1 along the track, the knob's middle half a track's
+/// height inside either end.
 private struct RailScale {
     let width: CGFloat
     let count: Int
-    static let diameter: CGFloat = 42
-    static let thickness: CGFloat = 36
-    static let inset = (diameter - thickness) / 2
+    static let knob: CGFloat = 44
+    static let track: CGFloat = 36
 
-    private var span: CGFloat { max(0, width - Self.diameter) }
+    private var span: CGFloat { max(1, width - Self.track) }
 
-    func position(_ index: Int) -> CGFloat {
-        span * CGFloat(index) / CGFloat(max(1, count - 1))
+    func place(_ index: Int) -> CGFloat { CGFloat(index) / CGFloat(max(1, count - 1)) }
+    func middle(_ value: CGFloat) -> CGFloat { Self.track / 2 + value * span }
+
+    /// A finger that takes hold of the knob keeps its distance to the middle; anywhere else the knob comes to the finger.
+    func value(start: CGFloat, x: CGFloat, selected: Int?, tap: Bool) -> CGFloat {
+        let away = start - middle(place(selected ?? 0))
+        let grab = !tap && selected != nil && abs(away) <= Self.knob / 2 ? away : 0
+        return min(1, max(0, (x - grab - Self.track / 2) / span))
     }
 
-    func offset(start: CGFloat, x: CGFloat, selected: Int?, tap: Bool) -> CGFloat {
-        let radius = Self.diameter / 2
-        let distance = start - radius - position(selected ?? 0)
-        let grab = !tap && selected != nil && abs(distance) <= radius ? distance : 0
-        return min(span, max(0, x - radius - grab))
-    }
-
-    func index(_ offset: CGFloat) -> Int {
-        Int((offset / max(span, 1) * CGFloat(max(0, count - 1))).rounded())
-    }
-}
-
-/// Static highlights stay fixed to the rail as the thumb uncovers the metal.
-private struct ChampagneSurface: View {
-    var ultra = false
-
-    var body: some View {
-        LinearGradient(stops: [
-            .init(color: Look.pair(0xC19650, 0xAC813E), location: 0),
-            .init(color: Look.pair(0xF0D79E, 0xE3C583), location: 0.09),
-            .init(color: Look.pair(0xDCB464, 0xC99D50), location: 0.40),
-            .init(color: Look.pair(0xD3A857, 0xBC903F), location: 0.78),
-            .init(color: Look.pair(0xAF8038, 0x8D6329), location: 1)
-        ], startPoint: .top, endPoint: .bottom)
-        .overlay {
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .white.opacity(0.13), location: 0.23),
-                .init(color: .clear, location: 0.49),
-                .init(color: .white.opacity(ultra ? 0.32 : 0.11), location: 0.73),
-                .init(color: .clear, location: 1)
-            ], startPoint: .topLeading, endPoint: UnitPoint(x: 1, y: 1.6))
-        }
-        .overlay {
-            Capsule().inset(by: 1).stroke(
-                LinearGradient(colors: [.white.opacity(0.67), .clear, .black.opacity(0.16)],
-                               startPoint: .top, endPoint: .bottom), lineWidth: 0.9)
-        }
-        .clipShape(Capsule())
-    }
+    func index(_ value: CGFloat) -> Int { Int((value * CGFloat(max(0, count - 1))).rounded()) }
 }
 
 struct RailFastButton: View {
@@ -151,11 +117,10 @@ struct RailFastButton: View {
         Button(action: action) {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(active ? Look.solid(0x38270D) : Color.secondary)
+                .foregroundStyle(active ? Look.solid(0x38270D) : HomeInk.dim)
                 .frame(width: 36, height: 36)
                 .background {
-                    if active { ChampagneSurface() }
-                    else { Circle().fill(Look.pair(0xFAF9F7, 0x363531)) }
+                    if active { Circle().fill(Gilt.gold) }
                 }
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -170,11 +135,14 @@ struct ChampagneRail: View {
     let label: String
     let names: [String]
     let selected: Int?
-    let ultra: Bool
+    /// From this stop on the bar is at its top: the highest level, and 一直做 behind it.
+    let peak: Int
     let fast: Bool
     let goal: Bool
     var pending = false
     var confirm: () -> Void = {}
+    /// Follows the knob for the haze of the main page; nil elsewhere.
+    var pull: GoldPull? = nil
     let preview: (Int?) -> Void
     let choose: (Int) -> Void
 
@@ -182,8 +150,9 @@ struct ChampagneRail: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private struct Touch {
+        var down = false
         var vertical = false
-        var offset: CGFloat?
+        var value: CGFloat?
     }
     @GestureState private var touch = Touch()
 
@@ -191,91 +160,70 @@ struct ChampagneRail: View {
         GeometryReader { proxy in
             let scale = RailScale(width: proxy.size.width, count: names.count)
             let stop = selected.flatMap { names.indices.contains($0) ? $0 : nil }
-            let x = touch.offset ?? scale.position(stop ?? 0)
-            let tracking = touch.offset.map { scale.index($0) }
+            let value = touch.value ?? scale.place(stop ?? 0)
+            let tracking = touch.value.map(scale.index)
             let live = tracking ?? stop
-            let value = live.flatMap { names.indices.contains($0) ? names[$0] : nil } ?? L("默认")
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(LinearGradient(colors: [Look.pair(0xDDDBD6, 0x30302E), Look.pair(0xECEBE8, 0x42413E)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .overlay {
-                        if live != nil {
-                            ChampagneSurface(ultra: ultra || goal)
-                                .mask(alignment: .leading) {
-                                    Rectangle().frame(width: x + RailScale.thickness / 2)
-                                }
-                        }
-                    }
-                    .frame(height: RailScale.thickness)
-                    .padding(.horizontal, RailScale.inset)
-                handle(unknown: live == nil).offset(x: x)
-            }
-            .frame(width: proxy.size.width, height: 48, alignment: .leading)
-            .animation(reduced || tracking != nil ? nil : .easeOut(duration: 0.13), value: x)
-            .contentShape(Rectangle())
-            .simultaneousGesture(slide(scale, origin: proxy.frame(in: .global).minX))
-            .onChange(of: tracking) { preview(tracking) }
-            .onDisappear { preview(nil) }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: label))
-            .accessibilityValue(Text(verbatim: value + (pending ? L("，再点一次") : "")))
-            .accessibilityAdjustableAction { direction in
-                let target = (stop ?? -1) + (direction == .increment ? 1 : -1)
-                if enabled, names.indices.contains(target) { choose(target) }
-            }
+            let name = live.flatMap { names.indices.contains($0) ? names[$0] : nil } ?? L("默认")
+            GoldFace(value: value, width: scale.width, stops: names.count, peak: peak, fast: fast, goal: goal,
+                     held: touch.down && !touch.vertical, pending: pending, known: live != nil)
+                .animation(reduced || touch.value != nil ? nil : .timingCurve(0.22, 0.8, 0.24, 1, duration: 0.28), value: value)
+                .contentShape(Rectangle())
+                .simultaneousGesture(slide(scale, origin: proxy.frame(in: .global).minX))
+                .onChange(of: tracking) { preview(tracking) }
+                .onChange(of: value, initial: true) { pull?.value = value }
+                .onChange(of: touch.value != nil) { pull?.held = touch.value != nil }
+                .onChange(of: touch.down) {
+                    if !touch.down { pull?.touched = false }
+                }
+                .onDisappear {
+                    preview(nil)
+                    pull?.held = false
+                    pull?.touched = false
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityValue(Text(verbatim: name + (pending ? L("，再点一次") : "")))
+                .accessibilityAdjustableAction { direction in
+                    let target = (stop ?? -1) + (direction == .increment ? 1 : -1)
+                    if enabled, names.indices.contains(target) { choose(target) }
+                }
         }
         .frame(height: 48)
-    }
-
-    private func handle(unknown: Bool) -> some View {
-        Circle()
-            .fill(LinearGradient(colors: [.white, Look.solid(0xF4F2ED)], startPoint: .top, endPoint: .bottom))
-            .overlay { Circle().strokeBorder(.black.opacity(0.11), lineWidth: 0.65) }
-            .overlay {
-                if pending {
-                    Circle().fill(.black)
-                    Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(.white)
-                } else if unknown {
-                    Image(systemName: "minus").font(.caption).foregroundStyle(.gray)
-                } else if goal {
-                    Image(systemName: "infinity").font(.body.bold()).foregroundStyle(.black)
-                } else if fast {
-                    Image(systemName: "bolt.fill").font(.system(size: 14)).foregroundStyle(Look.solid(0x90651F))
-                }
-            }
-            .frame(width: RailScale.diameter, height: RailScale.diameter)
-            .shadow(color: .black.opacity(0.20), radius: 4, y: 2)
     }
 
     // Measure intent in screen space so a vertical scroll moving the rail cannot look like a tap.
     private func slide(_ scale: RailScale, origin: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating($touch) { drag, state, transaction in
-                guard enabled, !pending, !state.vertical else { return }
+                guard enabled else { return }
+                if !state.down {
+                    state.down = true
+                    pull?.touched = true
+                }
+                guard !pending, !state.vertical else { return }
                 let dx = abs(drag.translation.width)
                 let dy = abs(drag.translation.height)
-                if state.offset == nil {
+                if state.value == nil {
                     if dy > 4 && dy > dx { state.vertical = true; return }
                     guard dx > 4 else { return }
                 }
                 transaction.disablesAnimations = true
-                state.offset = scale.offset(start: drag.startLocation.x - origin, x: drag.location.x - origin,
-                                            selected: selected, tap: false)
+                state.value = scale.value(start: drag.startLocation.x - origin, x: drag.location.x - origin,
+                                          selected: selected, tap: false)
             }
             .onEnded { drag in
                 guard enabled, !touch.vertical else { return }
                 let dx = abs(drag.translation.width)
                 let dy = abs(drag.translation.height)
                 let tap = dx <= 4 && dy <= 4
-                guard tap || dx >= dy || touch.offset != nil else { return }
+                guard tap || dx >= dy || touch.value != nil else { return }
                 if pending, tap, let selected,
-                   abs(drag.startLocation.x - origin - scale.position(selected) - RailScale.diameter / 2) <= 22 {
+                   abs(drag.startLocation.x - origin - scale.middle(scale.place(selected))) <= RailScale.knob / 2 {
                     confirm()
                     return
                 }
-                let end = scale.offset(start: drag.startLocation.x - origin, x: drag.location.x - origin,
-                                            selected: selected, tap: tap)
+                let end = scale.value(start: drag.startLocation.x - origin, x: drag.location.x - origin,
+                                      selected: selected, tap: tap)
                 let target = scale.index(end)
                 if target != selected, names.indices.contains(target) { choose(target) }
             }

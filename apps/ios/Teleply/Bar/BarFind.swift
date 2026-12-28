@@ -163,17 +163,16 @@ import TeleplyState
 struct BarFind: View {
     let model: AppModel
     let text: String
-    let searchOnly: Bool
     let clear: () -> Void
     @State private var finder = Finder()
     @Environment(HomeState.self) private var page: HomeState?
 
     var body: some View {
         let key = Finder.Request(scope: model.scope, device: model.device?.id,
-                                 text: text.trimmingCharacters(in: .whitespacesAndNewlines), searchOnly: searchOnly)
+                                 text: text.trimmingCharacters(in: .whitespacesAndNewlines), searchOnly: false)
         let version = Finder.Version(model)
         let filtered = finder.matches.filter { match in
-            guard let page, !page.included.isEmpty else { return true }
+            guard let page, page.filter.on else { return true }
             guard let item = match.item else { return page.allows(match.app) }
             let root = page.root(of: item, model: model)
             return page.allows(String(root.prefix { $0 != ":" }))
@@ -308,7 +307,7 @@ struct HomeSearch: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(matches.enumerated()), id: \.element.id) { index, match in
-                    HomeTopicRow(model: model, topic: match, searchIndex: index, terms: terms)
+                    FoundRow(model: model, topic: match, index: index, terms: terms)
                 }
                 if loading { ProgressView().frame(maxWidth: .infinity) }
                 if failed { Text("只显示本机结果").font(.footnote).foregroundStyle(HomeInk.dim) }

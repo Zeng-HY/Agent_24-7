@@ -5,13 +5,13 @@ import TeleplyState
 /// Something stands on the page's bar that has to be seen now (the three seconds, a failure, words for somebody else): then the
 /// page shows the bar even while its card is open, and the card comes back afterwards.
 func pageBarSpeaks(_ model: AppModel, _ stage: HoldStage, beside: Bool) -> Bool {
-    if let words = model.sayBox.words, barPlace(model, beside: beside, about: words.target) == .page { return true }
+    if let words = model.sayBox.words, barPlace(model, stage, beside: beside, about: words.target) == .page { return true }
     return stage.other != nil || forSomeoneElse(model, stage, beside: beside) != nil
 }
 
 private func forSomeoneElse(_ model: AppModel, _ stage: HoldStage, beside: Bool) -> HeldWords? {
     guard let typed = stage.typed, !typed.goOn(model.openItem),
-          barPlace(model, beside: beside, about: typed.target) == .page else { return nil }
+          barPlace(model, stage, beside: beside, about: typed.target) == .page else { return nil }
     return typed
 }
 
@@ -35,10 +35,10 @@ struct PageBar<Plus: View>: View {
     var body: some View {
         let rec = record
         VStack(spacing: 0) {
-            if let words = model.sayBox.words, barPlace(model, beside: beside, about: words.target) == .page {
+            if let words = model.sayBox.words, barPlace(model, stage, beside: beside, about: words.target) == .page {
                 BarSay(model: model, words: words)
             } else if let other = stage.other {
-                TypeBox(model: model, text: $otherText, aim: $otherAim, find: false, send: { target, text in
+                TypeBox(model: model, text: $otherText, aim: $otherAim, send: { target, text in
                     model.sayBox.propose(target, text, open: false, wait: false)
                     return true
                 }, close: { clearOther() })
@@ -54,6 +54,7 @@ struct PageBar<Plus: View>: View {
         .animation(still ? nil : Look.grow, value: stage.holding == "bar|page")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("page.bar")
+        .onChange(of: pending?.id, initial: true) { takeOther() }
         .onChange(of: model.openItem?.key) {
             leaveOther()
         }
@@ -68,6 +69,16 @@ struct PageBar<Plus: View>: View {
             stage.dictating = false
             leaveOther()
         }
+    }
+
+    /// Words for somebody else than this conversation: the bar is a text box for them until they are sent or dropped.
+    private func takeOther() {
+        guard let typed = pending else { return }
+        leaveOther()
+        stage.other = typed
+        otherText = typed.text
+        otherAim = typed.target
+        stage.typed = nil
     }
 
     // A single navigation can change both keys and remove the bar. Only the first callback still has the draft.
@@ -97,7 +108,8 @@ struct PageBar<Plus: View>: View {
         let draft = model.conversation.draft
         return VStack(spacing: 6) {
             if let error = model.workspace.error { Text(verbatim: error).font(.footnote).foregroundStyle(.red) }
-            if !beside, model.notice == nil || rec == nil, barLine(model, stage) != nil {
+            if barPlace(model, stage, beside: beside, about: nil) == .page, model.notice == nil || rec == nil,
+               barLine(model, stage) != nil {
                 BarLine(model: model) { EmptyView() }
                     .padding(.horizontal, 14).background(Look.black, in: Capsule())
             }

@@ -349,18 +349,22 @@ struct ConversationView: View {
 
     private func pageHeader(_ control: Control) -> some View {
         HStack(spacing: 8) {
-            GiltDisc(symbol: "line.3.horizontal", label: L("目录")) {
-                guard holdStage?.busy != true, holdStage?.dictating != true,
-                      model.workspace.pane == nil, !details else { return }
-                dismissHomeKeyboard()
-                chrome.openDrawer()
-            }
-            .keyboardShortcut("s", modifiers: [.command, .control])
-            .accessibilityIdentifier("page.directory")
             if wide {
+                // The list is a column of its own there; the button folds it away.
                 GiltDisc(symbol: "sidebar.left", label: L(listCollapsed ? "展开对话列表" : "收起对话列表")) {
                     listCollapsed.toggle()
                 }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .accessibilityIdentifier("page.directory")
+            } else {
+                GiltDisc(symbol: "line.3.horizontal", label: L("目录")) {
+                    guard holdStage?.busy != true, holdStage?.dictating != true,
+                          model.workspace.pane == nil, !details else { return }
+                    dismissHomeKeyboard()
+                    chrome.openDrawer()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .accessibilityIdentifier("page.directory")
             }
             conversationHeading
             if model.desk.record(of: model.conversation.key) == nil, canStop(control) {
@@ -370,7 +374,7 @@ struct ConversationView: View {
                     } else { model.conversation.stop() }
                 }
             }
-            NewConversationDisc(model: model, reading: true)
+            NewConversationDisc(model: model)
                 .disabled(attachments.busy)
         }
         .padding(.horizontal, 18)

@@ -4,44 +4,25 @@ import TeleplyState
 
 struct DirectoryUsage: View {
     let model: AppModel
-    let maxHeight: CGFloat
-    @ScaledMetric(relativeTo: .caption) private var line: CGFloat = 32
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var apps: [String] { (model.knownApps ?? []).filter { model.showsUsage($0) } }
 
-    init(model: AppModel, maxHeight: CGFloat = 220) {
-        self.model = model
-        self.maxHeight = maxHeight
+    static func any(_ model: AppModel) -> Bool {
+        (model.account?.voice.cap ?? 0) > 0 || (model.knownApps ?? []).contains { model.showsUsage($0) }
     }
 
     var body: some View {
         let quota = model.directoryQuota
-        let voice = model.account?.voice
-        VStack(alignment: .leading, spacing: 6) {
-            if !apps.isEmpty || (voice?.cap ?? 0) > 0 {
-                HStack {
-                    Text("剩余").font(.caption2)
-                    Spacer()
-                    if model.device?.connectable == false { Image(systemName: "wifi.slash") }
-                }
-                .foregroundStyle(HomeInk.dim)
-                if !apps.isEmpty {
-                    let rows = apps.reduce(0) { partial, app in
-                        partial + max(1, ((quota.values[app]?.windows.count ?? 0) + 1) / 2)
-                    }
-                    let room = max(31, maxHeight - 32 - ((voice?.cap ?? 0) > 0 ? line : 0))
-                    ViewThatFits(in: .vertical) {
-                        meters.fixedSize(horizontal: false, vertical: true)
-                        ScrollView { meters }
-                    }
-                    .frame(height: min(room, CGFloat(rows) * line), alignment: .top)
-                }
-                voiceMeter
-            }
+        let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+        ViewThatFits(in: .vertical) {
+            meters.fixedSize(horizontal: false, vertical: true)
+            ScrollView { meters }
         }
-        .padding(.horizontal, 20).padding(.vertical, 5)
+        .background(Look.pair(0xFCFCFA, 0x262522))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Look.pair(0x181610, 0xFFFFFF).opacity(0.09), lineWidth: 0.5))
+        .shadow(color: Look.pair(0x181610, 0x000000).opacity(0.16), radius: 22, y: 10)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("directory.usage")
         .task(id: apps) {
             while !Task.isCancelled {
                 quota.refresh(model)
@@ -54,41 +35,45 @@ struct DirectoryUsage: View {
     }
 
     private var meters: some View {
-        VStack(spacing: 9) {
-            ForEach(apps, id: \.self) { app in
-                let value = model.directoryQuota.values[app]
-                let windows = value?.windows ?? []
-                HStack(alignment: .top, spacing: 10) {
-                    SourceMark(app: app, size: 17, color: HomeInk.text)
-                        .frame(width: 20, height: 23)
-                        .accessibilityLabel(Text(verbatim: model.catalog.name(app)))
-                    if windows.isEmpty {
-                        Text(verbatim: value?.text.isEmpty == false ? (value?.text ?? "") : model.catalog.name(app))
-                            .lineLimit(1).foregroundStyle(HomeInk.dim)
-                        Spacer()
-                        Text(verbatim: "—").foregroundStyle(HomeInk.dim)
-                    } else {
-                        VStack(spacing: 7) {
-                            ForEach(Array(stride(from: 0, to: windows.count, by: 2)), id: \.self) { first in
-                                HStack(spacing: 12) {
-                                    ForEach(first..<min(first + 2, windows.count), id: \.self) { i in
-                                        let w = windows[i]
-                                        let left = max(0, min(100, 100 - w.usedPercent))
-                                        meter(w.name.isEmpty ? model.catalog.name(app) : w.name, left, "\(left)%")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if model.directoryQuota.failed.contains(app) || isOld(value) {
-                        Image(systemName: value == nil ? "icloud.slash" : "clock")
-                            .font(.caption2).foregroundStyle(HomeInk.dim)
-                            .accessibilityLabel(value == nil ? Text("暂时不可用") : Text("上次读取"))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("剩余")
+                Spacer()
+                if model.device?.connectable == false { Image(systemName: "wifi.slash") }
+            }
+            .scaledFont(13).foregroundStyle(HomeInk.dim).frame(minHeight: 18)
+            VStack(spacing: 15) {
+                ForEach(apps, id: \.self) { app in assistant(app) }
+                voiceMeter
+            }
+        }
+        .foregroundStyle(HomeInk.text)
+        .padding(.top, 16).padding(.horizontal, 20).padding(.bottom, 20)
+    }
+
+    private func assistant(_ app: String) -> some View {
+        let value = model.directoryQuota.values[app]
+        let windows = value?.windows ?? []
+        let name = model.catalog.name(app)
+        let stale = model.directoryQuota.failed.contains(app) || isOld(value)
+        let symbol = stale ? (value == nil ? "icloud.slash" : "clock") : nil
+        return HStack(alignment: .top, spacing: 12) {
+            SourceMark(app: app, size: 18, color: HomeInk.text)
+                .frame(width: 20, height: 20)
+                .accessibilityLabel(Text(verbatim: name))
+            if windows.isEmpty {
+                meter(value?.text.isEmpty == false ? (value?.text ?? "") : name, nil, symbol)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(windows.indices, id: \.self) { index in
+                        let window = windows[index]
+                        let left = max(0, min(100, 100 - window.usedPercent))
+                        meter(window.name.isEmpty ? name : window.name, left, index == 0 ? symbol : nil)
                     }
                 }
-                .accessibilityElement(children: .combine)
             }
-        }.font(.caption).foregroundStyle(HomeInk.text)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func isOld(_ value: AgentUsage?) -> Bool {
@@ -102,35 +87,42 @@ struct DirectoryUsage: View {
             let left = max(0, voice.cap - voice.used)
             let percent = Int((Double(left) / Double(voice.cap) * 100).rounded())
             let minutes = left > 0 && left < 60 ? "<1" : "\(left / 60)"
-            HStack(spacing: 10) {
-                Image(systemName: "mic").frame(width: 20)
-                meter("\(minutes) / \(max(1, voice.cap / 60)) " + L("分钟"), percent, "\(percent)%")
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "mic").font(.system(size: 18)).frame(width: 20, height: 20)
+                meter("\(minutes) / \(max(1, voice.cap / 60)) " + L("分钟"), percent)
             }
-            .font(.caption).foregroundStyle(HomeInk.text)
             .accessibilityElement(children: .combine)
         }
     }
 
-    private func meter(_ label: String, _ percent: Int, _ amount: String) -> some View {
+    private func meter(_ label: String, _ percent: Int?, _ symbol: String? = nil) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 4) {
-                Text(verbatim: label).foregroundStyle(HomeInk.dim).lineLimit(1).minimumScaleFactor(0.8)
+                Text(verbatim: label).scaledFont(13.5).foregroundStyle(HomeInk.dim).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                Text(verbatim: amount).monospacedDigit().fontWeight(.medium).fixedSize()
+                if let symbol {
+                    Image(systemName: symbol).font(.caption2).foregroundStyle(HomeInk.dim)
+                        .accessibilityLabel(symbol == "icloud.slash" ? Text("暂时不可用") : Text("上次读取"))
+                }
+                if let percent {
+                    Text(verbatim: "\(percent)%").scaledFont(15, .semibold).monospacedDigit().fixedSize()
+                } else {
+                    Text(verbatim: "—").scaledFont(15).foregroundStyle(HomeInk.dim)
+                }
             }
-            GeometryReader { proxy in
-                Capsule().fill(HomeInk.track)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(LinearGradient(colors: [
-                            Color(red: 0.76, green: 0.54, blue: 0.14), Gilt.gold, Color(red: 0.90, green: 0.68, blue: 0.19)
-                        ], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: proxy.size.width * CGFloat(percent) / 100)
-                    }
+            .frame(minHeight: 20)
+            if let percent {
+                GeometryReader { proxy in
+                    Capsule().fill(HomeInk.track)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Gilt.gold)
+                                .frame(width: proxy.size.width * CGFloat(max(0, min(100, percent))) / 100)
+                        }
+                }
+                .frame(height: 6)
+                .animation(reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.24, 1, duration: 0.34), value: percent)
             }
-            .frame(height: 4)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: percent)
         }
         .frame(maxWidth: .infinity)
     }
 }
-

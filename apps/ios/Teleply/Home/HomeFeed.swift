@@ -21,8 +21,7 @@ private struct HomeInput: Equatable {
     let chats: [Chat]
     let tree: JSONValue
     let extra: [String: [DeskItem]]
-    let order: HomeOrder
-    let sort: HomeSort
+    let apps: [String]?
 
     @MainActor init(_ model: AppModel, _ state: HomeState) {
         place = model.homePlace
@@ -42,8 +41,24 @@ private struct HomeInput: Equatable {
         chats = model.chats
         tree = model.tree
         extra = state.extra
-        order = state.order
-        sort = state.sort
+        apps = model.knownApps
+    }
+}
+
+/// When the draft of the main page may have to change its assistant.
+private struct HomeAim: Equatable {
+    let single: String?
+    let app: String
+    let apps: [String]
+    let ready: Bool
+
+    @MainActor init(_ model: AppModel, _ state: HomeState) {
+        let workspace = model.workspace
+        single = state.filter.single
+        app = model.app
+        apps = model.sideChatApps
+        ready = model.screen == .chats && model.pendingNew == nil && workspace.key?.chat == "@new" && workspace.ready
+            && workspace.pane == nil
     }
 }
 
@@ -54,6 +69,8 @@ struct HomeFeed: ViewModifier {
     @Environment(HoldStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var selection: Chat?
+    /// The only assistant shown that the draft already went to. A conversation opened and left afterwards keeps its own.
+    @State private var aimed: String?
 
     func body(content: Content) -> some View {
         @Bindable var page = state
@@ -65,6 +82,7 @@ struct HomeFeed: ViewModifier {
                 if old.place != new.place || state.owner != new.place {
                     chrome.closeDrawer()
                     selection = nil
+                    aimed = nil
                     state.clear()
                     state.bindSources(model)
                 } else if changed {
@@ -81,6 +99,7 @@ struct HomeFeed: ViewModifier {
             .onChange(of: state.scrolling || state.sliding || stage.busy) { _, moving in
                 if !moving && state.needsUpdate { state.refresh(model) }
             }
+            .onChange(of: HomeAim(model, state), initial: true) { _, now in aim(now) }
             .task(id: model.homePlace) {
                 guard model.homePlace != nil else { return }
                 model.loadProjects()
@@ -97,5 +116,27 @@ struct HomeFeed: ViewModifier {
                 }
                 .environment(state)
             }
+            .sheet(item: $page.moving) { chat in MoveToGroupSheet(model: model, chat: chat) }
+            .alert("改名", isPresented: Binding(get: { state.naming != nil }, set: { if !$0 { state.naming = nil } }),
+                   presenting: state.naming) { row in
+                TextField("名字", text: $page.name).accessibilityIdentifier("home.rename.name")
+                Button("好") {
+                    let name = state.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty { model.onDesk { await $0.name(row.id, name) } }
+                }.accessibilityIdentifier("home.rename.ok")
+                Button("取消", role: .cancel) {}.accessibilityIdentifier("home.rename.cancel")
+            }
+    }
+
+    /// 只看一家 also decides where a new conversation begins, once per choice. An assistant that cannot begin one gives way to the
+    /// one used last.
+    private func aim(_ now: HomeAim) {
+        if now.single == nil { aimed = nil }
+        guard now.ready else { return }
+        if let single = now.single, single != aimed, now.apps.contains(single) {
+            if model.aimNew(at: single) { aimed = single }
+        } else if !now.apps.isEmpty, !now.apps.contains(now.app), let first = model.freshApps.first {
+            model.aimNew(at: first)
+        }
     }
 }

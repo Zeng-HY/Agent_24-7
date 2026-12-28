@@ -2,35 +2,25 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-/// Search-only input never borrows the draft, the recipient or the keyboard shortcut of a new conversation.
 struct TypeBox: View {
     let model: AppModel
     @Binding var text: String
     @Binding var aim: SayTarget?
-    let find: Bool
     let send: (SayTarget, String) -> Bool
     var rest: () -> Void = {}
-    var back: (() -> Void)?
     var close: (() -> Void)?
-    var rowStart: ((CGFloat) -> Void)?
     @FocusState private var focused: Bool
 
-    private var target: SayTarget? { find ? nil : aim ?? model.freshTarget() }
+    private var target: SayTarget? { aim ?? model.freshTarget() }
 
     var body: some View {
         BlackBar {
-            if find || target?.item == nil {
-                BarFind(model: model, text: text, searchOnly: find, clear: finish)
+            if target?.item == nil {
+                BarFind(model: model, text: text, clear: finish)
             }
-            if !find {
-                recipients.padding(.horizontal, 10).padding(.top, 10)
-            }
+            recipients.padding(.horizontal, 10).padding(.top, 10)
         } row: {
-            if let rowStart {
-                field.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("black.bar")).minY } action: { rowStart($0) }
-            } else {
-                field
-            }
+            field
         }
         .onAppear { focused = true }
         .onChange(of: focused) { _, active in
@@ -96,15 +86,8 @@ struct TypeBox: View {
     }
 
     private var field: some View {
-        let hint = find ? L("找哪件") : (target?.item == nil ? L("做件新的，或者找以前的") : L("按住，接着说"))
+        let hint = target?.item == nil ? L("做件新的，或者找以前的") : L("按住，接着说")
         return HStack(alignment: .bottom, spacing: 0) {
-            if find, let back {
-                Button(action: back) {
-                    Image(systemName: "list.bullet").scaledFont(19).frame(width: 54, height: 56).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text("回去"))
-                .accessibilityIdentifier("home.all")
-            }
             TextField("", text: $text, prompt: Text(verbatim: hint).foregroundStyle(Look.onBlackDim), axis: .vertical)
                 .textFieldStyle(.plain)
                 .scaledFont(17)
@@ -113,17 +96,10 @@ struct TypeBox: View {
                 .focused($focused)
                 .padding(.vertical, 8)
                 .frame(minHeight: Look.barRow)
-                .padding(.leading, find ? 0 : 18)
+                .padding(.leading, 18)
                 .accessibilityLabel(Text(verbatim: hint))
                 .accessibilityIdentifier("home.field")
-            if find {
-                if !text.isEmpty {
-                    Button { text = "" } label: {
-                        Image(systemName: "xmark").scaledFont(16).frame(width: 54, height: 56).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(Text("清空"))
-                }
-            } else if let target, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let target, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if case let .fresh(app, folder, projectless) = target {
                     Button {
                         guard model.freshApps.contains(app), !model.workspace.busy else { return }
@@ -150,12 +126,12 @@ struct TypeBox: View {
     }
 
     private func sendButton(_ target: SayTarget) -> some View {
-        let enabled = !find && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let enabled = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return Button {
-            guard !find, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             guard send(target, text) else { return }
             // The sender consumed this draft. An earlier draft may already be visible underneath it.
-            if !find { aim = nil }
+            aim = nil
             focused = false
             rest()
             close?()
@@ -176,7 +152,7 @@ struct TypeBox: View {
 
     private func finish() {
         text = ""
-        if !find { aim = nil }
+        aim = nil
         focused = false
         rest()
         close?()

@@ -4,68 +4,47 @@ import TeleplyState
 
 struct NewModelControl: View {
     let workspace: WorkspaceModel
-    @State private var showing = false
+    @Binding var showing: Bool
     @State private var tracking: Int?
     private var options: NewChatOptions { workspace.newOptions }
-    private var goal: Bool { options.mode == "goal" && options.offers("goal") }
-    private var title: String {
-        let model = options.model
-        if model.isObject { return model["label"].string(or: model["id"].string()) }
-        let label = options.options["default_model_label"].string()
-        return label.isEmpty ? L("默认模型") : label
-    }
-
-    private func effortLabel(_ row: JSONValue) -> String {
-        let id = row["id"].string()
-        let label = row["label"].string(or: id)
-        if options.app == "claude" { return claudeEffortLabel(label) }
-        return options.app == "codex" ? effortName(id) : label
-    }
 
     var body: some View {
-        let levels = options.efforts
-        let names = levels.map { effortLabel($0) } + (options.offers("goal") ? [Labels.pick("一直做", english: "Goal")] : [])
-        let selected = goal ? names.indices.last : levels.firstIndex { $0["id"].string() == options.effort }
-        let live = tracking.flatMap { names.indices.contains($0) ? $0 : nil } ?? selected
-        let level = live.map { names[$0] } ?? (levels.isEmpty ? "" : L("默认"))
-        let atGoal = options.offers("goal") && live == names.indices.last
+        let pick = workspace.newPick
+        let level = pick.level(at: tracking)
         VStack(spacing: 8) {
-            if !options.models.isEmpty || !options.options["default_model_label"].string().isEmpty {
+            if !pick.title.isEmpty {
                 HStack(spacing: 8) {
                     Button { showing = true } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "cpu").foregroundStyle(.secondary).frame(width: 24)
-                            Text(title).multilineTextAlignment(.leading)
-                            if !level.isEmpty { Text(level).fontWeight(.semibold).layoutPriority(1) }
+                        HStack(spacing: 14) {
+                            StarsIcon().foregroundStyle(.secondary)
+                            HStack(spacing: 11) {
+                                Text(pick.title).multilineTextAlignment(.leading)
+                                if !level.isEmpty { Text(level).fontWeight(.semibold).layoutPriority(1) }
+                            }
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(options.models.isEmpty)
-                    .accessibilityLabel(Text(LF("模型与推理强度：%@", "\(title) \(level)")))
+                    .disabled(!pick.choosable)
+                    .accessibilityLabel(Text(LF("模型与推理强度：%@", "\(pick.title) \(level)")))
                     .accessibilityIdentifier("new.model")
                     .popover(isPresented: $showing, arrowEdge: .bottom) {
                         NewModelTable(workspace: workspace, showing: $showing)
                             .presentationCompactAdaptation(.popover)
                     }
-                    if options.offersFast {
-                        RailFastButton(label: "Fast", active: options.fast) { workspace.toggleNewFast() }
+                    if pick.offersFast {
+                        RailFastButton(label: "Fast", active: pick.fast) { workspace.toggleNewFast() }
+                            .padding(.trailing, -4)
                             .accessibilityIdentifier("new.fast")
                     }
                 }
             }
-            if !levels.isEmpty {
-                ChampagneRail(label: L("推理强度"), names: names, selected: selected,
-                              ultra: level.lowercased() == "ultra", fast: options.fast, goal: atGoal,
-                              preview: { tracking = $0 }) { i in
-                    if levels.indices.contains(i) { workspace.selectNewEffort(levels[i]) }
-                    else if !goal { workspace.toggleNewMode("goal") }
-                }
-                .id([options.app, options.model["id"].string()] + levels.map { $0["id"].string() } + names)
-                .accessibilityIdentifier("new.effort")
+            if pick.levels > 0 && pick.names.count > 1 {
+                NewEffortRail(workspace: workspace, pick: pick, tracking: $tracking)
+                    .accessibilityIdentifier("new.effort")
             } else if options.offers("goal") {
-                GiltDisc(symbol: "infinity", label: Labels.pick("一直做", english: "Goal"), active: goal) {
+                GiltDisc(symbol: "infinity", label: Labels.pick("一直做", english: "Goal"), active: pick.goal()) {
                     workspace.toggleNewMode("goal")
                 }
                 .accessibilityIdentifier("new.mode.goal")
@@ -135,9 +114,9 @@ private struct NewModelTable: View {
                         }
                     }
                 }
-                if !workspace.saved["new_effort"].string().isEmpty {
+                if workspace.newOptions.changedEffort {
                     Button(L("默认") + " · " + L("推理强度")) {
-                        workspace.edit("new_effort", "")
+                        workspace.resetNewEffort()
                         showing = false
                     }.frame(minHeight: 44)
                 }
@@ -189,8 +168,8 @@ struct NewPermissionControl: View {
                     if confirming != nil { confirming = nil }
                     else { workspace.setNewPermission([:]) }
                 } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 24)
+                    HStack(spacing: 14) {
+                        Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 21)
                         Text(label).foregroundStyle(confirming == nil ? Color.primary : Color.red)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

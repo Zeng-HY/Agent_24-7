@@ -282,16 +282,14 @@ private struct PhotoSelection: UIViewControllerRepresentable {
 struct AttachmentPresenter: ViewModifier {
     let model: AppModel
     let session: AttachmentSession
+    /// The plus shows its menu itself (AttachButton with onNew); only the pickers stand here.
+    var menuAtPlus = false
 
     func body(content: Content) -> some View {
         let batch = session.shown
         return content
             .environment(session)
-            .confirmationDialog("添加附件或引用", isPresented: Binding(
-                get: { session.menu != nil }, set: { if !$0 { session.menu = nil } }
-            ), presenting: session.menu) { target in
-                options(target)
-            }
+            .modifier(AttachmentMenu(model: model, session: session, here: !menuAtPlus))
             .fullScreenCover(item: Binding(get: { session.shown }, set: { next in
                 if next == nil, batch?.id == session.shown?.id { session.shown = nil }
             })) { request in
@@ -312,6 +310,21 @@ struct AttachmentPresenter: ViewModifier {
             }
             .onChange(of: model.workspace.key) { session.cancel() }
             .onChange(of: model.desk.bindingID) { session.cancel() }
+    }
+}
+
+/// What the plus offers. The system lets it spring from the view this is put on.
+private struct AttachmentMenu: ViewModifier {
+    let model: AppModel
+    let session: AttachmentSession
+    let here: Bool
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("添加附件或引用", isPresented: Binding(
+            get: { here && session.menu != nil }, set: { if !$0 { session.menu = nil } }
+        ), presenting: session.menu) { target in
+            options(target)
+        }
     }
 
     @ViewBuilder private func options(_ target: AttachmentSession.MenuTarget) -> some View {
@@ -357,6 +370,7 @@ struct AttachButton: View {
     let enabled: Bool
     var onNew = false
     var onBlack = false
+    var lead: CGFloat? = nil
     @Environment(AttachmentSession.self) private var shared: AttachmentSession?
     @State private var local = AttachmentSession()
 
@@ -380,12 +394,15 @@ struct AttachButton: View {
                 Image(systemName: "plus")
                     .scaledFont(19, .medium)
                     .foregroundStyle(onBlack ? Color.primary : Palette.muted)
-                    .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44)
+                    .padding(.leading, lead ?? 0)
+                    .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44, alignment: lead == nil ? .center : .leading)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .disabled(!enabled || session.busy || workspace.importingAttachments)
             .accessibilityLabel(Text("添加附件或引用"))
+            // Outside of the line above: what it disables would be disabled in the menu as well.
+            .modifier(AttachmentMenu(model: model, session: session, here: onNew))
         }
     }
 }

@@ -10,6 +10,8 @@ public struct NewTarget: Equatable, Sendable {
     public var text: String
     public var switching: Bool
     public var restore: NewJob?
+    /// The sheet comes up. False: only the draft of the main page changes its assistant.
+    public var open = true
 }
 
 /// A conversation just made from its job: its first message shows until the record has it (web handoff).
@@ -26,7 +28,7 @@ extension AppModel {
     /// Opens the new-conversation sheet for [wanted] (the source in use by default); a computer without it starts
     /// in an app it has. Nothing waits here: the sheet opens with what this phone has.
     public func startNew(app wanted: String? = nil, folder: String = "", projectless: Bool = false, text: String = "",
-                         switching: Bool = false, restore: NewJob? = nil) {
+                         switching: Bool = false, restore: NewJob? = nil, open: Bool = true) {
         let asked = wanted ?? app
         let target = newApp(asked)
         let fromReading = screen == .reading
@@ -41,7 +43,7 @@ extension AppModel {
         // The list's ✎ with the sheet's draft already bound: it opens in this frame.
         if !fromReading && !switched && folder.isEmpty && !projectless && text.isEmpty && restore == nil
             && workspace.ready && workspace.key?.chat == "@new" && workspace.key?.app == target {
-            workspace.panel("new")
+            if open { workspace.panel("new") } else { workspace.prepareNew() }
             return
         }
         if fromReading {
@@ -49,7 +51,7 @@ extension AppModel {
             clearReading()
         }
         pendingNew = NewTarget(app: target, folder: keepFolder ? folder : "", projectless: keepFolder && projectless, text: text,
-                               switching: switching, restore: restore)
+                               switching: switching, restore: restore, open: open)
         let place = (scope, device?.id ?? "")
         if switched && !fixture { Task { await services.store.setSource(target) } }
         if fromReading { Task { await self.persistSelection(scope: place.0, device: place.1) } }
@@ -71,6 +73,20 @@ extension AppModel {
         startNew(app: source, text: words, switching: true)
     }
 
+    /// 只看一家, and the first time the main page stands: its draft goes to [source] without the sheet, words and all. False when
+    /// it stays where it is, because something is attached or under way.
+    @discardableResult public func aimNew(at source: String) -> Bool {
+        guard screen == .chats, pendingNew == nil, sideChatApps.contains(source),
+              let key = workspace.key, key.chat == "@new", workspace.ready, workspace.pane == nil, !workspace.busy else { return false }
+        if key.app == source { return true }
+        let saved = workspace.saved
+        guard saved["uploads"].array.isEmpty, saved["references"].array.isEmpty, !workspace.importingAttachments else { return false }
+        let words = saved["first_message"].string()
+        if !words.isEmpty { workspace.edit("first_message", "") }
+        startNew(app: source, text: words, open: false)
+        return true
+    }
+
     /// Once the workspace holds the new conversation's draft for the target: the project, the carried words or the
     /// restored draft go in, and the sheet opens.
     func applyPendingNew() {
@@ -90,7 +106,7 @@ extension AppModel {
                 let kept = draft.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
                 self.workspace.edit("first_message", .string(kept.isEmpty ? target.text : kept + "\n" + target.text))
             }
-            self.workspace.panel("new")
+            if target.open { self.workspace.panel("new") } else { self.workspace.prepareNew() }
             self.pendingNew = nil
         }
     }

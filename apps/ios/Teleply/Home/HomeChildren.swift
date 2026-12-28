@@ -2,42 +2,7 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-struct ChildButton: View {
-    let model: AppModel
-    let topic: HomeTopic
-    let glass: Bool
-    @Environment(HomeState.self) private var page
-    @Environment(Chrome.self) private var chrome
-
-    var body: some View {
-        let count = max(page.directory.children[topic.id]?.count ?? 0, topic.childCount)
-        let partial = topic.row.map { row in page.directory.partial.contains { $0.id == row.id } } ?? false
-        if count > 0 || partial {
-            Button {
-                if chrome.drawer { chrome.closeDrawer() }
-                page.childrenOf = topic
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "arrow.turn.down.right")
-                    if count > 0 { Text(verbatim: String(count)).monospacedDigit() }
-                    if let activity = page.directory.childActivity[topic.id] {
-                        HomeIndicator(topic: activity, compact: true)
-                    }
-                    if partial && count == 0 { Image(systemName: "ellipsis") }
-                }
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, glass ? 14 : 0)
-                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .background { if glass { Color.clear.glassEffect(.regular, in: Capsule()) } }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: partial && count == 0 ? L("展开对话") : LF("%lld 个子任务", count)))
-            .accessibilityIdentifier("home.unfold." + (topic.row?.id ?? topic.id))
-        }
-    }
-}
-
+/// 显示更多: all conversations under one, with a search of their own.
 struct HomeChildren: View {
     let model: AppModel
     let parent: HomeTopic
@@ -120,7 +85,7 @@ struct HomeChildren: View {
             HStack {
                 GiltDisc(symbol: "chevron.left", label: L("返回")) { dismiss() }
                 Spacer()
-                Label(String(count), systemImage: "arrow.turn.down.right").font(.headline)
+                Text(verbatim: String(count)).font(.headline).monospacedDigit()
                     .accessibilityLabel(Text(verbatim: LF("%lld 个子任务", count)))
                 Spacer()
                 Color.clear.frame(width: 44, height: 44)

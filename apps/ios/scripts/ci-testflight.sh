@@ -91,7 +91,8 @@ echo "Next TestFlight build number: $BUILD"
 sed -i '' -E "s/^( *CURRENT_PROJECT_VERSION: ).*/\1\"$BUILD\"/" project.yml
 
 generate_project
-swift test --package-path TeleplyCore
+# CHECKED_ELSEWHERE=1: the free machines ran the same tests on the same files (.github/rehearse.sh); here every minute is paid.
+[ -n "${CHECKED_ELSEWHERE:-}" ] || swift test --package-path TeleplyCore
 xcode-project use-profiles --project Teleply.xcodeproj
 xcode-project build-ipa --project Teleply.xcodeproj --scheme Teleply --config Release
 # A delegate method that only "nearly matches" is never called (RedirectRefusal would let redirects through).

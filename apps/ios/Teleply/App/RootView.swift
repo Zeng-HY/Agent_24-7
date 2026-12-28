@@ -237,8 +237,10 @@ private struct WorkspaceView: View {
         Group {
             switch (newLook, wide) {
             case (true, _):
-                DirectoryHost(model: model, inset: windowControlsInset) {
-                    if wide { sideBySide } else { firstPage }
+                // One feed for both, so turning an iPad keeps the filter, the search and what is unfolded.
+                Group {
+                    if wide { sideBySide }
+                    else { DirectoryHost(model: model, inset: windowControlsInset) { firstPage } }
                 }
                 .modifier(HomeFeed(model: model))
             case (false, true): columns
@@ -267,10 +269,10 @@ private struct WorkspaceView: View {
         }
     }
 
-    /// The directory slides the whole stack, preserving both scroll positions.
+    /// The list lies under the whole stack and slides it aside, preserving both scroll positions.
     private var firstPage: some View {
         NavigationStack(path: path) {
-            HomeView(model: model, windowControlsInset: windowControlsInset)
+            MainPage(model: model, inset: windowControlsInset)
                 .navigationDestination(for: WorkspaceRoute.self) { route in destination(route) }
         }
     }
@@ -286,14 +288,17 @@ private struct WorkspaceView: View {
     private var sideBySide: some View {
         ZStack(alignment: .leading) {
             NavigationStack(path: path) {
-                WidePlaceholder()
-                    .navigationDestination(for: WorkspaceRoute.self) { route in destination(route) }
+                Group {
+                    if newLook { MainPage(model: model, inset: column.listShown ? 0 : windowControlsInset, beside: true) }
+                    else { WidePlaceholder() }
+                }
+                .navigationDestination(for: WorkspaceRoute.self) { route in destination(route) }
             }
             .padding(.leading, column.listShown ? columnWidth + 1 : 0)
             HStack(spacing: 0) {
                 Group {
                     if newLook {
-                        HomeView(model: model, windowControlsInset: windowControlsInset)
+                        LeftList(model: model, inset: windowControlsInset, column: true)
                     } else {
                         ChatListView(model: model, windowControlsInset: windowControlsInset)
                     }
@@ -311,7 +316,7 @@ private struct WorkspaceView: View {
         }
         // 0.25 s each way; with Reduce Motion it is a switch, not a slide (design §11.1.3).
         .animation(foldAnimation, value: column.listShown)
-        .environment(\.homeBeside, newLook && column.listShown && model.screen == .reading)
+        .environment(\.homeBeside, newLook && column.listShown)
     }
 
     /// The list's slide: 0.25 s of ease in and out, or no motion at all when the system asks for less.
