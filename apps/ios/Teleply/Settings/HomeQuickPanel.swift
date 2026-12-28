@@ -4,11 +4,7 @@ import TeleplyState
 
 struct HomeQuickPanel: View {
     let model: AppModel
-    let panel: HomePanel
-    init(model: AppModel, panel: HomePanel, usage: (() -> Void)? = nil) {
-        self.model = model
-        self.panel = panel
-    }
+    @State private var ordering = false
     @Environment(HomeState.self) private var page
     @Environment(Chrome.self) private var chrome
     @Environment(\.accessibilityReduceMotion) private var still
@@ -30,28 +26,38 @@ struct HomeQuickPanel: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .sheet(isPresented: $ordering) { AssistantOrderSheet(model: model, state: page) }
     }
 
     private func close() { withAnimation(still ? nil : Gilt.motion) { page.quick = nil } }
 
     private var inside: some View {
         VStack(spacing: 2) {
-            if panel == .settings {
-                QuickPreferences(model: model)
-                Button {
-                    close()
-                    chrome.settings = true
-                } label: {
-                    HStack {
-                        Image(systemName: "gearshape")
-                        Text("全部设置")
+            QuickPreferences(model: model)
+            if page.sources(model).count >= 2 {
+                Button { ordering = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.up.arrow.down").frame(width: 22)
+                        Text("助手顺序")
                         Spacer()
-                        Text(verbatim: AppVersion.display).font(.footnote).foregroundStyle(HomeInk.dim)
-                    }.frame(minHeight: 44)
-                }.accessibilityIdentifier("home.settings.full")
-            } else {
-                DirectoryUsage(model: model)
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("home.sources.order")
             }
+            Button {
+                close()
+                chrome.settings = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "gearshape").frame(width: 22)
+                    Text("全部设置")
+                    Spacer()
+                    Text(verbatim: AppVersion.display).font(.footnote).foregroundStyle(HomeInk.dim)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("home.settings.full")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 20).padding(.vertical, 14)

@@ -158,6 +158,18 @@ public final class WorkspaceModel {
     static let deepSeekListsFresh: TimeInterval = 86_400
     static let claudeListFresh: TimeInterval = 600
     public internal(set) var newOptionsCurrent = false
+    /// The lists of a new conversation are being read.
+    public internal(set) var newOptionsReading = false
+    /// When an assistant's lists last came, and when the main page last asked for them; each on which connection.
+    @ObservationIgnored var newReadAt: [ChatKey: (at: Int64, connection: Int)] = [:]
+    @ObservationIgnored var newAskedAt: [ChatKey: (at: Int64, connection: Int)] = [:]
+    static let newListFresh: Int64 = 600_000
+    static let newListAgain: Int64 = 60_000
+
+    func newListIsFresh(_ key: ChatKey) -> Bool {
+        guard let last = newReadAt[key], last.connection == clientGeneration else { return false }
+        return (0..<Self.newListFresh).contains(now() - last.at)
+    }
 
     func isFresh(_ name: String, _ seconds: TimeInterval) -> Bool {
         guard let at = catalogReadAt[name] else { return false }
@@ -211,12 +223,13 @@ public final class WorkspaceModel {
         pictureFiles = []
         pictureIndex = 0
         listing = nil
-        newOptionsCurrent = false
         newData = next.flatMap { lists[$0] } ?? [:]
         let g = generation
         key = next
         self.client = client
         self.clientGeneration = clientGeneration
+        newOptionsReading = false
+        newOptionsCurrent = next.map { $0.chat == "@new" && newListIsFresh($0) } ?? false
         self.synthetic = synthetic
         ready = false
         busy = false

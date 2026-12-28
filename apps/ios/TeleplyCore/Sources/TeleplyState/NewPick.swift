@@ -23,7 +23,7 @@ public struct NewPick: Equatable, Sendable {
 
     init(_ options: NewChatOptions) {
         let rows = options.efforts
-        let goal = options.offers("goal") ? [Labels.pick("一直做", english: "Goal")] : []
+        let goal = !rows.isEmpty && options.offers("goal") ? [Labels.pick("一直做", english: "Goal")] : []
         app = options.app
         title = options.modelTitle
         names = rows.map { row in

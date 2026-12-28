@@ -76,7 +76,15 @@ extension AppModel {
     /// 只看一家, and the first time the main page stands: its draft goes to [source] without the sheet, words and all. False when
     /// it stays where it is, because something is attached or under way.
     @discardableResult public func aimNew(at source: String) -> Bool {
-        false
+        guard screen == .chats, pendingNew == nil, sideChatApps.contains(source),
+              let key = workspace.key, key.chat == "@new", workspace.ready, workspace.pane == nil, !workspace.busy else { return false }
+        if key.app == source { return true }
+        let saved = workspace.saved
+        guard saved["uploads"].array.isEmpty, saved["references"].array.isEmpty, !workspace.importingAttachments else { return false }
+        let words = saved["first_message"].string()
+        if !words.isEmpty { workspace.edit("first_message", "") }
+        startNew(app: source, text: words, open: false)
+        return true
     }
 
     /// Once the workspace holds the new conversation's draft for the target: the project, the carried words or the

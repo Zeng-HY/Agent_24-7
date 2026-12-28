@@ -39,10 +39,10 @@ extension WorkspaceModel {
         dropFile()
     }
 
-    /// Refresh capabilities every time. Cached lists supply names only.
+    /// Refresh every time, keeping recent capabilities from this connection while the reply is in flight.
     func openNew() {
         guard let key, let client, key.chat == "@new" else { return }
-        newOptionsCurrent = false
+        newOptionsCurrent = newListIsFresh(key)
         if catalog.isLegacy(key.app) {
             loadNewFolders()
             let caps = catalog.caps(key.app)
@@ -56,12 +56,28 @@ extension WorkspaceModel {
 
     /// The main page shows the draft's model and level without the sheet: the same lists, no request id.
     public func prepareNew(force: Bool = false) {
-        guard key?.chat == "@new", ready, pane == nil else { return }
+        guard let key, key.chat == "@new", client != nil, ready, pane == nil else { return }
+        let time = now()
+        if !force, let last = newAskedAt[key], last.connection == clientGeneration,
+           (0..<Self.newListAgain).contains(time - last.at) { return }
+        newAskedAt[key] = (time, clientGeneration)
+        loadNewModels()
     }
 
     /// The lists are being read and the last ones are not from this visit: a choice is not called missing meanwhile.
     public var newOptionsPending: Bool {
-        !newOptionsCurrent && (newReads["models"] != nil || newReads["options"] != nil)
+        !newOptionsCurrent && newOptionsReading
+    }
+
+    private func receivedNewOptions(_ key: ChatKey) {
+        newReadAt[key] = (now(), clientGeneration)
+        newOptionsCurrent = true
+    }
+
+    private func failedNewOptions(_ key: ChatKey) {
+        newOptionsCurrent = false
+        newReadAt[key] = nil
+        newAskedAt[key] = nil
     }
 
     public func loadNewFolders() {
@@ -93,11 +109,13 @@ extension WorkspaceModel {
               !catalog.isLegacy(key.app) else { return }
         let binding = generation
         let synthetic = synthetic
+        newOptionsReading = true
         newReads["options"] = Task { [weak self] in
             do {
                 let options = try await client.agentOptions(device: key.device, agent: key.app)
                 guard let self, self.generation == binding else { return }
                 self.newReads["options"] = nil
+                self.newOptionsReading = false
                 guard self.key == key else { return }
                 var folders: [JSONValue] = []
                 for project in options["projects"].array {
@@ -111,7 +129,7 @@ extension WorkspaceModel {
                 var next = (self.lists[key] ?? [:]).object
                 next["folders"] = ["folders": .array(folders.map { $0["path"] }), "items": .array(folders)]
                 next["models"] = options
-                self.newOptionsCurrent = true
+                self.receivedNewOptions(key)
                 self.lists[key] = .object(next)
                 self.newData = .object(next)
                 self.newNote = nil
@@ -122,7 +140,9 @@ extension WorkspaceModel {
             } catch {
                 guard let self, self.generation == binding else { return }
                 self.newReads["options"] = nil
-                guard self.key == key, !(error is CancellationError) else { return }
+                self.newOptionsReading = false
+                guard self.key == key, !Task.isCancelled, !(error is CancellationError) else { return }
+                self.failedNewOptions(key)
                 self.newNote = String(format: NSLocalizedString("电脑上的项目这次没读到：%@，先用手机上记着的", bundle: .main, comment: ""),
                                       describe(error))
             }
@@ -133,16 +153,18 @@ extension WorkspaceModel {
         guard let key, let client, key.chat == "@new", newReads[name] == nil else { return }
         let binding = generation
         let synthetic = synthetic
+        if name == "models" { newOptionsReading = true }
         newReads[name] = Task { [weak self] in
             do {
                 let value = try await read(key, client)
                 guard let self, self.generation == binding else { return }
                 self.newReads[name] = nil
+                if name == "models" { self.newOptionsReading = false }
                 guard self.key == key else { return }
                 var next = (self.lists[key] ?? [:]).object
                 next[name] = value
                 self.lists[key] = .object(next)
-                if name == "models" { self.newOptionsCurrent = true }
+                if name == "models" { self.receivedNewOptions(key) }
                 self.newData = .object(next)
                 if !synthetic {
                     await self.store?.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "new_lists", value: jsonText(.object(next)))
@@ -150,7 +172,10 @@ extension WorkspaceModel {
             } catch {
                 guard let self, self.generation == binding else { return }
                 self.newReads[name] = nil
+                if name == "models" { self.newOptionsReading = false }
                 guard self.key == key, !(error is CancellationError) else { return }
+                if name == "models" && Task.isCancelled { return }
+                if name == "models" { self.failedNewOptions(key) }
                 let what = name == "folders" ? NSLocalizedString("项目文件夹", bundle: .main, comment: "")
                     : name == "models" ? NSLocalizedString("模型列表", bundle: .main, comment: "")
                     : NSLocalizedString("权限选项", bundle: .main, comment: "")
@@ -274,6 +299,7 @@ extension WorkspaceModel {
         next["new_model"] = settings["model"]
         next["new_model_label"] = nil
         next["new_effort"] = settings["effort"]
+        next["new_effort_pick"] = settings["effort"]
         next["new_speed"] = settings["speed"]
         next["new_mode"] = settings["goal"].bool() ? "goal" : (settings["managed"].bool() ? "managed" : settings["mode"])
         next["new_permission"] = job.body["permission"]

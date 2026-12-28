@@ -465,18 +465,31 @@ private extension ComputerState {
             let native = route == "/api/chat/new/options"
             let desktop = native && (app == "codex" || app == "claude")
             let advanced = desktop && app == "codex"
-            let levels = advanced ? ["low", "medium", "high", "xhigh", "max", "ultra"] : ["low", "medium", "high"]
-            let models: [JSONValue] = story.choices(app)["model"]["options"].array.map { row in
-                ["id": row["value"], "label": row["label"], "supports_fast": .bool(advanced),
-                 "default_effort": "high", "efforts": .array(levels.map { ["id": .string($0), "label": .string($0)] })]
+            let choices = story.choices(app)["model"]["options"].array
+            let models: [JSONValue] = choices.enumerated().map { index, row in
+                let levels: [String]
+                switch (app, index) {
+                case ("codex", 0): levels = ["low", "medium", "high", "xhigh", "max", "ultra"]
+                case ("claude", 1): levels = ["low", "medium", "high", "xhigh", "max"]
+                case ("deepseek", 0): levels = ["off", "low", "high", "max"]
+                case ("deepseek", 1): levels = ["low", "high", "max"]
+                default: levels = ["low", "medium", "high"]
+                }
+                return ["id": row["value"], "label": row["label"], "supports_fast": .bool(advanced && index == 0),
+                        "default_effort": advanced ? "medium" : "high",
+                        "efforts": .array(levels.map { ["id": .string($0), "label": .string($0)] })]
             }
             let groups: [JSONValue] = folders.map { ["id": $0["path"], "name": $0["name"], "folders": [$0["path"]]] }
-            result = ["models": .array(native ? models : []), "projects": .array(groups),
-                      "default_model_id": native ? models.first?["id"] ?? "" : "",
-                      "teleply_new": ["create_folder": .bool(desktop), "parent_label": "Demo Projects",
-                                      "plan": .bool(desktop), "managed": .bool(advanced),
-                                      "goal": .bool(advanced), "fast": .bool(advanced)],
-                      "default_project": groups.first?["id"] ?? ""]
+            var options: [String: JSONValue] = [
+                "models": .array(native ? models : []), "projects": .array(groups),
+                "default_model_id": native ? models.first?["id"] ?? "" : "",
+                "teleply_new": ["create_folder": .bool(desktop), "parent_label": "Demo Projects",
+                                "plan": .bool(desktop), "managed": .bool(advanced),
+                                "goal": .bool(advanced), "fast": .bool(advanced)],
+                "default_project": groups.first?["id"] ?? ""
+            ]
+            if advanced { options["default_effort_id"] = "medium" }
+            result = .object(options)
         case "/api/console/layout":
             let keys = pins.compactMap { pin in listed.first { $0.row == pin && $0.parent.isEmpty }?.key }
             var layout: [String: JSONValue] = ["pinned": .array(keys.map(JSONValue.string)), "pinned_sort": "manual", "groups": [], "chains": []]
