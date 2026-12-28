@@ -2,24 +2,20 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-/// The directory, grid and search share one projection and a single set of display preferences.
+/// What the main page, the list on the left and the search share: one projection of the computer's rows, which assistants the list
+/// shows, and what is unfolded, looked for or typed. HomeFeed makes one per workspace and keeps it fresh.
 @Observable
 final class HomeState {
-    /// 全部 stands instead of the first page ([turn]).
-    private(set) var all = false
-    var order = HomeOrder(rawValue: UserDefaults.standard.string(forKey: "teleply.home.order") ?? "") ?? .newest {
-        didSet { UserDefaults.standard.set(order.rawValue, forKey: "teleply.home.order") }
-    }
-    var preview = UserDefaults.standard.object(forKey: "teleply.home.preview") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(preview, forKey: "teleply.home.preview") }
-    }
-    // Empty means all assistants, including ones installed later. Never persist demo choices.
-    private(set) var included: Set<String> = []
+    // MARK: Which assistants the list shows
+
+    private(set) var filter = SourceFilter()
+    /// The row of marks under the head of the list is open.
+    var sifting = false
     private(set) var owner: ChatKey?
-    private var sourceKey: String?
     private(set) var assistantOrder = HomeAssistantOrder()
     private(set) var binding = -1
-    var tuning = false
+    /// Never set in the demo: its choices are not kept.
+    private var sourceKey: String?
 
     func bindSources(_ model: AppModel) {
         guard let place = model.homePlace else { return }
@@ -28,7 +24,7 @@ final class HomeState {
         let key = "teleply.home.sources.\(place.scope).\(place.device)"
         sourceKey = key
         assistantOrder = HomeAssistantOrder(UserDefaults.standard.stringArray(forKey: key + ".order") ?? [])
-        included = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        filter = SourceFilter(chosen: Set(UserDefaults.standard.stringArray(forKey: key) ?? []))
     }
 
     func sources(_ model: AppModel) -> [String] {
@@ -39,39 +35,27 @@ final class HomeState {
         return assistantOrder.visible(available.isEmpty ? Set(catalog) : available, catalog: catalog)
     }
 
+    /// A mark under the head of the list was tapped.
+    func tapSource(_ app: String) {
+        filter.tap(app)
+        if let sourceKey { UserDefaults.standard.set(filter.chosen.sorted(), forKey: sourceKey) }
+        sift()
+    }
+
     func moveAssistant(_ app: String, by step: Int, model: AppModel) {
         guard owner == model.homePlace else { return }
-        let visible = sources(model)
-        assistantOrder.move(app, by: step, visible: visible)
+        assistantOrder.move(app, by: step, visible: sources(model))
         if let sourceKey { UserDefaults.standard.set(assistantOrder.ids, forKey: sourceKey + ".order") }
+        filter.offer(sources(model))
     }
 
-    func resetAssistantOrder() {
+    func resetAssistantOrder(_ model: AppModel) {
         assistantOrder = HomeAssistantOrder()
         if let sourceKey { UserDefaults.standard.removeObject(forKey: sourceKey + ".order") }
+        filter.offer(sources(model))
     }
 
-    // Leave the desktop's urgency/pin order and each section's time ordering intact.
-    func sections(_ input: [HomeSection], model: AppModel) -> [HomeSection] {
-        guard sort == .who else { return input }
-        let rank = Dictionary(uniqueKeysWithValues: sources(model).enumerated().map { ($0.element, $0.offset) })
-        return input.sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
-    }
-
-    func select(_ app: String?, from apps: [String]) {
-        var next = Set<String>()
-        if let app {
-            let all = Set(apps)
-            next = included.isEmpty ? all : included.intersection(all)
-            if !next.insert(app).inserted { next.remove(app) }
-            if next == all { next = [] }
-        }
-        included = next
-        asking = nil
-        if let sourceKey { UserDefaults.standard.set(next.sorted(), forKey: sourceKey) }
-    }
-
-    func allows(_ app: String) -> Bool { included.isEmpty || included.contains(app) }
+    func allows(_ app: String) -> Bool { filter.allows(app) }
 
     /// Resolve ownership before filtering. A matching child may belong to another assistant.
     func root(of item: DeskItem, model: AppModel) -> String {
@@ -89,8 +73,9 @@ final class HomeState {
         return key
     }
 
+    /// A child goes with the conversation it stands under.
     func shows(_ topic: HomeTopic) -> Bool {
-        if included.isEmpty { return true }
+        guard filter.on else { return true }
         let root = directory.roots[topic.id] ?? topic.id
         if let parent = directory.topics[root], !parent.item.parent.isEmpty {
             return allows(String(parent.item.parent.prefix { $0 != ":" }))
@@ -98,57 +83,45 @@ final class HomeState {
         return allows(directory.topics[root]?.item.app ?? topic.item.app)
     }
 
-    func recent(_ model: AppModel) -> [HomeTopic] {
-        guard let owner, owner == model.homePlace, owner.device == model.desk.device,
-              binding == model.desk.bindingID, model.desk.on, !model.fixture, model.recording == nil,
-              !model.expired, !model.desk.down else { return [] }
-        let live = model.desk.book.rows
-        let hidden = model.hidden, away = model.homeAway
-        let candidates = (directory.active + directory.quiet).filter { topic in
-            let item = topic.item
-            guard allows(item.app), item.parent.isEmpty, item.kind.isEmpty, item.by == "person",
-                  !item.chat.isEmpty, !item.chat.hasPrefix("@"), !isNewPage(item.chat),
-                  !hidden.contains(item.key), topic.at > 0, let row = topic.row, !away.contains(row.id),
-                  let current = live[row.id], current.items.contains(where: { $0.key == item.key }),
-                  !row.id.hasPrefix("thread:") || row.id == "thread:" + item.key else { return false }
-            if let chat = known?[item.key], chat.group || !chat.parent.isEmpty || !chat.kind.isEmpty || chat.readable == false { return false }
-            if let rec = topic.record, rec.by != "person" || (!rec.root.isEmpty && rec.root != item.key) { return false }
-            return true
-        }
-        let latest = candidates.sorted { lhs, rhs in
-            lhs.at == rhs.at ? lhs.id < rhs.id : lhs.at > rhs.at
-        }
-        return Array(latest.prefix(6))
-    }
-    var searching = false
-    var childrenOf: HomeTopic?
-    var quick: HomePanel?
-    var directory = HomeDirectory()
+    // MARK: What there is
+
+    private(set) var directory = HomeDirectory()
+    /// The three rows of the main page. The filter does not reach them.
+    private(set) var suggested: [HomeSuggestion] = []
+    /// The list, after the filter: the newest ten, the pinned ones, and the projects that still have something.
+    private(set) var recent: [HomeTopic] = []
+    private(set) var pins: [HomeTopic] = []
+    private(set) var folders: [HomeSection] = []
+
+    /// All of a row's conversations, once they were asked for ([fetch]).
     var extra: [String: [DeskItem]] = [:]
+    /// The list moves under a finger, or the pages do: what is drawn waits until they stand.
     var scrolling = false
     var sliding = false
     @ObservationIgnored var previous: [String: [String]] = [:]
     @ObservationIgnored var known: [String: Chat]?
     @ObservationIgnored var needsUpdate = false
 
-    func resetPages() {
-        all = false
-        scrolling = false
-        tuning = false
-        searching = false
-        find = ""
-        typing = false
-        asking = nil
-    }
-
     func refresh(_ model: AppModel, force: Bool = false) {
         guard force || (!scrolling && !sliding) else { needsUpdate = true; return }
         needsUpdate = false
         binding = model.desk.bindingID
-        directory = model.homeDirectory(order: order, group: sort, extra: extra, previous: previous, known: known)
+        directory = model.homeDirectory(order: .newest, group: .project, extra: extra, previous: previous, known: known)
         // Session-local history only. Older names beyond this session are searched on the computer too.
         for (key, topic) in directory.topics where previous[key]?.first != topic.title {
             previous[key] = [topic.title] + Array((previous[key] ?? []).filter { $0 != topic.title }.prefix(12))
+        }
+        filter.offer(sources(model))
+        suggested = directory.suggestions(known: known ?? [:])
+        sift()
+    }
+
+    private func sift() {
+        recent = directory.recents(known: known ?? [:], allows: shows)
+        pins = directory.pins.filter(shows)
+        folders = directory.folders.compactMap { section in
+            let topics = section.topics.filter(shows)
+            return topics.isEmpty ? nil : HomeSection(id: section.id, topics: topics)
         }
     }
 
@@ -159,112 +132,75 @@ final class HomeState {
               model.desk.book.rows[row.id]?.count == row.count else { return }
         extra[row.id] = items
     }
-    var sort: HomeSort = HomeSort(rawValue: UserDefaults.standard.string(forKey: "teleply.home.sort") ?? "") ?? .state {
-        didSet { UserDefaults.standard.set(sort.rawValue, forKey: "teleply.home.sort") }
+
+    // MARK: The list
+
+    /// 最近 is unfolded; kept by the phone, open at first.
+    var recentOpen = UserDefaults.standard.object(forKey: "teleply.home.recent") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(recentOpen, forKey: "teleply.home.recent") }
     }
-
-    // MARK: The bar
-
-    /// The bar is a text box with the keyboard under it.
-    var typing = false
-    /// Who gets what is written; nil: a new thing for whom it usually goes to (AppModel.freshTarget).
-    var aim: SayTarget?
-    /// The question in the bar, by its conversation; nil: the one that waits longest.
-    var asking: String?
-    /// The question folds away while the list is scrolled up, and comes back at its lower end.
-    var scrolledAway = false
-    /// Pulled down by hand: this very question stays folded, by its card's qid.
-    var foldedByHand = ""
-    /// How much lower the bar gets when its question folds; 0 without a question. The bar writes it, the list reads it.
-    @ObservationIgnored var questionHeight: CGFloat = 0
+    /// 剩余 above the usage button, or the quick settings.
+    var quick: HomePanel?
+    /// 显示更多: the sheet with all conversations under this one.
+    var childrenOf: HomeTopic?
+    var searching = false
     /// Search never reads or writes a recipient’s draft.
     var find = ""
 
+    /// Everything that is open for a moment goes; the filter and 最近 stay as they are.
+    func resetList() {
+        sifting = false
+        quick = nil
+        searching = false
+        find = ""
+    }
+
+    // MARK: Words typed for a conversation that is not open
+
+    /// The bar that is a text box right now, with the keyboard under it: SpokenBar on the main page or in the list.
+    private(set) var typing: BarPlace?
+    /// Who gets what is written.
+    var aim: SayTarget?
+
     /// Drafts belong to the scoped SayBox address, even when this view is recreated.
-    func write(to target: SayTarget?) {
+    func write(to target: SayTarget, at place: BarPlace) {
         aim = target
-        typing = true
+        typing = place
     }
 
     /// The keyboard goes; what is written stays.
-    func rest() { typing = false }
+    func rest() { typing = nil }
 
-    /// To 全部, or back to the first page. What was looked for does not come along.
-    func turn(toAll: Bool) {
-        typing = false
-        find = ""
-        tuning = false
-        searching = false
-        scrolling = false
-        withAnimation(still ? nil : Gilt.motion) { all = toAll }
-    }
+    // MARK: Asked for by a held row, answered by HomeFeed
 
-    // MARK: The page
-
-    /// A row unfolded in place: at first the conversations the row itself carries, then all of them ([whole]).
-    struct Unfolded: Equatable {
-        let request = UUID()
-        var items: [DeskItem]
-        var whole: Bool
-    }
-    private(set) var open: [String: Unfolded] = [:]
-    /// A row is about to grow: the first page remembers where it stands, so that the list knows how far to go up for it.
-    @ObservationIgnored var arrange: ((DeskRow) -> Void)?
-
-    /// How many lines a row unfolds into, before the computer has sent them.
-    static func lines(_ row: DeskRow) -> Int { row.count > 12 ? 13 : row.count }
-
-    @ObservationIgnored var still = false
     var naming: DeskRow?
     var name = ""
-    /// The row that is pulled aside.
-    var pulled: String?
-    /// When what stands on the page last changed its place; what only just came does not listen to a tap for 0.35 s.
-    @ObservationIgnored var moved = Date.distantPast
-    var settled: Bool { Date().timeIntervalSince(moved) > 0.35 }
-
-    func toggle(_ row: DeskRow, _ model: AppModel) {
-        let folding = open[row.id] != nil
-        let whole = row.count <= row.items.count
-        moved = Date()
-        if !folding { arrange?(row) }
-        withAnimation(still ? nil : Look.move) { open[row.id] = folding ? nil : Unfolded(items: row.items, whole: whole) }
-        guard !folding, !whole else { return }
-        let request = open[row.id]?.request
-        let owner = model.homePlace
-        Task {
-            let all = await model.conversations(of: row)
-            guard model.homePlace == owner, open[row.id]?.request == request else { return }
-            moved = Date()
-            withAnimation(still ? nil : .easeInOut(duration: 0.2)) { open[row.id] = Unfolded(items: all, whole: true) }
-        }
-    }
+    var moving: Chat?
+    @ObservationIgnored var still = false
 
     /// Forget the selection. Its draft stays with the original account and computer.
     func clear() {
-        resetPages()
+        resetList()
+        rest()
+        aim = nil
         owner = nil
         sourceKey = nil
         assistantOrder = HomeAssistantOrder()
+        filter = SourceFilter()
         binding = -1
-        included = []
         extra = [:]
         previous = [:]
         known = nil
         directory = HomeDirectory()
+        suggested = []
+        recent = []
+        pins = []
+        folders = []
         childrenOf = nil
-        quick = nil
         scrolling = false
         sliding = false
-        typing = false
-        find = ""
-        aim = nil
-        asking = nil
-        scrolledAway = false
-        foldedByHand = ""
         naming = nil
         name = ""
-        open = [:]
-        pulled = nil
+        moving = nil
     }
 }

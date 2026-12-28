@@ -36,6 +36,20 @@ public struct NewChatOptions {
         return models.first { $0["id"].string() == id } ?? .null
     }
 
+    /// The model's name for the main page and the panel. A chosen one that is not in the list keeps its own name: never the
+    /// default's in its place.
+    public var modelTitle: String {
+        if model.isObject { return model["label"].string(or: model["id"].string()) }
+        let picked = saved["new_model"].string()
+        if !picked.isEmpty { return saved["new_model_label"].string(or: picked) }
+        let label = options["default_model_label"].string()
+        if !label.isEmpty { return label }
+        return models.isEmpty ? "" : Labels.pick("默认模型", english: "Default Model")
+    }
+
+    /// A level was chosen that is not the one this model starts with.
+    public var changedEffort: Bool { !saved["new_effort"].string().isEmpty }
+
     public var efforts: [JSONValue] {
         model["efforts"].array.filter {
             let id = $0["id"].string().lowercased()
@@ -194,6 +208,11 @@ extension WorkspaceModel {
             fields["new_effort"] = .string(row["id"].string())
             if options.mode == "goal" { fields["new_mode"] = nil }
         }
+    }
+
+    /// 默认 · 推理强度 in the table: back to the level this model starts with.
+    public func resetNewEffort() {
+        updateNew { fields in fields["new_effort"] = nil }
     }
 
     public func toggleNewFast() {

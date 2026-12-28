@@ -137,6 +137,8 @@ final class HoldStage {
     /// Words for somebody else than the open conversation: the bar of its page is a text box for them until they are sent or
     /// dropped. Only PageBar sets it.
     var other: HeldWords?
+    /// The list lies open over the page (DirectoryHost sets it): what is said about a conversation stands there.
+    var covered = false
     /// Said by the bar for three seconds, then nil again. Only the hold sets it.
     private(set) var note: HoldNote?
     @ObservationIgnored private var ended = Date.distantPast
@@ -487,15 +489,16 @@ final class HoldStage {
     }
 }
 
-/// The two bars of a window: the first page's, and the open conversation's.
-enum BarPlace { case home, page }
+/// The bars of a window: under the main page, under the open conversation, and at the foot of the list on the left.
+enum BarPlace { case main, page, list }
 
 /// Which of them says something about [target], and takes the words that shall be changed for it; nil: no conversation in
-/// particular. The one that is on the screen; where both are ([beside], EnvironmentValues.homeBeside), the conversation's own
-/// only for what goes to this very conversation.
-func barPlace(_ model: AppModel, beside: Bool, about target: SayTarget?) -> BarPlace {
-    guard model.screen == .reading else { return .home }
+/// particular. The one that is in front: the list while it is pulled out or stands beside ([beside], EnvironmentValues.homeBeside),
+/// but the conversation's own for what goes to this very conversation.
+func barPlace(_ model: AppModel, _ stage: HoldStage, beside: Bool, about target: SayTarget?) -> BarPlace {
+    if stage.covered { return .list }
+    guard model.screen == .reading else { return beside ? .list : .main }
     guard beside else { return .page }
-    guard let key = target?.item?.key else { return .home }
-    return key == model.openItem?.key ? .page : .home
+    guard let key = target?.item?.key, key == model.openItem?.key else { return .list }
+    return .page
 }

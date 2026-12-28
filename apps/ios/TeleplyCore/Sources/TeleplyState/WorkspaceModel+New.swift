@@ -54,6 +54,16 @@ extension WorkspaceModel {
         newIDRead = Task { [weak self] in _ = try? await self?.ensureNewID(key, client) }
     }
 
+    /// The main page shows the draft's model and level without the sheet: the same lists, no request id.
+    public func prepareNew(force: Bool = false) {
+        guard key?.chat == "@new", ready, pane == nil else { return }
+    }
+
+    /// The lists are being read and the last ones are not from this visit: a choice is not called missing meanwhile.
+    public var newOptionsPending: Bool {
+        !newOptionsCurrent && (newReads["models"] != nil || newReads["options"] != nil)
+    }
+
     public func loadNewFolders() {
         if isGenericNew() { loadAgentOptions(); return }
         loadNewList("folders") { key, client in try await client.detail(device: key.device, route: "chat/folders", query: [("app", key.app)]) }

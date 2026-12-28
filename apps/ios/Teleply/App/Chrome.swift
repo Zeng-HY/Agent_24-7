@@ -1,10 +1,17 @@
 import SwiftUI
 
+/// How the panel of a new conversation was asked for on the main page: by the words, the model, the plus or the microphone.
+enum NewEntry { case write, choose, add, speak }
+
 /// What the window shows on top of the pages: 设置 and the sidebar. Kept apart from the app's state because only
 /// the screen cares (Android ReaderViewModel keeps its own settings and drawer flags for the same reason).
 @Observable
 final class Chrome {
     var settings = false
+    /// Set right before the panel opens; the panel takes it once it stands.
+    var newEntry: NewEntry?
+    /// The gold bar of the main page: the haze and the glow follow it, and a finger on it does not pull the list out.
+    let pull = GoldPull()
     private(set) var drawer = false
     /// A rightward pan first closes the current conversation's inspector.
     var conversationDetails = false

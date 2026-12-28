@@ -175,6 +175,8 @@ struct ChampagneRail: View {
     let goal: Bool
     var pending = false
     var confirm: () -> Void = {}
+    /// Follows the knob for the haze of the main page; nil elsewhere.
+    var pull: GoldPull? = nil
     let preview: (Int?) -> Void
     let choose: (Int) -> Void
 
