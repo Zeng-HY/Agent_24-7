@@ -396,7 +396,7 @@ struct ComposerCard: View {
     @State private var width: CGFloat = 400
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
+    private var editorContent: some View {
         let chat = model.conversation
         let rec = model.desk.record(of: chat.key)
         let saved = model.workspace.saved
@@ -418,7 +418,7 @@ struct ComposerCard: View {
             : codexPlanHint ? CodexActionCopy.planInputHint()
             : chat.hint.isEmpty ? L("输入消息…") : L(chat.hint)
         let trigger = listAsked(newPage: newPage)
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             StatusLine(model: model, voice: voice)
             if !newPage, app == "codex", !voice.active, model.codexMobileActions.supportsGoal,
                let goal = model.codexMobileActions.goal {
@@ -501,6 +501,11 @@ struct ComposerCard: View {
             compactFromBox = false
             goalSheetKey = nil
         }
+    }
+
+    private var editorWithFocus: some View {
+        let chat = model.conversation
+        return editorContent
         .onChange(of: chat.ready, initial: true) {
             if focus, chat.ready { focused = true }
         }
@@ -518,7 +523,13 @@ struct ComposerCard: View {
         .onChange(of: chat.focus) { focused = true }
         // A file or 本轮差异 goes over the page: the keyboard goes first, or it comes back over the card on return
         // (0.4.0 screenshots: the card stayed under the keyboard).
-        .onChange(of: model.workspace.pane) { if ["file", "diff"].contains(model.workspace.pane ?? "") { focused = false } }
+        .onChange(of: model.workspace.pane) { _, pane in
+            if pane == "file" || pane == "diff" { focused = false }
+        }
+    }
+
+    var body: some View {
+        editorWithFocus
         .alert(confirmTitle, isPresented: confirmShown, presenting: confirming) { option in
             Button("取消", role: .cancel) {}
             Button("确认选择此权限") {

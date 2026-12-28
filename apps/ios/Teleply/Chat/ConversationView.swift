@@ -101,7 +101,7 @@ struct ConversationView: View {
                                                            now: Int64(Date().timeIntervalSince1970 * 1000), olderUnread: model.olderAvailable),
                                                rec, old: control.queued)
         let cards = timeline.cards
-        ScrollView {
+        return ScrollView {
             // A plain stack, not a lazy one: with LazyVStack the area above the input card went blank after the
             // keyboard came up (0.3.0 screenshots on iOS 26.5, two runs of three). Pages hold 60 messages, the
             // long demo 200; how that scrolls on a phone is T04.
