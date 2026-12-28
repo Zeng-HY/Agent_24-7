@@ -24,9 +24,10 @@ class WalkCase: XCTestCase {
     /// [voice]: a hold hears these words; empty, it hears nothing at all.
     /// [unhurried]: the sample's tasks keep running while a slow simulator is being looked at.
     /// [family]: some conversations of the sample stand under others.
+    /// [levels]: open conversations of the sample offer levels too.
     /// [living]: the dust of the gold bar moves. It rests otherwise, so that the finger need not wait and pictures can be compared.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
-                           family: Bool = false, living: Bool = false) -> Walk {
+                           family: Bool = false, levels: Bool = false, living: Bool = false) -> Walk {
         continueAfterFailure = !failFast
         let app = XCUIApplication()
         let english = variant == "en"
@@ -37,6 +38,7 @@ class WalkCase: XCTestCase {
         }
         if unhurried { arguments.append("-TeleplyUnhurried") }
         if family { arguments.append("-TeleplyDemoFamily") }
+        if levels { arguments.append("-TeleplyDemoLevels") }
         if !living { arguments.append("-TeleplyStillDust") }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
         if variant == "pdf" { arguments.append("-TeleplyTestPDF") }

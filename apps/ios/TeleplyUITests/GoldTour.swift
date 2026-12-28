@@ -133,6 +133,42 @@ final class GoldTour: WalkCase {
         _ = w.ready("page.details.open")
     }
 
+    /// An open conversation has the same gold bar in its details: another level, another model, and the level goes along where it can.
+    @MainActor func testLevelInsideAConversation() {
+        let w = launch(unhurried: true, levels: true)
+        w.tap("main.suggestion.2")
+        _ = w.ready("page.title")
+        w.tap("page.title")
+        _ = w.ready("page.details.open")
+        @MainActor func says(_ words: [String], _ level: String, _ what: String) {
+            guard let row = w.ready("page.model"), let bar = w.ready("page.effort") else { return }
+            for _ in 0..<15 where !words.allSatisfy({ row.label.contains($0) }) { Thread.sleep(forTimeInterval: 1) }
+            let label = row.label
+            XCTAssertTrue(words.allSatisfy { label.contains($0) }, "\(what): “\(label)” instead of \(words)")
+            XCTAssertEqual(bar.value as? String, level, what)
+        }
+        says(["Standard", "中"], "中", "At first")
+        w.snap("details")
+        w.tapStop("page.effort", 2, of: 6)
+        says(["Standard", "高"], "高", "A tap on the third stop")
+        w.tap("page.model")
+        w.tapLabel("Mini")
+        says(["Mini", "高"], "高", "Another model keeps the level")
+        w.snap("details-mini")
+        w.tap("page.model")
+        w.tapLabel("Standard")
+        says(["Standard", "高"], "高", "And back")
+        w.tapStop("page.effort", 5, of: 6)
+        says(["Standard", "Ultra"], "Ultra", "The last stop")
+        w.snap("details-ultra")
+        w.tap("page.model")
+        w.tapLabel("Mini")
+        says(["Mini", "中"], "中", "A model without that level takes its own")
+        w.at(0.05, 0.5).tap()
+        w.gone("page.details.open", "The details stayed open")
+        w.backToMain()
+    }
+
     // MARK: The plus and the microphone
 
     /// The plus stands right of the microphone, in the same row, and what it offers comes up in both places.

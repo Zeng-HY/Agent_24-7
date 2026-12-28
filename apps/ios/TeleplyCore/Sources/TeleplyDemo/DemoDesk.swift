@@ -618,7 +618,8 @@ private extension ComputerState {
             let choices = story.choices(chat.app)
             for field in ["model", "permission", "effort", "speed"] where body.has(field) {
                 let value = body[field].string()
-                chat.picks[field] = choices[field]["options"].array.first { $0["value"].string() == value }
+                let offered = field == "effort" ? choices["model"]["options"].array.flatMap { $0["efforts"].array } : choices[field]["options"].array
+                chat.picks[field] = offered.first { $0["value"].string() == value }
                     ?? ["value": .string(value), "label": .string(value)]
             }
             chat.version += 1

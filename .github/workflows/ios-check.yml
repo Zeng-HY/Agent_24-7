@@ -46,6 +46,7 @@ jobs:
               GoldTour/testLevelOnTheMainPage
               GoldTour/testModelsKeepTheLevel
               GoldTour/testSendsWhatItShows
+              GoldTour/testLevelInsideAConversation
               GoldTour/testPlusBesideTheMicrophone
               GoldTour/testQuoteAConversation
               GoldTour/testMicrophoneOfTheMainPage
@@ -102,6 +103,7 @@ jobs:
               GoldTour/testLevelOnTheMainPage
               GoldTour/testPlusBesideTheMicrophone
               GoldTour/testSendsWhatItShows
+              GoldTour/testLevelInsideAConversation
               GoldTour/testList
               GoldTour/testFilter
               GoldTour/testNumberUnfolds
@@ -160,6 +162,7 @@ jobs:
               GoldTour/testLevelOnTheMainPage
               GoldTour/testModelsKeepTheLevel
               GoldTour/testSendsWhatItShows
+              GoldTour/testLevelInsideAConversation
               GoldTour/testPlusBesideTheMicrophone
               GoldTour/testQuoteAConversation
               GoldTour/testMicrophoneOfTheMainPage
@@ -249,6 +252,7 @@ jobs:
               GoldTour/testLevelOnTheMainPage
               GoldTour/testPlusBesideTheMicrophone
               GoldTour/testSendsWhatItShows
+              GoldTour/testLevelInsideAConversation
               GoldTour/testList
               GoldTour/testFilter
               GoldTour/testNumberUnfolds
