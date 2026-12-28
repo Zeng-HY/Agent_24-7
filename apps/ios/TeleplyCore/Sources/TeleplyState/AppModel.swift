@@ -278,6 +278,9 @@ public final class AppModel {
     @ObservationIgnored var foreground = true
     @ObservationIgnored var renewedSinceBackground = false
     @ObservationIgnored var devicePoll: Task<Void, Never>?
+    @ObservationIgnored var lastPresenceRead: Date?
+    @ObservationIgnored var readingPresence = false
+    public let directoryQuota = DirectoryQuota()
     @ObservationIgnored var listPoll: Task<Void, Never>?
     /// Back from a conversation the list is read by back() itself; the 10 s read then starts with a wait.
     @ObservationIgnored var listJustRead = false
@@ -1002,11 +1005,34 @@ public final class AppModel {
         }
     }
 
-    /// 我的电脑 is read again every 15 s while it is shown (web account page), quietly.
+    /// Both the switcher and the current chat use these values. Never change the selected
+    /// computer or reset a conversation because a network read failed.
+    public func refreshDevicePresence() async {
+        guard foreground, !expired, !fixture, let previous = account, !readingPresence,
+              Date().timeIntervalSince(lastPresenceRead ?? .distantPast) >= 3 else { return }
+        readingPresence = true
+        defer { readingPresence = false }
+        let site = origin, owner = scope, generation = clientGeneration
+        guard let latest = try? await client.account(), !Task.isCancelled, foreground,
+              !expired, !fixture, origin == site, scope == owner, clientGeneration == generation,
+              latest.email == previous.email, account == previous else { return }
+        lastPresenceRead = Date()
+        if previous != latest { account = latest }
+        if var selected = device {
+            if let current = latest.devices.first(where: { $0.id == selected.id }) {
+                if current != selected { device = current }
+            } else if selected.connectable {
+                selected.connectable = false
+                device = selected
+            }
+        }
+    }
+
     func pollDevices(_ on: Bool) {
         guard on else {
             devicePoll?.cancel()
             devicePoll = nil
+            lastPresenceRead = nil
             return
         }
         guard devicePoll == nil else { return }
@@ -1014,10 +1040,8 @@ public final class AppModel {
             while !Task.isCancelled {
                 guard let pacer = self?.services.pacer else { return }
                 do { try await pacer.wait(.seconds(15)) } catch { return }
-                guard let self, !self.busy, self.screen == .devices, self.account != nil else { continue }
-                let origin = self.origin
-                guard let account = try? await self.client.account(), self.screen == .devices, self.origin == origin else { continue }
-                if self.account != account { self.account = account }
+                guard !Task.isCancelled else { return }
+                await self?.refreshDevicePresence()
             }
         }
     }
@@ -1076,7 +1100,8 @@ public final class AppModel {
         let newPage = isNewPage(key?.chat)
         pollList(foreground && listShown && device != nil && !expired)
         pollListRevision(foreground && listShown && device != nil && !expired)
-        pollDevices(foreground && screen == .devices && account != nil && !fixture)
+        pollDevices(foreground && account != nil && !expired && !fixture)
+        directoryQuota.bind(self, active: foreground && !expired)
         conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !newPage, synthetic: fixture) { [weak self] frame, key in
             self?.apply(frame, for: key)
         }

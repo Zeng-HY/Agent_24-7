@@ -19,7 +19,6 @@ struct ConversationView: View {
     @Environment(Chrome.self) private var chrome
     @Environment(HoldStage.self) private var holdStage: HoldStage?
     @Environment(\.newLook) private var newLook
-    @Environment(\.colorScheme) private var phoneScheme
     @State private var typing = false
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var details = false
@@ -347,14 +346,20 @@ struct ConversationView: View {
 
     private func pageHeader(_ control: Control) -> some View {
         HStack(spacing: 8) {
-            GiltDisc(symbol: "text.alignleft", label: L("目录")) {
-                if wide { listCollapsed.toggle() }
-                else if holdStage?.busy != true, model.workspace.pane == nil, !details { chrome.openDrawer() }
+            GiltDisc(symbol: "line.3.horizontal", label: L("目录")) {
+                guard holdStage?.busy != true, holdStage?.dictating != true,
+                      model.workspace.pane == nil, !details else { return }
+                dismissHomeKeyboard()
+                chrome.openDrawer()
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
             .accessibilityIdentifier("page.directory")
-            PageTitle(model: model, phoneScheme: phoneScheme)
-                .frame(maxWidth: .infinity)
+            if wide {
+                GiltDisc(symbol: "sidebar.left", label: L(listCollapsed ? "展开对话列表" : "收起对话列表")) {
+                    listCollapsed.toggle()
+                }
+            }
+            conversationHeading
             if model.desk.record(of: model.conversation.key) == nil, canStop(control) {
                 StopPill(enabled: control.available && !model.conversation.submitting && !model.workspace.busy) {
                     if model.app == "claude" {
@@ -362,14 +367,47 @@ struct ConversationView: View {
                     } else { model.conversation.stop() }
                 }
             }
-            GiltDisc(symbol: "text.alignright", label: L("详情")) {
-                withAnimation(motion) { details = true }
-            }
-            .disabled(isNewPage(model.chat?.id))
-            .accessibilityIdentifier("page.details")
+            NewConversationDisc(model: model, reading: true)
+                .disabled(attachments.busy)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 4)
+    }
+
+    private var conversationHeading: some View {
+        let item = model.openItem
+        let rec = model.desk.record(of: model.conversation.key)
+        let names = [rec?.title, item?.title, model.chat?.title, item.flatMap { model.row(of: $0.key)?.name }]
+        let title = names.compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
+        let app = [item?.app, rec?.app, model.chat?.app, model.app].compactMap { $0 }.first { !$0.isEmpty } ?? model.app
+        return HStack(spacing: 0) {
+            Button(action: showDetails) {
+                HStack(spacing: 6) {
+                    SourceMark(app: app, size: 18)
+                    Text(verbatim: title).font(.headline).lineLimit(1).truncationMode(.middle)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text(verbatim: model.catalog.name(app) + " " + title))
+            .accessibilityHint(Text("详情"))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("page.title")
+            Button(action: showDetails) {
+                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("详情"))
+            .accessibilityIdentifier("page.details")
+        }
+        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .disabled(isNewPage(model.chat?.id))
+    }
+
+    private func showDetails() {
+        guard holdStage?.busy != true, !chrome.drawer, model.workspace.pane == nil else { return }
+        dismissHomeKeyboard()
+        withAnimation(motion) { details = true }
     }
 
     @ToolbarContentBuilder

@@ -72,12 +72,15 @@ struct RootView: View {
         GeometryReader { geometry in
             let wide = isWide(for: geometry.size.width)
             content(wide: wide, windowWidth: geometry.size.width, windowControlsInset: WindowControls.inset)
+                .environment(\.slideInsets, geometry.safeAreaInsets)
                 // The model runs the list's 10 s read beside an open conversation only in this mode.
                 .onChange(of: wide, initial: true) { _, on in model.setSideBySide(on) }
                 .frame(maxWidth: forceNarrow ? Self.narrowPreview : .infinity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Palette.page)
+        .background {
+            (newLook && page == .workspace ? HomeInk.under : Palette.page).ignoresSafeArea()
+        }
     }
 
     /// Two columns are an iPad's, and only from [columnsFrom] on; an iPhone, portrait or landscape, always stays on

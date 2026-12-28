@@ -50,19 +50,19 @@ struct NewModelControl: View {
                             .presentationCompactAdaptation(.popover)
                     }
                     if options.offersFast {
-                        GiltDisc(symbol: "bolt.fill", label: "Fast", active: options.fast) { workspace.toggleNewFast() }
-                            .accessibilityAddTraits(options.fast ? .isSelected : [])
+                        RailFastButton(label: "Fast", active: options.fast) { workspace.toggleNewFast() }
                             .accessibilityIdentifier("new.fast")
                     }
                 }
             }
             if !levels.isEmpty {
-                NewChoiceRail(label: L("推理强度"), names: names, selected: selected, gold: true,
-                              ultra: level.lowercased() == "ultra" || atGoal, fast: options.fast, goal: atGoal,
+                ChampagneRail(label: L("推理强度"), names: names, selected: selected,
+                              ultra: level.lowercased() == "ultra", fast: options.fast, goal: atGoal,
                               preview: { tracking = $0 }) { i in
                     if levels.indices.contains(i) { workspace.selectNewEffort(levels[i]) }
                     else if !goal { workspace.toggleNewMode("goal") }
                 }
+                .id([options.app, options.model["id"].string()] + levels.map { $0["id"].string() } + names)
                 .accessibilityIdentifier("new.effort")
             } else if options.offers("goal") {
                 GiltDisc(symbol: "infinity", label: Labels.pick("一直做", english: "Goal"), active: goal) {

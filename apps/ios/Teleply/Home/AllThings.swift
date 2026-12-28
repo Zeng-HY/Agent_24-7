@@ -17,31 +17,36 @@ struct HomeCollection: View {
 
     var body: some View {
         let data = state.directory
+        let jobs = data.jobs.filter { state.allows($0.app) }
+        let active = data.active.filter { state.shows($0) }
+        let empty = jobs.isEmpty && active.isEmpty && !data.quiet.contains { state.shows($0) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(data.jobs) { job in
+                ForEach(jobs) { job in
                     Button { model.open(job) } label: {
                         HStack {
+                            SourceMark(app: job.app, size: 17)
                             Text(verbatim: job.name).font(.headline)
                             Spacer()
                             Image(systemName: "chevron.right")
                         }.frame(minHeight: 60).contentShape(Rectangle())
                     }.accessibilityIdentifier("home.capsule." + job.id)
                 }
-                ForEach(Array(data.active.enumerated()), id: \.element.id) { index, topic in
+                ForEach(Array(active.enumerated()), id: \.element.id) { index, topic in
                     HomeTopicRow(model: model, topic: topic, grid: grid, activeIndex: index)
                 }
                 ForEach(grid ? data.grid : data.list) { section in
-                    if grid || state.sort != .state { heading(section.id) }
+                    let topics = section.topics.filter { state.shows($0) }
+                    if !topics.isEmpty && (grid || state.sort != .state) { heading(section.id) }
                     if grid {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: cell), spacing: 18, alignment: .topLeading)],
                                   alignment: .leading, spacing: 20) {
-                            ForEach(section.topics) { topic in
+                            ForEach(topics) { topic in
                                 HomeTopicRow(model: model, topic: topic, grid: true)
                             }
                         }
                     } else {
-                        ForEach(section.topics) { topic in HomeTopicRow(model: model, topic: topic) }
+                        ForEach(topics) { topic in HomeTopicRow(model: model, topic: topic) }
                     }
                 }
                 MoreHomeRows(model: model)
@@ -60,12 +65,21 @@ struct HomeCollection: View {
             if phase == .interacting { state.tuning = false; state.asking = nil }
         }
         .overlay {
-            if data.topics.isEmpty && data.jobs.isEmpty && !HomeNotes(model: model).shown {
+            if empty && !HomeNotes(model: model).shown && data.partial.isEmpty {
                 if model.homeFromMemory { DelayedProgressLine(busy: true) }
-                else { ContentUnavailableView("还没有对话", systemImage: "bubble.left") }
+                else if state.included.isEmpty { ContentUnavailableView("还没有对话", systemImage: "bubble.left") }
+                else {
+                    Button { state.select(nil, from: []) } label: {
+                        Label(L("全部应用"), systemImage: "arrow.counterclockwise").frame(minHeight: 44)
+                    }.accessibilityIdentifier("home.sources.reset")
+                }
             }
         }
         .onTapGesture { state.tuning = false }
+        // A filter can exclude every item of the initial 40. Request the server's full phone window.
+        .onChange(of: model.desk.on && model.desk.book.more && !state.included.isEmpty, initial: true) { _, load in
+            if load { model.desk.show(400) }
+        }
         .accessibilityIdentifier(grid ? "home.all.page" : "home")
         .onChange(of: state.all || state.searching, initial: true) { _, expanded in
             if expanded && model.desk.on { model.desk.show(400) }
@@ -120,16 +134,12 @@ struct MoreHomeRows: View {
 struct ComputerMenu: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
-    @State private var usage = false
     @State private var archived = false
     @State private var aside: AsideSheet.Kind?
 
     var body: some View {
         Menu {
             computers
-            if (model.knownApps ?? []).contains(where: { model.showsUsage($0) }) {
-                Button("用量") { usage = true }.accessibilityIdentifier("all.usage")
-            }
             Button("收起来的") { aside = .away }.accessibilityIdentifier("all.away")
             Button("归档") { archived = true }.accessibilityIdentifier("all.archive")
             Button("自动任务") { aside = .programs }.accessibilityIdentifier("all.programs")
@@ -150,7 +160,6 @@ struct ComputerMenu: View {
         }
         .buttonStyle(PressScaleStyle())
         .accessibilityIdentifier("all.computer")
-        .sheet(isPresented: $usage) { NavigationStack { UsageView(model: model) } }
         .sheet(isPresented: $archived) { NavigationStack { ArchivedView(model: model) } }
         .sheet(item: $aside) { kind in AsideSheet(model: model, kind: kind) }
     }

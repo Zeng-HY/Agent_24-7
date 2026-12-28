@@ -92,7 +92,10 @@ struct HomeChildren: View {
                     Button { choose(destination(child)) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: child.title).scaledFont(17.5, .semibold).lineLimit(2)
+                                HStack(spacing: 6) {
+                                    SourceMark(app: child.item.app, size: 17)
+                                    Text(verbatim: child.title).scaledFont(17.5, .semibold).lineLimit(2)
+                                }
                                 Text(verbatim: child.line).scaledFont(14.5).foregroundStyle(HomeInk.dim).lineLimit(2)
                             }
                             Spacer()

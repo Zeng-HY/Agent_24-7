@@ -5,7 +5,10 @@ import TeleplyState
 struct HomeQuickPanel: View {
     let model: AppModel
     let panel: HomePanel
-    let usage: () -> Void
+    init(model: AppModel, panel: HomePanel, usage: (() -> Void)? = nil) {
+        self.model = model
+        self.panel = panel
+    }
     @Environment(HomeState.self) private var page
     @Environment(Chrome.self) private var chrome
     @Environment(\.accessibilityReduceMotion) private var still
@@ -47,13 +50,7 @@ struct HomeQuickPanel: View {
                     }.frame(minHeight: 44)
                 }.accessibilityIdentifier("home.settings.full")
             } else {
-                QuickUsage(model: model)
-                Button {
-                    close()
-                    usage()
-                } label: {
-                    Label("用量详情", systemImage: "chevron.right").frame(minHeight: 44)
-                }
+                DirectoryUsage(model: model)
             }
         }
         .buttonStyle(.plain)
@@ -107,6 +104,7 @@ private struct QuickPreferences: View {
             }
         }
         .task(id: model.homePlace) { await model.pushRefresh() }
+        .task(id: model.homePlace) { await model.refreshDevicePresence() }
     }
 }
 
@@ -163,72 +161,5 @@ private struct StepPreference: View {
                 if let preview, selected != preview { set(preview) }
                 preview = nil
             })
-    }
-}
-
-private struct QuickUsage: View {
-    let model: AppModel
-    @State private var report: UsageReport?
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let report {
-                if report.codex.available { limits("codex", report.codex.windows, "") }
-                if report.claude.available { limits("claude", report.claude.windows, report.claude.text) }
-                ForEach(report.agents.keys.sorted(), id: \.self) { app in
-                    if let agent = report.agents[app], agent.available {
-                        limits(app, agent.windows, agent.text)
-                    }
-                }
-                if !report.codex.available && !report.claude.available && !report.agents.values.contains(where: \.available) {
-                    Text("暂时读不到用量").font(.footnote)
-                }
-            } else if let error {
-                Text(verbatim: error).font(.footnote)
-            } else { ProgressView().frame(maxWidth: .infinity) }
-        }
-        .task(id: model.homePlace) {
-            let owner = model.homePlace
-            do {
-                let data = try await model.deviceCall("usage", query: [("live", "1")])
-                guard !Task.isCancelled, model.homePlace == owner else { return }
-                report = UsageReport.parse(data)
-            } catch {
-                if !Task.isCancelled, model.homePlace == owner { self.error = describe(error) }
-            }
-        }
-    }
-
-    private func limits(_ app: String, _ windows: [UsageWindow], _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            SourceMark(app: app, size: 21, color: HomeInk.text)
-            if windows.isEmpty { Text(verbatim: text.isEmpty ? model.catalog.name(app) : text).bold() }
-            else {
-                VStack(spacing: 8) {
-                    ForEach(Array(windows.enumerated()), id: \.offset) { idx, window in
-                        let left = max(0, min(100, 100 - window.usedPercent))
-                        HStack {
-                            GeometryReader { proxy in
-                                HomeInk.track.overlay(alignment: .leading) {
-                                    Gilt.gold.frame(width: proxy.size.width * CGFloat(left) / 100)
-                                }.clipShape(Capsule())
-                            }.frame(height: idx == 0 ? 14 : 5)
-                            Text(verbatim: reset(window, left)).font(.subheadline).monospacedDigit()
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(verbatim: [model.catalog.name(app), window.name, L("剩余"),
-                                                            "\(left)%", reset(window, left)].joined(separator: " ")))
-                    }
-                }
-            }
-        }
-    }
-
-    private func reset(_ window: UsageWindow, _ left: Int) -> String {
-        guard let at = window.resetsAt, at > 0 else { return window.resetsText.isEmpty ? "\(left)%" : window.resetsText }
-        let date = Date(timeIntervalSince1970: Double(at))
-        if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
-        return date.formatted(.dateTime.month().day())
     }
 }

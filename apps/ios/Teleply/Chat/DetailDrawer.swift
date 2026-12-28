@@ -11,17 +11,18 @@ struct DetailDrawer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(PageConfirmation.self) private var confirmation
+    @Environment(\.slideInsets) private var edges
     @State private var width: CGFloat = 402
     @State private var travel: CGFloat?
     @State private var controls = CGRect.null
+    @State private var closing = false
 
     private var span: CGFloat { min(420, max(0, width - 64)) }
-    private var shift: CGFloat { travel ?? (open ? span : 0) }
+    private var shift: CGFloat { still ? (open ? span : 0) : travel ?? (open ? span : 0) }
 
     func body(content: Content) -> some View {
         content
-            .background(Color(uiColor: .systemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: shift == 0 ? 0 : 46, style: .continuous))
+            .slideSurface(edges, radius: 46 * shift / max(1, span), fill: HomeInk.paper)
             .accessibilityHidden(open)
             .allowsHitTesting(!open)
             .overlay {
@@ -33,16 +34,18 @@ struct DetailDrawer: ViewModifier {
             .shadow(color: .black.opacity(shift > 0 ? 0.10 : 0), radius: 24, x: 8)
             .offset(x: -shift)
             .background(alignment: .trailing) {
-                if shift > 0 || open {
+                if shift > 0 || open || closing {
                     ConversationDetails(model: model, controls: $controls, close: { settle(false) })
                         .frame(width: span)
+                        .transition(.identity)
                         .offset(x: (span - shift) * 0.32)
                         .allowsHitTesting(open && travel == nil)
                         .accessibilityHidden(!open)
                         .accessibilityAction(.escape) { settle(false) }
                 }
             }
-            .background(Look.pair(0xF0EFEC, 0x191917).ignoresSafeArea())
+            .slideSurface(edges, radius: 0, fill: HomeInk.under)
+            .background(HomeInk.under.ignoresSafeArea(.container))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .contentShape(Rectangle())
             .gesture(DetailPan(begins: { velocity, point in
@@ -57,12 +60,20 @@ struct DetailDrawer: ViewModifier {
                 let quick = open ? speed > 650 : speed < -650
                 settle(!cancelled && (distance > span * 0.4 || quick) ? !open : open)
             }))
-            .onChange(of: model.conversation.key) { travel = nil; open = false }
-            .onDisappear { travel = nil }
+            .onChange(of: open) { _, showing in if showing { dismissHomeKeyboard() } }
+            .onChange(of: model.conversation.key) { travel = nil; open = false; closing = false }
+            .onDisappear { travel = nil; closing = false }
     }
 
     private func settle(_ next: Bool) {
-        withAnimation(still ? nil : Gilt.motion) { open = next; travel = nil }
+        // Leave the inspector mounted until the reader covers it, including a cancelled pan.
+        closing = !still && !next && shift > 0
+        withAnimation(still ? nil : Gilt.motion, completionCriteria: .removed) {
+            open = next
+            travel = nil
+        } completion: {
+            if !open && travel == nil { closing = false }
+        }
     }
 }
 
@@ -81,7 +92,7 @@ private struct DetailPan: UIGestureRecognizerRepresentable {
             origin = touch.location(in: nil)
             var view = touch.view
             while let current = view {
-                if current is UITextField || current is UITextView { return false }
+                if current is UITextField || current is UITextView || current is UISlider { return false }
                 if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
                 if current === recognizer.view { break }
                 view = current.superview
@@ -129,12 +140,16 @@ private struct ConversationDetails: View {
         let item = model.openItem
         let rec = model.desk.record(of: model.conversation.key)
         let row = item.flatMap { model.row(of: $0.key) }
-        let title = [row?.name, rec?.title, item?.title, model.chat?.title].compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
+        let title = [rec?.title, item?.title, model.chat?.title, row?.name].compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
         let chat: Chat? = item.flatMap { model.chatsByKey[$0.key] } ?? model.chat
         let folder = [rec?.folder, chat?.folder, rec?.cwd].compactMap { $0 }.first { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(verbatim: title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 6) {
+                    let source = [item?.app, rec?.app, chat?.app].compactMap { $0 }.first { !$0.isEmpty }
+                    SourceMark(app: source ?? model.app, size: 20)
+                    Text(verbatim: title).font(.headline).lineLimit(2).truncationMode(.middle)
+                }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 ConversationMenu(model: model)
             }
@@ -249,11 +264,11 @@ private struct RelatedConversations: View {
             List {
                 ForEach(children.filter { matches($0.title, $0.preview) }, id: \.self) { child in
                     Button { close(); model.openChild(child, parent: parent) } label: {
-                        line(child.title, child.preview)
+                        line(child.title, child.preview, app: child.app.isEmpty ? model.app : child.app)
                     }
                 }
                 ForEach(rows.filter { matches($0.title, $0.line) }) { item in
-                    Button { close(); model.open(item) } label: { line(item.title, item.line) }
+                    Button { close(); model.open(item) } label: { line(item.title, item.line, app: item.app) }
                 }
                 if let parent, parent.childCount > parent.children.count + (model.moreKids[rowKey(parent)]?.count ?? 0) {
                     Button("显示更多") { model.moreChildren(parent) }
@@ -271,9 +286,12 @@ private struct RelatedConversations: View {
         filter.isEmpty || title.localizedCaseInsensitiveContains(filter) || preview.localizedCaseInsensitiveContains(filter)
     }
 
-    private func line(_ title: String, _ preview: String) -> some View {
+    private func line(_ title: String, _ preview: String, app: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title).font(.headline).lineLimit(1)
+            HStack(spacing: 6) {
+                SourceMark(app: app, size: 16)
+                Text(verbatim: title).font(.headline).lineLimit(1)
+            }
             if !preview.isEmpty { Text(verbatim: preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
         }
     }

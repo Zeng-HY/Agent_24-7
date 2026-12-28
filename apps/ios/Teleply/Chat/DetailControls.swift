@@ -7,6 +7,7 @@ struct DetailControls: View {
     let model: AppModel
     let rec: DeskRecord
     let owner: Int
+    @State private var effortPreview: String?
     @Environment(PageConfirmation.self) private var confirmation
 
     var body: some View {
@@ -28,7 +29,7 @@ struct DetailControls: View {
                 } label: {
                     HStack {
                         Label(rec.pick("model")?.label ?? L("模型"), systemImage: "cpu")
-                        if let effort = rec.pick("effort") { Text(verbatim: effort.label).bold() }
+                        if let effort = rec.pick("effort") { Text(verbatim: effortPreview ?? effort.label).bold() }
                     }
                     .frame(minHeight: 44).multilineTextAlignment(.leading)
                 }
@@ -40,8 +41,10 @@ struct DetailControls: View {
                 }
             }
             if let here, here.efforts.count > 1, let effort = rec.pick("effort") {
-                ChoiceTrack(values: here.efforts, current: effort, gold: true, fast: speed != DeskChoices.plainSpeed) { value, _ in
-                    choose(["effort": DeskPick(value.value, value.label)])
+                ChoiceTrack(values: here.efforts, current: effort, gold: true,
+                            fast: speed != DeskChoices.plainSpeed && here.speeds.contains { $0.value == speed },
+                            preview: { effortPreview = $0 }) { value, confirmed in
+                    choose(["effort": DeskPick(value.value, value.label)], confirmed: confirmed)
                 }
                 .id(here.value)
             }
@@ -60,7 +63,7 @@ struct DetailControls: View {
     @ViewBuilder private func speeds(_ values: [DeskValue], _ current: String) -> some View {
         if values.count == 2, let next = values.first(where: { $0.value != current }),
            let quick = values.first(where: { $0.value != DeskChoices.plainSpeed }) {
-            GiltDisc(symbol: "bolt.fill", label: quick.label, active: current == quick.value) {
+            RailFastButton(label: quick.label, active: current == quick.value) {
                 choose(["speed": DeskPick(next.value, next.label)])
             }
         } else {
@@ -90,9 +93,9 @@ private struct ChoiceTrack: View {
     let current: DeskPick
     let gold: Bool
     let fast: Bool
+    var preview: (String?) -> Void = { _ in }
     let select: (DeskValue, Bool) -> Void
     @Environment(PageConfirmation.self) private var confirmation
-    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.dynamicTypeSize) private var size
     @State private var id = UUID()
     @State private var dragging: Int?
@@ -110,17 +113,32 @@ private struct ChoiceTrack: View {
     private var title: String { gold ? L("推理") : L("权限") }
 
     var body: some View {
-        let stack = gold || size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        stack {
-            if !gold {
-                Label(label, systemImage: "shield")
-                    .foregroundStyle(armed != nil ? Color.red : Color.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if values.count > 1 {
-                track.frame(maxWidth: gold || size.isAccessibilitySize ? .infinity : 118)
-                if gold, dragging != nil {
-                    Text(verbatim: label).font(.subheadline.bold()).foregroundStyle(.secondary)
+        Group {
+            if gold {
+                let value = dragging.map { values.indices.contains($0) ? values[$0].value : current.value } ?? current.value
+                ChampagneRail(label: title, names: values.map(\.label), selected: armed == nil ? index : displayed,
+                              ultra: value.lowercased() == "ultra", fast: fast, goal: value == "persistent",
+                              pending: armed != nil, confirm: confirm, preview: { target in
+                    dragging = target
+                    preview(target.flatMap { values.indices.contains($0) ? values[$0].label : nil })
+                }, choose: pick)
+                .id(values.map(\.value))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    trackFrame = $0
+                    confirmation.move(id, to: $0)
+                }
+                .accessibilityAction { confirm() }
+                .accessibilityHint(Text(verbatim: armed?.hint ?? ""))
+                .accessibilityIdentifier("page.effort")
+            } else {
+                let stack = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                stack {
+                    Label(label, systemImage: "shield")
+                        .foregroundStyle(armed != nil ? Color.red : Color.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if values.count > 1 {
+                        track.frame(maxWidth: size.isAccessibilitySize ? .infinity : 118)
+                    }
                 }
             }
         }
@@ -131,17 +149,11 @@ private struct ChoiceTrack: View {
 
     private var track: some View {
         GeometryReader { proxy in
-            let diameter: CGFloat = gold ? 44 : 26
+            let diameter: CGFloat = 26
             let width = max(1, proxy.size.width - diameter)
             let offset = width * CGFloat(displayed ?? 0) / CGFloat(max(1, values.count - 1))
             ZStack(alignment: .leading) {
-                Capsule().fill(.secondary.opacity(0.16)).frame(height: gold ? 36 : 30)
-                if gold, displayed != nil {
-                    Capsule().fill(Gilt.gold)
-                        .overlay { particles }
-                        .clipShape(Capsule())
-                        .frame(width: offset + diameter, height: 36)
-                }
+                Capsule().fill(.secondary.opacity(0.16)).frame(height: 30)
                 HStack(spacing: 0) {
                     ForEach(values.indices, id: \.self) { i in
                         if i > 0 { Spacer(minLength: 0) }
@@ -189,7 +201,7 @@ private struct ChoiceTrack: View {
         }
         .accessibilityAction { confirm() }
         .accessibilityHint(Text(verbatim: armed?.hint ?? ""))
-        .accessibilityIdentifier(gold ? "page.effort" : "page.permission")
+        .accessibilityIdentifier("page.permission")
     }
 
     private func position(_ x: CGFloat, _ diameter: CGFloat, _ width: CGFloat) -> Int {
@@ -217,22 +229,6 @@ private struct ChoiceTrack: View {
         confirmation.clear(id)
         pending = nil
         dragging = nil
-    }
-
-    private var particles: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: still)) { context in
-            let level = displayed ?? 0
-            let streaks = fast
-            let time = still ? 0 : context.date.timeIntervalSinceReferenceDate
-            Canvas { canvas, area in
-                let distance = time * (streaks ? 44 : 20) + (level >= 5 ? 8 * sin(time * 3) : 0)
-                for i in 0..<(6 + level * 9) {
-                    let x = (Double(i * 47) + distance).truncatingRemainder(dividingBy: max(1, Double(area.width)))
-                    let y = Double((i * 13) % 31) + 2
-                    let spot = CGRect(x: x, y: y, width: streaks ? 6 : 2, height: 2)
-                    canvas.fill(Path(roundedRect: spot, cornerRadius: 1), with: .color(.white.opacity(0.7)))
-                }
-            }
-        }
+        if gold { preview(nil) }
     }
 }

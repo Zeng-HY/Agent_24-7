@@ -2,6 +2,22 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
+extension EnvironmentValues {
+    @Entry var slideInsets: EdgeInsets = EdgeInsets()
+}
+
+extension View {
+    /// Expand the layer *before* applying rounded clipping. The inverse padding keeps the
+    /// original proposal for the navigation stack, scroll views and safe-area controls.
+    func slideSurface(_ insets: EdgeInsets, radius: CGFloat, fill: Color) -> some View {
+        self.padding(insets)
+            .background(fill, ignoresSafeAreaEdges: [])
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .padding(EdgeInsets(top: -insets.top, leading: -insets.leading,
+                                bottom: -insets.bottom, trailing: -insets.trailing))
+    }
+}
+
 struct DirectoryHost<Content: View>: View {
     let model: AppModel
     let inset: CGFloat
@@ -11,6 +27,7 @@ struct DirectoryHost<Content: View>: View {
     @Environment(HoldStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.slideInsets) private var edges
     @State private var travel: CGFloat?
 
     var body: some View {
@@ -19,13 +36,12 @@ struct DirectoryHost<Content: View>: View {
             let rest = chrome.drawer ? width : 0
             let x = still ? rest : travel ?? rest
             ZStack(alignment: .leading) {
-                DirectoryView(model: model, inset: inset)
+                DirectoryView(model: model, inset: inset, height: proxy.size.height)
                     .environment(\.homeAnimating, chrome.drawer)
                     .frame(width: width)
-                    .allowsHitTesting(chrome.drawer)
+                    .allowsHitTesting(chrome.drawer && travel == nil)
                     .accessibilityHidden(!chrome.drawer)
                 content
-                    .background(HomeInk.paper)
                     .allowsHitTesting(!chrome.drawer)
                     .accessibilityHidden(chrome.drawer)
                     .overlay {
@@ -36,19 +52,19 @@ struct DirectoryHost<Content: View>: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 46 * x / width, style: .continuous))
+                    .slideSurface(edges, radius: 46 * x / width, fill: HomeInk.paper)
                     .offset(x: x)
             }
-            .frame(width: proxy.size.width, alignment: .leading)
-            .background(HomeInk.under.ignoresSafeArea())
-            .clipped()
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            .slideSurface(edges, radius: 0, fill: HomeInk.under)
+            .background(HomeInk.under.ignoresSafeArea(.container))
             .animation(still || travel != nil ? nil : Gilt.motion, value: chrome.drawer)
             .gesture(SidePan(stage: stage, begins: { velocity in
                 guard !voiceOver, model.workspace.pane == nil, page.quick == nil,
                       !stage.dictating, !chrome.conversationDetails else { return false }
                 if chrome.drawer { return velocity < 0 }
                 guard velocity > 0 else { return false } // The conversation owns a leftward drag.
-                return model.screen == .reading || (!page.all && !page.typing && !page.searching)
+                return model.screen == .reading || (!page.all && !page.typing && !page.searching && !page.tuning)
             }, change: { dx in
                 page.sliding = true
                 travel = min(width, max(0, rest + dx))
@@ -68,11 +84,13 @@ struct DirectoryHost<Content: View>: View {
                 page.tuning = false
                 page.quick = nil
                 if open {
+                    dismissHomeKeyboard()
                     page.rest()
                     model.desk.show(400)
                 }
             }
-            .onChange(of: model.homePlace) { travel = nil }
+            .onChange(of: proxy.size.width) { travel = nil; page.sliding = false }
+            .onChange(of: model.homePlace) { travel = nil; page.sliding = false }
             .onChange(of: model.conversation.key) { if chrome.drawer { chrome.closeDrawer() } }
             .onDisappear {
                 travel = nil
@@ -86,12 +104,13 @@ struct DirectoryHost<Content: View>: View {
 private struct DirectoryView: View {
     let model: AppModel
     let inset: CGFloat
+    let height: CGFloat
     @Environment(HomeState.self) private var page
     @Environment(Chrome.self) private var chrome
     @State private var expanded: Set<String> = []
     @State private var pinned = false
     @State private var archive = false
-    @State private var usage = false
+    @State private var unfolded = Set<String>()
 
     private var selected: String? {
         guard model.screen == .reading, let chat = model.chat else { return nil }
@@ -105,7 +124,7 @@ private struct DirectoryView: View {
         VStack(spacing: 0) {
             ComputerMenu(model: model)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 16 + inset).padding(.bottom, 14)
+                .padding(.leading, 16 + inset).padding(.bottom, 6)
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -151,7 +170,12 @@ private struct DirectoryView: View {
                             }
                         }
                         if let key = selected, data.topics[key] == nil, let chat = model.chat {
-                            label("bubble.left", chat.title).bold().background(HomeInk.paper, in: Capsule())
+                            HStack(spacing: 6) {
+                                SourceMark(app: chat.app.isEmpty ? model.app : chat.app, size: 16)
+                                Text(verbatim: chat.title).lineLimit(1).bold()
+                            }
+                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .background(HomeInk.paper, in: Capsule())
                         }
                         MoreHomeRows(model: model)
                     }
@@ -168,15 +192,15 @@ private struct DirectoryView: View {
                     }
                 }
             }
+            .frame(maxHeight: .infinity)
+            DirectoryUsage(model: model)
+                .frame(maxWidth: .infinity)
+                .frame(height: min(132, max(44, height * 0.22)), alignment: .bottom)
+                .clipped().contentShape(Rectangle())
+                .accessibilityIdentifier("directory.usage")
             HStack {
-                HStack(spacing: 0) {
-                    HomeTool(symbol: "archivebox", label: L("归档")) { archive = true }
-                        .accessibilityIdentifier("directory.archive")
-                    if (model.knownApps ?? []).contains(where: { model.showsUsage($0) }) {
-                        HomeTool(symbol: "gauge.with.dots.needle.50percent", label: L("用量")) { page.quick = .usage }
-                            .accessibilityIdentifier("directory.usage")
-                    }
-                }.glassEffect(.regular, in: Capsule())
+                GiltDisc(symbol: "archivebox", label: L("归档"), size: 50) { archive = true }
+                    .accessibilityIdentifier("directory.archive")
                 Spacer()
                 GiltDisc(symbol: "gearshape", label: L("设置"), size: 50) { page.quick = .settings }
                     .accessibilityIdentifier("directory.settings")
@@ -185,22 +209,21 @@ private struct DirectoryView: View {
         }
         .background(HomeInk.under.ignoresSafeArea())
         .overlay(alignment: .bottom) {
-            if chrome.drawer, let panel = page.quick {
-                HomeQuickPanel(model: model, panel: panel) { usage = true }
+            if chrome.drawer, page.quick == .settings {
+                HomeQuickPanel(model: model, panel: .settings) {}
             }
         }
         .sheet(isPresented: $archive) { NavigationStack { ArchivedView(model: model) } }
-        .sheet(isPresented: $usage) { NavigationStack { UsageView(model: model) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawer")
         .accessibilityAction(.escape) { chrome.closeDrawer() }
-        .onChange(of: model.homePlace) { expanded = []; pinned = false }
+        .onChange(of: model.homePlace) { expanded = []; pinned = false; unfolded = [] }
     }
 
     private func label(_ symbol: String, _ title: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol).frame(width: 22)
-            Text(verbatim: title).lineLimit(2)
+            Text(verbatim: title).lineLimit(1).truncationMode(.middle)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -208,37 +231,85 @@ private struct DirectoryView: View {
     }
 
     private func line(_ topic: HomeTopic, selected: Bool, pin: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                chrome.closeDrawer()
-                if self.selected != topic.id { model.open(topic.item) }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(verbatim: topic.title).lineLimit(1).fontWeight(selected || topic.unread ? .semibold : .regular)
-                    Spacer(minLength: 2)
-                    if topic.status != .quiet { HomeIndicator(topic: topic, compact: true) }
-                    else if topic.unread { Circle().frame(width: 6, height: 6) }
+        let children = page.directory.children[topic.id] ?? []
+        let count = max(children.count, topic.childCount)
+        let partial = topic.row.map { row in page.directory.partial.contains { $0.id == row.id } } ?? false
+        let key = (pin ? "pin." : "chat.") + topic.id
+        let show = unfolded.contains(key)
+        let highlight = selected && self.selected == topic.id
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 2) {
+                destination(topic, selected: highlight, id: "directory." + key)
+                if count > 0 || partial {
+                    Button {
+                        if show { unfolded.remove(key) }
+                        else if children.isEmpty { chrome.closeDrawer(); page.childrenOf = topic }
+                        else { unfolded.insert(key) }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: show ? "chevron.down" : "chevron.right").font(.caption2)
+                            if count > 0 { Text(verbatim: String(count)).monospacedDigit() }
+                            else { Image(systemName: "ellipsis") }
+                            if let active = page.directory.childActivity[topic.id] {
+                                HomeIndicator(topic: active, compact: true)
+                            }
+                        }
+                        .font(.footnote.weight(.medium)).foregroundStyle(HomeInk.dim)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .fixedSize()
+                    .accessibilityLabel(Text(verbatim: count > 0 ? LF("%lld 个子任务", count) : L("展开对话")))
+                    .accessibilityValue(Text(show ? "已展开" : "已折叠"))
+                    .accessibilityIdentifier((pin ? "directory.unfold.pin." : "home.unfold.") + (topic.row?.id ?? topic.id))
                 }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(selected && self.selected == topic.id ? HomeInk.paper : .clear, in: UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22))
-                .contentShape(Rectangle())
             }
-            .accessibilityAddTraits(selected && self.selected == topic.id ? .isSelected : [])
-            .accessibilityIdentifier((pin ? "directory.pin." : "directory.chat.") + topic.id)
-            if !pin {
-                if selected, let key = self.selected, key != topic.id, let child = page.directory.topics[key] {
-                    Button { chrome.closeDrawer() } label: {
-                        Label(child.title, systemImage: "arrow.turn.down.right")
-                            .font(.subheadline.weight(.semibold)).lineLimit(1)
-                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .background(HomeInk.paper, in: Capsule())
-                    }.accessibilityAddTraits(.isSelected)
+            .padding(.leading, 10).padding(.trailing, 6)
+            .background(highlight ? HomeInk.paper : .clear, in: Capsule())
+            if show {
+                ForEach(children) { child in
+                    childLine(child, key: key)
                 }
-                ChildButton(model: model, topic: topic, glass: false)
-                    .padding(.leading, 14)
+                if partial || children.count < count {
+                    Button("显示更多") { chrome.closeDrawer(); page.childrenOf = topic }
+                        .frame(minHeight: 44).padding(.leading, 32)
+                }
+            } else if selected, let id = self.selected, id != topic.id, let child = page.directory.topics[id] {
+                childLine(child, key: key)
             }
         }
-        .padding(.leading, 44)
+        .padding(.leading, 32)
+    }
+
+    private func childLine(_ child: HomeTopic, key: String) -> some View {
+        destination(child, selected: selected == child.id, id: "directory.child." + key + "." + child.id)
+            .padding(.leading, 10).padding(.trailing, 8)
+            .background(selected == child.id ? HomeInk.paper : .clear, in: Capsule())
+            .padding(.leading, 20)
+    }
+
+    private func destination(_ topic: HomeTopic, selected: Bool, id: String) -> some View {
+        let owner = page.owner
+        return Button {
+            guard owner == model.homePlace, let current = page.directory.topics[topic.id],
+                  !model.hidden.contains(topic.id) else { return }
+            chrome.closeDrawer()
+            if self.selected != current.id { model.open(current.item) }
+        } label: {
+            HStack(spacing: 6) {
+                SourceMark(app: topic.item.app, size: 16)
+                Text(verbatim: topic.title).font(.subheadline.weight(selected || topic.unread ? .semibold : .regular))
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if topic.status != .quiet { HomeIndicator(topic: topic, compact: true) }
+                else if topic.unread { Circle().frame(width: 6, height: 6) }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(verbatim: model.catalog.name(topic.item.app) + " " + topic.title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 }

@@ -64,6 +64,69 @@ final class DeskTour: XCTestCase {
         w.snap("gilt-new")
     }
 
+    @MainActor func testGiltNavigationAndSourceFilter() {
+        let w = launch(unhurried: true, failFast: true)
+        XCTAssertFalse(w.element("home.recent").exists, "Demo data must not enter recents")
+        w.tap("home.tune")
+        let source = w.element("home.source.deepseek")
+        XCTAssertTrue(source.isSelected)
+        w.tap("home.source.deepseek")
+        XCTAssertFalse(source.isSelected)
+        XCTAssertTrue(w.element("home.source.claude").isSelected)
+        w.tap("home.tune.done")
+        XCTAssertTrue(w.element("home.thing.deepseek:rent").waitForNonExistence(timeout: 4))
+        w.tap("home.all")
+        _ = w.ready("home.all.page")
+        XCTAssertFalse(w.element("all.tile.thing|deepseek:rent").exists)
+        w.tap("home.tune")
+        XCTAssertFalse(source.isSelected)
+        w.tap("home.sources.all")
+        XCTAssertTrue(source.isSelected)
+        w.tap("home.tune.done")
+        w.tap("home.all")
+        _ = w.ready("home.thing.deepseek:rent")
+        w.tap("home.thing.obj:paper")
+        _ = w.ready("page.new")
+        w.tap("page.title")
+        _ = w.ready("page.details.open")
+        w.snap("gilt-title-details")
+        w.at(0.05, 0.5).tap()
+        w.settle()
+        w.tap("page.details")
+        _ = w.ready("page.details.open")
+        w.drag(from: w.at(0.25, 0.75), dx: w.app.frame.width * 0.6)
+        XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 4))
+        w.drag(from: w.at(0.18, 0.55), dx: w.app.frame.width * 0.64)
+        _ = w.ready("directory.settings")
+        w.snap("gilt-reading-directory")
+        w.at(0.95, 0.5).tap()
+        w.settle()
+        w.tap("page.new")
+        XCTAssertTrue(w.ready("new.source.claude")?.isSelected == true)
+    }
+
+    @MainActor func testGiltNewLeavesDraftWithOriginalChat() {
+        let w = launch(unhurried: true, failFast: true)
+        w.tap("home.thing.obj:paper")
+        w.tap("page.bar.text")
+        let input = w.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息")).firstMatch
+        let draft = "Draft-271"
+        w.type(draft, in: input)
+        w.tap("page.new")
+        guard let source = w.ready("new.source.claude") else { return }
+        XCTAssertTrue(source.isSelected)
+        XCTAssertFalse(w.app.textViews.matching(NSPredicate(format: "value == %@", draft)).firstMatch.exists)
+        // Dismiss through the system sheet grabber. Nothing is sent.
+        let start = w.app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: w.app.frame.midX, dy: source.frame.minY - 16))
+        start.press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.94))
+        w.settle()
+        XCTAssertTrue(source.waitForNonExistence(timeout: 5))
+        w.tap("home.thing.obj:paper")
+        guard let bar = w.ready("page.bar.text") else { return }
+        XCTAssertTrue(bar.wait(for: \.label, toEqual: draft, timeout: 5))
+    }
+
     @MainActor func testHome() {
         let w = launch()
         w.snap("home")
@@ -218,11 +281,9 @@ final class DeskTour: XCTestCase {
         w.snap("page")
         w.tap("page.title")
         w.snap("page-title")
-        // The title panel covers at most the top sixty percent of the window.
-        if w.wait(w.app, "window") {
-            w.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83)).tap()
-            w.settle()
-        }
+        _ = w.ready("page.details.open")
+        w.at(0.05, 0.5).tap()
+        w.settle()
         _ = w.ready("page.made.0")
         w.snap("page-card")
         w.tap("page.made.0")
@@ -856,7 +917,8 @@ final class DeskTour: XCTestCase {
     }
 
     func backToHome() {
-        at(0.005, 0.5).press(forDuration: 0.05, thenDragTo: at(0.85, 0.5))
+        tap("page.directory")
+        tap("directory.recent")
         _ = ready("home.bar", timeout: 8)
         XCTAssertTrue(element("page.title").waitForNonExistence(timeout: 5))
         settle()
