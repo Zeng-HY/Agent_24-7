@@ -18,7 +18,8 @@ struct HomeIndicator: View {
         Group {
             switch topic.status {
             case .waiting:
-                Image(systemName: "questionmark").font(compact ? .caption.bold() : .title2.bold())
+                // The circle does not grow with the text, so neither does the mark in it.
+                Image(systemName: "questionmark").font(.system(size: compact ? 12 : 22, weight: .bold))
                     .foregroundStyle(HomeInk.paper).frame(width: size, height: size)
                     .background(HomeInk.text, in: Circle())
                     .accessibilityLabel("等你回答")

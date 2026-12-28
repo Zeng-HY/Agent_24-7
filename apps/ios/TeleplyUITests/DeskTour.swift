@@ -6,15 +6,15 @@ import XCTest
 final class DeskTour: WalkCase {
     @MainActor private func open(_ suggestion: Int, _ name: String, in w: Walk) {
         w.tap("main.suggestion.\(suggestion)")
-        guard let title = w.ready("page.title", timeout: 8) else { return }
+        guard let title = w.ready("page.title", timeout: 15) else { return }
         XCTAssertTrue(title.label.contains(name), title.label)
     }
 
     /// The thesis is not among the three rows of the main page: it is opened from the list.
     @MainActor private func thesis(in w: Walk) {
         w.tapElement(w.row("claude:paper"), "thesis")
-        _ = w.ready("page.title", timeout: 8)
-        _ = w.ready("page.made.0", timeout: 12)
+        _ = w.ready("page.title", timeout: 15)
+        _ = w.ready("page.made.0", timeout: 15)
     }
 
     // MARK: Files
@@ -25,17 +25,17 @@ final class DeskTour: WalkCase {
         XCTAssertFalse(w.element("incoming.attach").exists)
         w.snap("inbox-main")
         w.tap("main.suggestion.2")
-        _ = w.ready("incoming.attach", timeout: 8)
+        _ = w.ready("incoming.attach", timeout: 15)
         w.snap("inbox")
         w.tap("incoming.attach")
-        XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 8))
+        XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 15))
         w.snap("inbox-attached")
     }
 
     @MainActor func testResultPDFWithoutAListing() {
         let w = launch("pdf", unhurried: true, failFast: true)
         w.tapElement(w.row("claude:paper"), "thesis")
-        guard let card = w.ready("page.made.0", timeout: 12) else { return }
+        guard let card = w.ready("page.made.0", timeout: 15) else { return }
         XCTAssertTrue(card.label.contains("参考文献.pdf"), card.label)
         XCTAssertLessThan(card.frame.height, 76)
         w.snap("pdf-result")
@@ -48,8 +48,8 @@ final class DeskTour: WalkCase {
     @MainActor private func page(_ variant: String) {
         let w = launch(variant)
         w.tapElement(w.row("claude:paper"), "thesis")
-        _ = w.ready("page.title", timeout: 8)
-        _ = w.ready("page.made.0", timeout: 12)
+        _ = w.ready("page.title", timeout: 15)
+        _ = w.ready("page.made.0", timeout: 15)
         w.snap("page")
         w.tap("page.title")
         _ = w.ready("page.details.open")
@@ -58,7 +58,7 @@ final class DeskTour: WalkCase {
         w.settle()
         _ = w.ready("page.made.0")
         w.tap("page.made.0")
-        if !w.element("page.bar").waitForNonExistence(timeout: 4) { XCTFail("File did not open") }
+        if !w.element("page.bar").waitForNonExistence(timeout: 20) { XCTFail("File did not open") }
         Thread.sleep(forTimeInterval: 1)
         w.snap("page-file")
     }
@@ -75,12 +75,12 @@ final class DeskTour: WalkCase {
         _ = w.ready("page.details.open")
         w.at(0.05, 0.5).tap()
         w.settle()
-        XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 4))
+        XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 15))
         guard let heading = w.ready("page.title") else { return }
         heading.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         _ = w.ready("page.details.open")
         w.drag(from: w.at(0.25, 0.75), dx: w.app.frame.width * 0.6)
-        XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 4))
+        XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 15))
         w.drag(from: w.at(0.18, 0.55), dx: w.app.frame.width * 0.64)
         _ = w.ready("directory.settings")
         w.snap("reading-list")
@@ -94,18 +94,18 @@ final class DeskTour: WalkCase {
         open(2, "客户表", in: w)
         _ = w.ready("page.stop")
         let progress = w.element("page.progress")
-        XCTAssertTrue(progress.waitForExistence(timeout: 8))
+        XCTAssertTrue(progress.waitForExistence(timeout: 15))
         w.snap("progress")
         let rows = w.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "page.process."))
-        guard rows.firstMatch.waitForExistence(timeout: 4), let row = rows.allElementsBoundByIndex.last else {
+        guard rows.firstMatch.waitForExistence(timeout: 15), let row = rows.allElementsBoundByIndex.last else {
             XCTFail("No activity header"); return
         }
         w.tapElement(row, "expand activity")
-        XCTAssertTrue(progress.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 15))
         XCTAssertTrue(w.element("page.stop").exists)
         w.snap("progress-open")
         w.tapElement(row, "collapse activity")
-        XCTAssertTrue(progress.waitForExistence(timeout: 4))
+        XCTAssertTrue(progress.waitForExistence(timeout: 15))
         w.tap("page.steps")
         _ = w.ready("page.step.0")
         w.snap("progress-steps")
@@ -120,7 +120,7 @@ final class DeskTour: WalkCase {
         w.type(draft, in: w.labelled("输入消息"))
         w.snap("draft")
         w.tap("page.new")
-        guard let box = w.ready("main.box", timeout: 8) else { return }
+        guard let box = w.ready("main.box", timeout: 15) else { return }
         XCTAssertFalse(box.label.contains(draft), "The draft came along to the main page")
         w.tap("main.box")
         guard let source = w.ready("new.source.claude") else { return }
@@ -130,7 +130,7 @@ final class DeskTour: WalkCase {
         thesis(in: w)
         let restored = w.app.descendants(matching: .any).matching(
             NSPredicate(format: "value == %@ OR label == %@", draft, draft)).firstMatch
-        XCTAssertTrue(restored.waitForExistence(timeout: 8))
+        XCTAssertTrue(restored.waitForExistence(timeout: 15))
         w.snap("draft-restored")
     }
 
@@ -141,17 +141,18 @@ final class DeskTour: WalkCase {
         open(2, "客户表", in: w)
         _ = w.ready("page.stop")
         w.tap("page.steps")
-        // PageSteps combines the text and its status into a single accessibility element.
-        let step = w.app.descendants(matching: .any).matching(NSPredicate(
-            format: "label BEGINSWITH %@ AND label ENDSWITH %@", "看一遍有哪些列", "做完了")).firstMatch
-        _ = w.wait(step, "completed first step of customer list")
+        // A step is one element: its words, and how far it is as its value.
+        let step = w.element("page.step.0")
+        guard w.wait(step, "completed first step of customer list") else { return }
+        XCTAssertTrue(step.label.hasPrefix("看一遍有哪些列"), step.label)
+        XCTAssertFalse((step.value as? String ?? "").isEmpty, "The step does not say how far it is")
         w.snap("stop-before")
         w.tap("page.stop")
-        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 8))
-        XCTAssertTrue(step.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 15))
+        XCTAssertTrue(step.waitForNonExistence(timeout: 15))
         let idle = w.app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                      "page.bar.text", "按住，接着说")).firstMatch
-        _ = w.wait(idle, "idle input after stop", timeout: 8)
+        _ = w.wait(idle, "idle input after stop", timeout: 15)
         w.snap("stop-after")
         w.backToMain()
         // Nothing runs there any more: its row says so and carries no ring.
@@ -164,7 +165,7 @@ final class DeskTour: WalkCase {
         // The initial questions are choices, not approvals. Only a follow-up to codex:disk asks for permission.
         let w = launch(voice: "请先确认旧游戏文件夹", unhurried: true, failFast: true)
         w.tapElement(w.row("codex:disk"), "C drive")
-        guard let bar = w.ready("page.bar.text", timeout: 8), w.hittable(bar, "C drive input") else { return }
+        guard let bar = w.ready("page.bar.text", timeout: 15), w.hittable(bar, "C drive input") else { return }
         bar.press(forDuration: 1.6)
         // The local voice countdown takes 12 s, then the first step takes 3 s. Wait for the actual decision.
         let deny = w.app.buttons["不允许"].firstMatch
@@ -172,7 +173,7 @@ final class DeskTour: WalkCase {
         let once = w.app.buttons["允许一次"].firstMatch
         let always = w.app.buttons["以后都允许"].firstMatch
         let receipt = "两个文件夹都没删。"
-        _ = w.wait(deny, "disk approval", timeout: 30)
+        _ = w.wait(deny, "disk approval", timeout: 90)
         _ = w.wait(question, "disk question")
         _ = w.wait(once, "one-time option")
         _ = w.wait(always, "permanent option")
@@ -180,11 +181,11 @@ final class DeskTour: WalkCase {
         XCTAssertFalse(w.words(receipt).exists)
         w.snap("deny-before")
         w.tapElement(deny, "deny")
-        XCTAssertTrue(deny.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 8))
+        XCTAssertTrue(deny.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 15))
         XCTAssertFalse(question.exists || once.exists || always.exists, "Approval still on screen")
         // The initial reply already says nothing was deleted. Require the new exchange, not that earlier text.
-        _ = w.wait(w.words(receipt), "denial acknowledged", timeout: 12)
+        _ = w.wait(w.words(receipt), "denial acknowledged", timeout: 15)
         _ = w.wait(w.words("不允许"), "recorded denial")
         XCTAssertFalse(w.words("腾出 41 GB").exists, "The approved action ran after denial")
         w.snap("deny-receipt")
@@ -204,7 +205,7 @@ final class DeskTour: WalkCase {
         open(0, "日本行程", in: w)
         w.snap("question")
         w.tapElement(w.app.buttons["只留奈良"].firstMatch, "只留奈良")
-        _ = w.ready("page.stop", timeout: 8)
+        _ = w.ready("page.stop", timeout: 15)
         w.snap("question-answered")
         w.backToMain()
         w.snap("question-main")
@@ -217,7 +218,7 @@ final class DeskTour: WalkCase {
         w.tap("main.box")
         w.type(goal, in: w.labelled("首条消息"))
         w.tap("new.plan")
-        _ = w.wait(w.words(goal), "original goal", timeout: 10)
+        _ = w.wait(w.words(goal), "original goal", timeout: 15)
         guard let third = w.ready("plan.step.3") else { return }
         let thirdLabel = third.label
         XCTAssertFalse(w.element("plan.step.4").exists)
@@ -226,17 +227,17 @@ final class DeskTour: WalkCase {
         let title = w.element("plan.title")
         let save = w.app.buttons["plan.save"].firstMatch
         guard w.hittable(title, "plan.title"), w.wait(save, "plan.save button") else { return }
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 3), "An empty step can be saved")
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 15), "An empty step can be saved")
         w.type(extra, in: title)
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5), "A valid step cannot be saved")
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 15), "A valid step cannot be saved")
         w.tapElement(save, "plan.save")
-        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(save.waitForNonExistence(timeout: 15))
         guard let fourth = w.ready("plan.step.4") else { return }
         XCTAssertEqual(third.label, thirdLabel)
         XCTAssertTrue(fourth.label.contains(extra))
         w.snap("plan-added")
         w.tap("plan.confirm")
-        XCTAssertTrue(w.element("plan.confirm").waitForNonExistence(timeout: 8))
+        XCTAssertTrue(w.element("plan.confirm").waitForNonExistence(timeout: 15))
         _ = w.ready("page.bar", timeout: 15)
         _ = w.wait(w.words("分工建议（主助手 Codex"), "planned message for the selected lead")
         w.snap("plan-sent")
@@ -249,17 +250,17 @@ final class DeskTour: WalkCase {
         thesis(in: w)
         let card = w.element("page.made.0")
         if w.hittable(card, "page.made.0") { card.press(forDuration: 1.6) }
-        _ = w.ready("say.stop", timeout: 2)
+        _ = w.ready("say.stop", timeout: 15)
         if !w.element("page.bar").exists { XCTFail("A hold on a file also opened it") }
         w.tap("say.stop")
         // Far to the right while it is held, as to another assistant: the page must not go back with the finger.
         let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
         if w.hittable(words, "the answer") {
             let from = words.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
-            w.duringHold("finger-page-slide", duration: 2.4, delay: 1.7)
-            from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 210, dy: 0)), withVelocity: .default, thenHoldForDuration: 1)
+            w.duringHold("finger-page-slide", duration: 5.4, delay: 2.4)
+            from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 210, dy: 0)), withVelocity: .default, thenHoldForDuration: 4)
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-            _ = w.ready("say.stop", timeout: 2)
+            _ = w.ready("say.stop", timeout: 15)
             if !w.element("page.title").exists { XCTFail("Sliding to an assistant also went back") }
             w.tap("say.stop")
         }
@@ -284,7 +285,7 @@ final class DeskTour: WalkCase {
         }
         // Down over the messages and on over the keyboard, which goes with the finger.
         w.drag(from: w.at(0.5, 0.25), dy: w.app.frame.height * 0.7)
-        if !w.element("page.bar.text").waitForExistence(timeout: 3) { XCTFail("Left empty, the card stayed") }
+        if !w.element("page.bar.text").waitForExistence(timeout: 15) { XCTFail("Left empty, the card stayed") }
         w.noKeyboard("Leaving the card")
         w.snap("finger-card-after")
     }

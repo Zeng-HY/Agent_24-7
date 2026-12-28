@@ -130,7 +130,7 @@ struct NewChatSheet: View {
         .presentationBackground { surface }
         // Install a presenter on this stable sheet, not the selected model's changing row.
         // Keep the entire batch with this draft, including the interval before its first upload.
-        .modifier(AttachmentPresenter(model: model, session: attachments))
+        .modifier(AttachmentPresenter(model: model, session: attachments, menuAtPlus: true))
         .interactiveDismissDisabled(workspace.busy || attachments.busy)
         .onChange(of: workspace.key) { confirming = nil; folderEntry = false }
         .onChange(of: workspace.newData) { confirming = nil }

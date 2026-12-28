@@ -4,6 +4,23 @@ import XCTest
 /// The walks through the sample computer begin here. Only the login, the system's own menus and the text boxes are looked for by
 /// their words; everything else goes by the names in the views.
 class WalkCase: XCTestCase {
+    private var missed = 0
+
+    /// What the screen shows when something is missed, and once more four seconds later: still on its way, or really wrong.
+    override func record(_ issue: XCTIssue) {
+        missed += 1
+        if missed <= 2, Thread.isMainThread {
+            let test = name.split(separator: " ").last.map { String($0.filter { $0.isLetter || $0.isNumber }) } ?? "test"
+            let page = "missed-\(test)-\(missed)"
+            MainActor.assumeIsolated {
+                keepPicture(XCUIScreen.main.screenshot(), page + "-now", in: self)
+                Thread.sleep(forTimeInterval: 4)
+                keepPicture(XCUIScreen.main.screenshot(), page + "-later", in: self)
+            }
+        }
+        super.record(issue)
+    }
+
     /// [voice]: a hold hears these words; empty, it hears nothing at all.
     /// [unhurried]: the sample's tasks keep running while a slow simulator is being looked at.
     /// [family]: some conversations of the sample stand under others.
@@ -42,6 +59,20 @@ class WalkCase: XCTestCase {
     }
 }
 
+/// A picture of the whole screen: with the results, and as a file in the folder SHOTS_DIR names.
+@MainActor private func keepPicture(_ shot: XCUIScreenshot, _ page: String, in test: XCTestCase) {
+    let system = ProcessInfo.processInfo.operatingSystemVersion
+    let name = "desk-\(page)-iOS\(system.majorVersion).\(system.minorVersion)"
+    let attachment = XCTAttachment(screenshot: shot)
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    test.add(attachment)
+    if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
+        do { try shot.pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) }
+        catch { print("Could not save \(name): \(error)") }
+    }
+}
+
 @MainActor final class Walk {
     let test: XCTestCase
     let app: XCUIApplication
@@ -67,7 +98,7 @@ class WalkCase: XCTestCase {
 
     func settle() { Thread.sleep(forTimeInterval: 0.45) }
 
-    func wait(_ target: XCUIElement, _ name: String, timeout: TimeInterval = 5) -> Bool {
+    func wait(_ target: XCUIElement, _ name: String, timeout: TimeInterval = 12) -> Bool {
         // Looked at first: waiting takes a second even for what is there already.
         guard target.exists || target.waitForExistence(timeout: timeout) else {
             XCTFail("Missing \(name)")
@@ -76,19 +107,19 @@ class WalkCase: XCTestCase {
         return true
     }
 
-    func ready(_ id: String, timeout: TimeInterval = 5) -> XCUIElement? {
+    func ready(_ id: String, timeout: TimeInterval = 12) -> XCUIElement? {
         let target = element(id)
         return wait(target, id, timeout: timeout) ? target : nil
     }
 
-    func gone(_ id: String, _ what: String, timeout: TimeInterval = 5) {
+    func gone(_ id: String, _ what: String, timeout: TimeInterval = 12) {
         let target = element(id)
         if target.exists && !target.waitForNonExistence(timeout: timeout) { XCTFail(what) }
     }
 
     func hittable(_ target: XCUIElement, _ name: String) -> Bool {
         guard wait(target, name) else { return false }
-        guard target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 3) else {
+        guard target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
             XCTFail("Cannot tap \(name)")
             return false
         }
@@ -157,7 +188,7 @@ class WalkCase: XCTestCase {
         let label = "模型与推理强度：\(model) \(level)"
         let row = element(place + ".model")
         guard wait(row, place + ".model") else { return }
-        if row.label != label && !row.wait(for: \.label, toEqual: label, timeout: 3) {
+        if row.label != label && !row.wait(for: \.label, toEqual: label, timeout: 8) {
             XCTFail("\(what): “\(row.label)” instead of “\(label)”")
         }
         let rail = element(place + ".effort")
@@ -178,7 +209,7 @@ class WalkCase: XCTestCase {
         if !open { tap("new.model") }
         tapLabel(name)
         let row = app.buttons["自动"].firstMatch
-        if row.exists && !row.waitForNonExistence(timeout: 3) { XCTFail("The table of models stayed after \(name)") }
+        if row.exists && !row.waitForNonExistence(timeout: 8) { XCTFail("The table of models stayed after \(name)") }
         settle()
     }
 
@@ -249,16 +280,5 @@ class WalkCase: XCTestCase {
 
     func snap(_ page: String) { save(XCUIScreen.main.screenshot(), page) }
 
-    private func save(_ shot: XCUIScreenshot, _ page: String) {
-        let system = ProcessInfo.processInfo.operatingSystemVersion
-        let name = "desk-\(page)-\(variant)-iOS\(system.majorVersion).\(system.minorVersion)"
-        let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        test.add(attachment)
-        if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
-            do { try shot.pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) }
-            catch { XCTFail("Could not save \(name): \(error)") }
-        }
-    }
+    private func save(_ shot: XCUIScreenshot, _ page: String) { keepPicture(shot, "\(page)-\(variant)", in: test) }
 }

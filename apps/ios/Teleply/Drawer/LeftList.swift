@@ -185,6 +185,8 @@ struct LeftList: View {
                     Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.black)
                         .frame(width: 17, height: 17).background(Gilt.gold, in: Circle())
                         .scaleEffect(chosen ? 1 : 0).offset(x: 2, y: 2)
+                        // The system says "selected" for this symbol, even while it cannot be seen.
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
         }

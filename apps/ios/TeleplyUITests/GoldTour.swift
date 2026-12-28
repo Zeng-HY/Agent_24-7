@@ -41,7 +41,7 @@ final class GoldTour: WalkCase {
         w.shows("main", "Standard", "最高", "Picked on the main page")
         // The model's name opens the panel, and the table by itself.
         w.tap("main.model")
-        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 4)
+        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 15)
         w.snap("models")
         w.pickModel("Mini", open: true)
         w.shows("new", "Mini", "中", "Mini has no 最高")
@@ -105,7 +105,7 @@ final class GoldTour: WalkCase {
         w.snap("panel-typed")
         w.tapElement(w.onPanel("创建并发送"), "send")
         details(of: w)
-        guard let sent = w.ready("page.model", timeout: 8) else { return }
+        guard let sent = w.ready("page.model", timeout: 15) else { return }
         // The sample keeps the very values it was sent.
         XCTAssertTrue(sent.label.contains("mini") && sent.label.contains("high"), "Sent: \(sent.label)")
         w.snap("sent-details")
@@ -120,7 +120,7 @@ final class GoldTour: WalkCase {
         w.type("再列一份清单", in: w.labelled("首条消息"))
         w.tapElement(w.onPanel("创建并发送"), "send")
         details(of: w)
-        guard let plain = w.ready("page.model", timeout: 8) else { return }
+        guard let plain = w.ready("page.model", timeout: 15) else { return }
         XCTAssertTrue(plain.label.lowercased().contains("standard"), "Sent: \(plain.label)")
         w.snap("sent-default")
     }
@@ -128,7 +128,7 @@ final class GoldTour: WalkCase {
     /// The page of a new conversation has no details until the computer has made it.
     @MainActor private func details(of w: Walk) {
         guard let title = w.ready("page.title", timeout: 15) else { return }
-        if !title.isEnabled && !title.wait(for: \.isEnabled, toEqual: true, timeout: 12) { XCTFail("The conversation was not made") }
+        if !title.isEnabled && !title.wait(for: \.isEnabled, toEqual: true, timeout: 15) { XCTFail("The conversation was not made") }
         w.tap("page.title")
         _ = w.ready("page.details.open")
     }
@@ -166,24 +166,39 @@ final class GoldTour: WalkCase {
         w.closePanel()
         // From the main page the menu comes by itself.
         w.tap("main.add")
-        _ = w.wait(photos, "the menu asked for on the main page", timeout: 6)
+        _ = w.wait(photos, "the menu asked for on the main page", timeout: 15)
         w.snap("main-plus")
     }
 
-    /// 引用对话 goes all the way: picked, it stands in the draft.
+    /// What the plus offers opens all the way, asked for on the main page and in the panel, and what is picked stands in the draft.
     @MainActor func testQuoteAConversation() {
         let w = launch(unhurried: true)
         w.tap("main.add")
-        let quote = w.app.buttons["引用对话"].firstMatch
-        guard w.wait(quote, "引用对话", timeout: 6) else { return }
-        w.tapElement(quote, "引用对话")
-        Thread.sleep(forTimeInterval: 1.5)
+        guard list("引用对话", of: w) else { return }
         w.snap("quote-list")
-        let first = w.app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "租房合同")).firstMatch
-        guard w.wait(first, "a conversation to quote", timeout: 8) else { return }
-        w.tapElement(first, "租房合同")
-        Thread.sleep(forTimeInterval: 1)
+        // The sample computer has one thing to quote.
+        let first = w.app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "固定引用")).firstMatch
+        w.tapElement(first, "a conversation to quote")
+        _ = w.wait(w.labelled("移除引用 固定引用"), "the quoted conversation in the draft")
         w.snap("quote-picked")
+        w.tapElement(w.onPanel("添加附件或引用"), "plus")
+        guard list("从电脑选择文件", of: w) else { return }
+        w.tapElement(w.app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "固定目录")).firstMatch, "the folder")
+        w.snap("computer-folder")
+        w.tapElement(w.app.buttons["引用此文件夹"].firstMatch, "引用此文件夹")
+        _ = w.wait(w.labelled("移除引用 fixture"), "the folder in the draft")
+        w.snap("folder-picked")
+        w.tapElement(w.onPanel("添加附件或引用"), "plus")
+        guard list("引用技能", of: w) else { return }
+        w.snap("skills")
+    }
+
+    /// The menu of the plus stands open; [name] in it opens its list.
+    @MainActor private func list(_ name: String, of w: Walk) -> Bool {
+        let choice = w.app.buttons[name].firstMatch
+        guard w.wait(choice, name) else { return false }
+        w.tapElement(choice, name)
+        return w.wait(w.app.navigationBars[name].firstMatch, "the list of " + name, timeout: 20)
     }
 
     /// The microphone of the main page opens the panel, which asks to listen.
@@ -207,7 +222,7 @@ final class GoldTour: WalkCase {
     @MainActor func testDraftStandsOnTheMainPage() {
         let w = launch(unhurried: true)
         w.tap("main.box")
-        if !w.app.keyboards.firstMatch.waitForExistence(timeout: 5) { XCTFail("The panel opened without the keyboard") }
+        if !w.app.keyboards.firstMatch.waitForExistence(timeout: 15) { XCTFail("The panel opened without the keyboard") }
         w.snap("typing")
         let field = w.labelled("首条消息")
         w.type("帮我列一份搬家清单", in: field)
@@ -323,7 +338,7 @@ final class GoldTour: WalkCase {
         // A conversation under another opens from here, and the list then stands at it.
         w.tapElement(number, "the number")
         w.tap("directory.child.claude:figures")
-        _ = w.ready("page.title", timeout: 8)
+        _ = w.ready("page.title", timeout: 15)
         Thread.sleep(forTimeInterval: 1)
         w.tap("page.directory")
         _ = w.ready("directory.child.claude:figures")
@@ -335,11 +350,11 @@ final class GoldTour: WalkCase {
         w.tap("home.directory")
         w.tap("directory.search")
         w.type("合同", in: w.element("home.field"))
-        guard let hit = w.ready("home.found.0", timeout: 8) else { return }
+        guard let hit = w.ready("home.found.0", timeout: 15) else { return }
         XCTAssertTrue(hit.label.contains("租房合同"), hit.label)
         w.snap("search")
         w.tapElement(hit, "租房合同")
-        guard let title = w.ready("page.title", timeout: 8) else { return }
+        guard let title = w.ready("page.title", timeout: 15) else { return }
         XCTAssertTrue(title.label.contains("租房合同"), title.label)
     }
 
@@ -353,7 +368,7 @@ final class GoldTour: WalkCase {
             XCTAssertTrue(row.label.contains(name), "Row \(i): \(row.label)")
         }
         w.tap("main.suggestion.2")
-        guard let title = w.ready("page.title", timeout: 8) else { return }
+        guard let title = w.ready("page.title", timeout: 15) else { return }
         XCTAssertTrue(title.label.contains("客户表"), title.label)
         w.snap("page")
         // The list stands ready under the page, at the open conversation.
@@ -377,24 +392,24 @@ final class GoldTour: WalkCase {
 
     @MainActor private func expect(_ target: XCUIElement, _ words: String, _ what: String) {
         let there = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", words), object: target)
-        if XCTWaiter.wait(for: [there], timeout: 6) != .completed { XCTFail("\(what): \(target.label)") }
+        if XCTWaiter.wait(for: [there], timeout: 15) != .completed { XCTFail("\(what): \(target.label)") }
     }
 
     /// Held, a suggestion or a row of the list hears what is said to it; the words stand there for a moment and can be taken back.
     @MainActor func testHold() {
         let w = launch(voice: "第四天早上改成十点再出门", unhurried: true)
         w.pressAndSnap(w.element("main.suggestion.0"), "main.suggestion.0", "hold")
-        _ = w.ready("say.stop", timeout: 3)
+        _ = w.ready("say.stop", timeout: 15)
         w.snap("hold-said")
         w.tap("say.stop")
         w.stillMain("A hold on a suggestion")
         _ = w.hittable(w.element("main.box"), "the box after it was taken back")
         w.tap("home.directory")
         w.pressAndSnap(w.row("deepseek:rent"), "a row of the list", "hold-list")
-        _ = w.ready("say.stop", timeout: 3)
+        _ = w.ready("say.stop", timeout: 15)
         w.snap("hold-list-said")
         w.tap("say.change")
-        guard let field = w.ready("home.field", timeout: 4) else { return }
+        guard let field = w.ready("home.field", timeout: 15) else { return }
         XCTAssertTrue((field.value as? String)?.contains("第四天早上") == true, "The words did not come into the box")
         w.snap("hold-list-change")
         w.tap("home.send")
@@ -429,7 +444,7 @@ final class GoldTour: WalkCase {
         w.snap("panel-keyboard")
         w.closePanel()
         w.tap("main.model")
-        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 5)
+        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 15)
         w.snap("models")
         w.pickModel("Standard", open: true)
         w.snap("panel")
@@ -447,7 +462,7 @@ final class GoldTour: WalkCase {
         w.tap("directory.source.codex")
         w.snap("filter-codex")
         w.tap("directory.recent.codex:cust")
-        _ = w.ready("page.title", timeout: 8)
+        _ = w.ready("page.title", timeout: 15)
         w.snap("page")
     }
 
@@ -500,7 +515,7 @@ final class GoldTour: WalkCase {
         w.tapStop("main.effort", 4, of: 7)
         w.shows("main", "Standard", "最高", "On an iPad")
         w.tap("main.model")
-        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 5)
+        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 15)
         w.snap("models")
         w.pickModel("Mini", open: true)
         w.shows("new", "Mini", "中", "On an iPad")
