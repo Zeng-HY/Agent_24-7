@@ -422,7 +422,10 @@ final class GoldTour: WalkCase {
         w.snap("page-thesis")
         w.backToMain()
         w.shows("main", "Sonnet", "高", "The pencil keeps the assistant of the conversation")
+        Thread.sleep(forTimeInterval: 1)
         w.snap("main-after")
+        let warmth = w.warmth()
+        XCTAssertGreaterThan(warmth, 0.02, "The light and the dust over the bar did not come back")
         // A swipe to the right brings the list, one to the left puts it away.
         w.drag(from: w.at(0.12, 0.3), dx: w.app.frame.width * 0.68)
         _ = w.hittable(w.element("directory.recent"), "the list after a swipe")

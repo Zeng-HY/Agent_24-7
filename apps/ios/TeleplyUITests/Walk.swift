@@ -282,5 +282,25 @@ class WalkCase: XCTestCase {
 
     func snap(_ page: String) { save(XCUIScreen.main.screenshot(), page) }
 
+    /// How much of the empty room over the gold bar is warmer than grey: its light and its dust. Without them it is nothing.
+    func warmth() -> Double {
+        guard let image = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage else { return 0 }
+        let width = image.width, height = image.height
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return 0 }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        var warm = 0, all = 0
+        for y in (height * 64 / 100)..<(height * 79 / 100) {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                all += 1
+                if Int(bytes[i]) - Int(bytes[i + 2]) > 6 { warm += 1 }
+            }
+        }
+        return Double(warm) / Double(max(1, all))
+    }
+
     private func save(_ shot: XCUIScreenshot, _ page: String) { keepPicture(shot, "\(page)-\(variant)", in: test) }
 }

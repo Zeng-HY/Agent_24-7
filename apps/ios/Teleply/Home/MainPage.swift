@@ -159,6 +159,8 @@ struct MainPage: View {
     private func base(_ shown: MainDraft, width: CGFloat) -> some View {
         let pick = shown.pick
         let rail = pick.levels > 0 && pick.names.count > 1
+        // In the order of `marks.words`. One that is not there keeps the place it had, and the dust need not go round it.
+        let there = [true, true, !pick.level(at: tracking).isEmpty, pick.offersFast]
         return VStack(spacing: 0) {
             modelRow(pick)
             if rail {
@@ -171,7 +173,7 @@ struct MainPage: View {
         .background(alignment: .bottom) {
             if rail && marks.box != .zero {
                 let lift = marks.box.maxY - 335
-                let words = marks.words.filter { $0 != .zero }.map { $0.offsetBy(dx: 0, dy: -lift) }
+                let words = zip(marks.words, there).filter { $0.1 && $0.0 != .zero }.map { $0.0.offsetBy(dx: 0, dy: -lift) }
                 ZStack(alignment: .bottom) {
                     GoldGlow(pull: chrome.pull, width: width)
                     GoldHaze(pull: chrome.pull, width: width, words: words, low: marks.rows - lift).offset(y: -95)
@@ -257,9 +259,9 @@ struct MainPage: View {
 }
 
 private extension View {
+    /// Not taken back when the view goes. Back from a conversation it stands where it stood, and nothing would tell the place again.
     func mainMark(_ rect: Binding<CGRect>) -> some View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named("main")) } action: { rect.wrappedValue = $0 }
-            .onDisappear { rect.wrappedValue = .zero }
     }
 }
 
