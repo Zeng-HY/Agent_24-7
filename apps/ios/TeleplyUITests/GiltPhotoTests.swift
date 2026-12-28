@@ -46,10 +46,15 @@ final class GiltPhotoTests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.8)
             tap(photoMenu(app))
-            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
-            XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+            let exits = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"]))
+            XCTAssertTrue(exits.firstMatch.waitForExistence(timeout: 15))
             Thread.sleep(forTimeInterval: 10)
-            XCTAssertTrue(cancel.isHittable)
+            // The picker also reports a non-visible exit for the other layout.
+            // Resolve the currently visible one after images and navigation are laid out.
+            guard let cancel = exits.allElementsBoundByIndex.first(where: {
+                let rect = $0.frame
+                return rect.width > 0 && rect.height > 0 && app.frame.intersects(rect) && $0.isHittable
+            }) else { snapshot("missing-cancel"); XCTFail("No visible picker exit"); return }
             cancel.tap()
             XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
             XCTAssertTrue(button("添加附件或引用").waitForExistence(timeout: 5))

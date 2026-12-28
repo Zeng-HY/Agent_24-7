@@ -142,6 +142,11 @@ struct IncomingStrip: View {
                     if batch.files.count > 1 { Text(verbatim: "+\(batch.files.count - 1)").font(.caption) }
                     if !newChat && model.screen != .reading {
                         Text("选择对话或新建").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        let title = newChat ? L("新建对话") : (model.chat?.title ?? L("对话"))
+                        Text(verbatim: [model.device?.label, model.catalog.name(model.app), title]
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)

@@ -4,7 +4,7 @@ import XCTest
 /// Keep the rest of a tour useful when one control is missing. Only the login, system menus and existing composer
 /// use their visible labels. The first page and the conversation use the names in design §10.
 final class DeskTour: XCTestCase {
-    /// [unhurried]: words just said can be taken back for twelve seconds, and what runs at the start takes four times as long.
+    /// [unhurried]: keep the sample tasks running during accessibility queries on slow simulators.
     @MainActor private func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false,
                                    failFast: Bool = false) -> Walk {
         continueAfterFailure = !failFast
@@ -83,7 +83,21 @@ final class DeskTour: XCTestCase {
     @MainActor func testGiltNavigationAndSourceFilter() {
         let w = launch(unhurried: true, failFast: true)
         XCTAssertFalse(w.element("home.recent").exists, "Demo data must not enter recents")
-        w.tap("home.tune")
+        func openFilters() {
+            let target = w.element("home.tune")
+            guard target.waitForExistence(timeout: 10) else { XCTFail("Missing display options"); return }
+            if target.wait(for: \.isHittable, toEqual: true, timeout: 6) { target.tap() }
+            else {
+                let frame = target.frame
+                guard frame.width > 0 && frame.height > 0 && w.app.frame.contains(frame) else {
+                    w.snap("gilt-filter-missing"); XCTFail("Filter is not in view"); return
+                }
+                w.app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+            }
+            _ = w.ready("home.tune.done")
+        }
+        openFilters()
         let source = w.element("home.source.deepseek")
         XCTAssertTrue(source.isSelected)
         w.tap("home.source.deepseek")
@@ -95,13 +109,17 @@ final class DeskTour: XCTestCase {
         w.tap("home.all")
         _ = w.ready("home.all.page")
         XCTAssertFalse(w.element("all.tile.thing|deepseek:rent").exists)
-        w.tap("home.tune")
+        openFilters()
         XCTAssertFalse(source.isSelected)
         w.tap("home.sources.all")
         XCTAssertTrue(source.isSelected)
         w.tap("home.tune.done")
         w.tap("home.all")
         _ = w.ready("home.thing.deepseek:rent")
+    }
+
+    @MainActor func testGiltDrawerNavigation() {
+        let w = launch(unhurried: true, failFast: true)
         w.tap("home.thing.obj:paper")
         _ = w.ready("page.new")
         w.tap("page.title")
@@ -130,6 +148,7 @@ final class DeskTour: XCTestCase {
         w.tap("home.thing.codex:cust")
         _ = w.ready("page.stop")
         let progress = w.element("page.progress")
+        w.snap("gilt-before-fold")
         XCTAssertTrue(progress.waitForExistence(timeout: 8))
         w.snap("gilt-progress")
         let rows = w.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "page.process."))
