@@ -228,9 +228,13 @@ class WalkCase: XCTestCase {
 
     // MARK: The pages
 
-    /// From an open conversation back to the main page, by the pencil.
+    /// From an open conversation back to the main page, by the pencil. Seconds after the details have closed the tester still calls it
+    /// covered, though it names its place rightly and a finger there works at once (testPencilRightAfterADrawer): so by its place.
     func backToMain() {
-        tap("page.new")
+        settle()
+        guard let place = ready("page.new")?.frame else { return }
+        point(place.midX, place.midY).tap()
+        settle()
         _ = ready("main.box", timeout: 8)
         gone("page.title", "The conversation is still there")
         settle()

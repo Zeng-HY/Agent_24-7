@@ -88,7 +88,7 @@ final class DeskTour: WalkCase {
         w.snap("reading-list")
         w.at(0.96, 0.5).tap()
         w.settle()
-        _ = w.hittable(w.element("page.new"), "the conversation after the list")
+        w.backToMain()
     }
 
     @MainActor func testProgressFollowsTheFold() {

@@ -10,7 +10,7 @@ concurrency:
 jobs:
   release:
     name: Rehearse the release archive
-    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ') && !contains(github.event.head_commit.message, '[optimised]')"
+    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ') && !contains(github.event.head_commit.message, '[optimised]') && !contains(github.event.head_commit.message, '[rest27]')"
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -283,6 +283,95 @@ jobs:
         if: always()
         with:
           name: walk-27-${{ matrix.what }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+  walk-rest27:
+    name: Rest · ${{ matrix.what }}
+    if: contains(github.event.head_commit.message, '[rest27]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: chat27
+            machine: xcode-27
+            xcode: "27.1"
+            device: "iPhone 18 Pro Max"
+            runtime: iOS-27-2
+            media: "0"
+            tests: >-
+              DeskTour/testInboxRequiresADestination
+              DeskTour/testResultPDFWithoutAListing
+              DeskTour/testPage
+              DeskTour/testPageDark
+              DeskTour/testTitleAndDrawer
+              DeskTour/testProgressFollowsTheFold
+              DeskTour/testDraftStaysWithItsConversation
+              DeskTour/testStopRunningTurn
+              DeskTour/testDenyDiskApproval
+              DeskTour/testAnswerAQuestion
+              DeskTour/testPlan
+              DeskTour/testFingerPage
+              DeskTour/testPlusAfterAFile
+              DeskTour/testFingerCard
+          - what: more27
+            machine: xcode-27
+            xcode: "27.1"
+            device: "iPhone 18 Pro Max"
+            runtime: iOS-27-2
+            media: "0"
+            tests: >-
+              GoldTour/testLevelInsideAConversation
+              GoldTour/testSendsWhatItShows
+              GoldTour/testPencilRightAfterADrawer
+              GoldTour/testQuoteAConversation
+              GoldTour/testMicrophoneOfTheMainPage
+              GoldTour/testSearch
+              GoldTour/testLivingDust
+              GoldTour/testEnglish
+              GoldTour/testLargestText
+              GoldTour/testLandscape
+          - what: photos27
+            machine: xcode-27
+            xcode: "27.1"
+            device: "iPhone 18 Pro Max"
+            runtime: iOS-27-2
+            media: "1"
+            tests: >-
+              GiltPhotoTests/testPhotosGoIntoANewConversation
+              GiltPhotoTests/testOrderedMultiSelectionStaysPresentedUntilAdd
+              GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen
+          - what: pad
+            machine: macos-26-intel
+            xcode: "26.6"
+            device: "iPad mini (A17 Pro)"
+            runtime: iOS-26-5
+            media: "0"
+            tests: >-
+              GoldTour/testPad
+    runs-on: ${{ matrix.machine }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Walk through the sample computer
+        shell: bash
+        env:
+          WHAT: ${{ matrix.what }}
+          SHOT_DEVICES: ${{ matrix.device }}
+          SHOT_RUNTIMES: ${{ matrix.runtime }}
+          SHOT_ONLY: ${{ matrix.tests }}
+          TELEPLY_CI_MEDIA: ${{ matrix.media }}
+        run: |
+          xcrun simctl list runtimes
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-rest-${{ matrix.what }}
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn

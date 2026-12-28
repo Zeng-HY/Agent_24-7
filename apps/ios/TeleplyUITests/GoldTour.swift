@@ -434,8 +434,8 @@ final class GoldTour: WalkCase {
         w.stillMain("The swipes")
     }
 
-    /// A page that was slid aside and came back takes a finger at once. The tester itself needs seconds to see its buttons in their
-    /// old places again, so the finger goes to where the pencil stood before.
+    /// A page that was slid aside and came back takes a finger at once. The tester itself calls its buttons covered for seconds then
+    /// (up to 12 after the details), so the finger goes to where the pencil stood before.
     @MainActor func testPencilRightAfterADrawer() {
         let w = launch(unhurried: true, levels: true)
         for (round, drawer) in ["page.title", "page.directory", "page.title", "page.directory"].enumerated() {
@@ -449,10 +449,6 @@ final class GoldTour: WalkCase {
             // The strip of the page that is still to be seen.
             w.at(details ? 0.05 : 0.95, 0.5).tap()
             Thread.sleep(forTimeInterval: 0.6)
-            if round >= 2 {
-                print("PENCIL \(drawer): stood at \(place), the tester says \(pencil.frame), to be tapped: \(pencil.isHittable)")
-                print(w.app.debugDescription)
-            }
             w.point(place.midX, place.midY).tap()
             if !w.element("main.box").waitForExistence(timeout: 5) { XCTFail("The pencil did nothing after \(drawer), round \(round)") }
             w.gone("page.title", "The conversation is still there after \(drawer), round \(round)")
