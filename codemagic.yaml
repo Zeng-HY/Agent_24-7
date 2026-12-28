@@ -1,0 +1,11 @@
+workflows:
+  teleply-share-identifier:
+    name: Teleply share extension identifier
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    integrations:
+      app_store_connect: "Teleply Codemagic"
+    scripts:
+      - name: Verify the Teleply team and provision the share extension identifier
+        script: python3 share-identity.py
+
