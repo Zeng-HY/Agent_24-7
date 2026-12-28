@@ -16,25 +16,25 @@ struct DetailControls: View {
         let speed = rec.pick("speed")?.value ?? DeskChoices.plainSpeed
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Menu {
-                    ForEach(choices?.models ?? []) { option in
-                        Button {
-                            guard option.value != here?.value else { return }
-                            choose(DeskChoices.whole(option, effort: rec.pick("effort")?.value, speed: speed))
-                        } label: {
-                            if option.value == here?.value { Label(option.label, systemImage: "checkmark") }
-                            else { Text(verbatim: option.label) }
+                // The system measures a menu's words only once: with a longer level, a short model name broke into two lines.
+                // The same words underneath, never seen, keep the width right.
+                words.padding(.trailing, 4).hidden().overlay {
+                    Menu {
+                        ForEach(choices?.models ?? []) { option in
+                            Button {
+                                guard option.value != here?.value else { return }
+                                choose(DeskChoices.whole(option, effort: rec.pick("effort")?.value, speed: speed))
+                            } label: {
+                                if option.value == here?.value { Label(option.label, systemImage: "checkmark") }
+                                else { Text(verbatim: option.label) }
+                            }
                         }
+                    } label: {
+                        words.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } label: {
-                    HStack {
-                        Label(rec.pick("model")?.label ?? L("模型"), systemImage: "cpu")
-                        if let effort = rec.pick("effort") { Text(verbatim: effortPreview ?? effort.label).bold() }
-                    }
-                    .frame(minHeight: 44).multilineTextAlignment(.leading)
+                    .disabled(choices?.models.isEmpty != false)
+                    .accessibilityIdentifier("page.model")
                 }
-                .disabled(choices?.models.isEmpty != false)
-                .accessibilityIdentifier("page.model")
                 Spacer(minLength: 0)
                 if let here, here.speeds.count > 1 {
                     speeds(here.speeds, speed)
@@ -58,6 +58,14 @@ struct DetailControls: View {
         .disabled(model.desk.down)
         .onChange(of: rec.pick("model")?.value) { model.desk.askChoices(rec.key, fresh: true) }
         .onChange(of: model.desk.down) { confirmation.clear() }
+    }
+
+    private var words: some View {
+        HStack {
+            Label(rec.pick("model")?.label ?? L("模型"), systemImage: "cpu")
+            if let effort = rec.pick("effort") { Text(verbatim: effortPreview ?? effort.label).bold() }
+        }
+        .frame(minHeight: 44).multilineTextAlignment(.leading)
     }
 
     @ViewBuilder private func speeds(_ values: [DeskValue], _ current: String) -> some View {
