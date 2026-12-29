@@ -102,8 +102,8 @@ struct ReadingWindow: View, Equatable {
     private func standing(_ item: DeskItem, _ rec: DeskRecord?) -> some View {
         let chat = model.chat
         let mark = StateMark(chat?.status ?? "", rec, down: model.desk.down)
-        let from = [rec?.started ?? 0, item.created, chat?.created ?? 0].first { $0 > 0 } ?? 0
-        let to = rec.map { $0.active ? 0 : $0.ended > 0 ? $0.ended : item.at } ?? chat?.updated ?? 0
+        let from: Int64 = [rec?.started ?? 0, item.created, chat?.created ?? 0].first { $0 > 0 } ?? 0
+        let to: Int64 = rec.map { $0.active ? 0 : $0.ended > 0 ? $0.ended : item.at } ?? chat?.updated ?? 0
         let time = DeskWords.stretch(from, to, now: model.desk.clock)
         return HStack(spacing: 12) {
             StateSign(mark: mark, part: rec?.part).frame(width: 22)

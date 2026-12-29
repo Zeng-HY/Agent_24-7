@@ -22,8 +22,10 @@ if sys.argv[3] == "1":
     old = "xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug "
     change(old, old.replace("Debug", "Release") + "'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' ")
 # The phone's own language, look and type size. Its language counts only after it was started once more.
-change('''    xcrun simctl bootstatus "$udid" -b
-    if [[ "${TELEPLY_CI_MEDIA''', '''    xcrun simctl bootstatus "$udid" -b
+change(''' || true  # already booted is fine
+    xcrun simctl bootstatus "$udid" -b
+''', ''' || true  # already booted is fine
+    xcrun simctl bootstatus "$udid" -b
     case " ${SYSTEM:-} " in *" zh "*)
       xcrun simctl spawn "$udid" defaults write -g AppleLanguages -array zh-Hans
       xcrun simctl spawn "$udid" defaults write -g AppleLocale -string zh_CN
@@ -32,7 +34,7 @@ change('''    xcrun simctl bootstatus "$udid" -b
     esac
     case " ${SYSTEM:-} " in *" dark "*) xcrun simctl ui "$udid" appearance dark ;; esac
     case " ${SYSTEM:-} " in *" large "*) xcrun simctl ui "$udid" content_size accessibility-large ;; esac
-    if [[ "${TELEPLY_CI_MEDIA''')
+''')
 p.write_text(t)
 PY
 walk() { CHECKED_ELSEWHERE=1 bash apps/ios/scripts/ci-check.sh shots 2>&1 | tee "$results/$WHAT.log"; }

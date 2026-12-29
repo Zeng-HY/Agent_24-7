@@ -128,8 +128,9 @@ nonisolated struct VoiceAskIntent: AudioRecordingIntent, LiveActivityIntent {
     #endif
 }
 
-/// The gold button on the card. A card that is older than its question does nothing.
-nonisolated struct FinishVoiceIntent: LiveActivityIntent {
+/// The gold button on the card. A card that is older than its question does nothing. (With the word nonisolated in front, as above, the
+/// compiler refuses the parameter; it is that all the same, because the protocol is Sendable.)
+struct FinishVoiceIntent: LiveActivityIntent {
     static let title = LocalizedStringResource("说完了，发送", table: "Controls")
     static let isDiscoverable = false
     static let supportedModes: IntentModes = .background
@@ -149,7 +150,7 @@ nonisolated struct FinishVoiceIntent: LiveActivityIntent {
 }
 
 /// ✕ on the card.
-nonisolated struct CancelVoiceIntent: LiveActivityIntent {
+struct CancelVoiceIntent: LiveActivityIntent {
     static let title = LocalizedStringResource("不要这段录音", table: "Controls")
     static let isDiscoverable = false
     static let supportedModes: IntentModes = .background
