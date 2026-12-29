@@ -17,6 +17,7 @@ jobs:
       compile: ${{ steps.read.outputs.compile }}
       release: ${{ steps.read.outputs.release }}
       walks: ${{ steps.read.outputs.walks }}
+      later: ${{ steps.read.outputs.later }}
       once: ${{ steps.read.outputs.once }}
     steps:
       - id: read
@@ -43,9 +44,12 @@ jobs:
                             "film": "1" if walk.get("film") else "0",
                             # What the phone itself is set to, for the page in the share sheet: any of "zh dark large".
                             "system": walk.get("system", "")})
+          later = [w for w in walks if w["built"] == "1"]
+          if len(later) < 2: later = []
+          walks = [w for w in walks if w not in later]
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               for name, value in (("compile", compile), ("release", ["xcode-27"] if plan.get("release") else []), ("walks", walks),
-                                  ("once", sum(w["built"] == "1" for w in walks) > 1)):
+                                  ("later", later), ("once", bool(later))):
                   print(name + "=" + json.dumps(value), file=out)
                   print(name, json.dumps(value, indent=1))
   compile:
@@ -133,8 +137,8 @@ jobs:
           if-no-files-found: warn
   walk:
     name: Walk · ${{ matrix.walk.what }}
-    needs: [plan, built]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.walks != '[]' && contains(fromJson('["success", "skipped"]'), needs.built.result) }}
+    needs: plan
+    if: needs.plan.outputs.walks != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -147,8 +151,46 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Walk through the sample computer
+        shell: bash
+        env:
+          WHAT: ${{ matrix.walk.what }}
+          TWICE: ${{ matrix.walk.twice }}
+          OPTIMISED: ${{ matrix.walk.optimised }}
+          SYSTEM: ${{ matrix.walk.system }}
+          FILM: ${{ matrix.walk.film }}
+          SHOT_DEVICES: ${{ matrix.walk.device }}
+          SHOT_RUNTIMES: ${{ matrix.walk.runtime }}
+          SHOT_ONLY: ${{ matrix.walk.tests }}
+          TELEPLY_CI_MEDIA: ${{ matrix.walk.media }}
+        run: |
+          xcrun simctl list runtimes
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-${{ matrix.walk.what }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+  # The same through the app that was built once.
+  later:
+    name: Walk · ${{ matrix.walk.what }}
+    needs: [plan, built]
+    if: needs.plan.outputs.later != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        walk: ${{ fromJson(needs.plan.outputs.later) }}
+    runs-on: ${{ matrix.walk.machine }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.walk.xcode }}.app/Contents/Developer
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
-        if: matrix.walk.built == '1' && needs.built.result == 'success'
         with:
           name: products
           path: ${{ runner.temp }}/products

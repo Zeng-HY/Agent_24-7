@@ -37,59 +37,72 @@ struct SharePage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 12) {
-                    if share.barrier == nil {
-                        NewSourceRow(apps: share.apps, app: share.app, catalog: share.catalog) { share.choose($0) }
-                            .disabled(!ready)
-                    }
-                    message
-                    notices
-                    if share.barrier == nil {
-                        NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
-                            .disabled(!available)
-                        NewModelControl(workspace: workspace, showing: $choosing)
-                    }
+        page
+            .background { NewPaper.color.ignoresSafeArea() }
+            .onChange(of: workspace.key) { confirming = nil; pick.drop() }
+            .onChange(of: workspace.newData) { confirming = nil }
+            .onChange(of: typing) { if typing { confirming = nil } }
+            .onChange(of: precious, initial: true) { guarded(precious) }
+            .onChange(of: share.said) { if let said = share.said { AccessibilityNotification.Announcement(said).post() } }
+            .sensoryFeedback(trigger: share.stage) { (_: ShareModel.Stage, now: ShareModel.Stage) -> SensoryFeedback? in
+                now == .sent || now == .kept ? .success : nil
+            }
+            .task(id: confirming) { await forget() }
+            .task(id: share.stage) { await ended() }
+    }
+
+    /// A permission that was only asked about does not stay half chosen.
+    private func forget() async {
+        guard confirming != nil else { return }
+        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        confirming = nil
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 12) {
+                if share.barrier == nil {
+                    NewSourceRow(apps: share.apps, app: share.app, catalog: share.catalog) { share.choose($0) }
+                        .disabled(!ready)
                 }
-                .disabled(!open || confirming != nil)
-                .overlay { cancelSurface }
-                if share.barrier == nil, ready, !(share.app == "claude" && workspace.newOptions.mode == "plan") {
-                    NewPermissionControl(workspace: workspace, confirming: $confirming)
+                message
+                notices
+                if share.barrier == nil {
+                    NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
                         .disabled(!available)
+                    NewModelControl(workspace: workspace, showing: $choosing)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            head.overlay { cancelSurface }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            foot.overlay { cancelSurface }
-        }
-        .accessibilityHidden(pick.shown)
-        .overlay {
-            if pick.shown {
-                // The bar above is higher than the edge of the app's panel.
-                NewFolderCard(workspace: workspace, pick: pick, folders: folders, top: 158) { typing = true }
+            .disabled(!open || confirming != nil)
+            .overlay { cancelSurface }
+            if permits {
+                NewPermissionControl(workspace: workspace, confirming: $confirming)
+                    .disabled(!available)
             }
         }
-        .background { NewPaper.color.ignoresSafeArea() }
-        .onChange(of: workspace.key) { confirming = nil; pick.drop() }
-        .onChange(of: workspace.newData) { confirming = nil }
-        .onChange(of: typing) { if typing { confirming = nil } }
-        .onChange(of: precious, initial: true) { guarded(precious) }
-        .task(id: confirming) {
-            guard confirming != nil else { return }
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            confirming = nil
-        }
-        .sensoryFeedback(.success, trigger: share.stage) { $1 == .sent || $1 == .kept }
-        .onChange(of: share.said) { if let said = share.said { AccessibilityNotification.Announcement(said).post() } }
-        .task(id: share.stage) { await ended() }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    private var permits: Bool { share.barrier == nil && ready && !(share.app == "claude" && workspace.newOptions.mode == "plan") }
+
+    private var page: some View {
+        ScrollView { rows }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                head.overlay { cancelSurface }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                foot.overlay { cancelSurface }
+            }
+            .accessibilityHidden(pick.shown)
+            .overlay {
+                if pick.shown {
+                    // The bar above is higher than the edge of the app's panel.
+                    NewFolderCard(workspace: workspace, pick: pick, folders: folders, top: 158) { typing = true }
+                }
+            }
     }
 
     /// The tick stands for a moment, then the other app has the screen again. Only what had to stay behind is left to be read first.
@@ -212,38 +225,44 @@ struct SharePage: View {
     private var message: some View {
         VStack(alignment: .leading, spacing: 4) {
             // Without a sign-in there is no draft to write into, only files to keep.
-            if share.barrier == nil || workspace.ready {
-                TextField("", text: Binding(get: { share.words }, set: { share.write($0) }), prompt: Text("想做什么？"), axis: .vertical)
-                    .font(.title3)
-                    .lineSpacing(6)
-                    .tint(Gilt.gold)
-                    .lineLimit(2...6)
-                    .focused($typing)
-                    .disabled(!workspace.ready)
-                    .accessibilityLabel(Text("首条消息"))
-                    .accessibilityIdentifier("share.words")
-                    .frame(maxWidth: .infinity, minHeight: share.items.isEmpty ? 92 : 0, alignment: .topLeading)
-                    .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
-            }
-            if !share.items.isEmpty {
-                ScrollViewReader { row in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 6) {
-                            ForEach(share.items) { tile($0) }
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.top, 4)
-                    }
-                    .scrollIndicators(.hidden)
-                    // What does not come along may lie beyond the edge.
-                    .onChange(of: failing) { _, next in
-                        if let next { withAnimation(Gilt.motion) { row.scrollTo(next, anchor: .center) } }
-                    }
-                }
-            }
+            if share.barrier == nil || workspace.ready { field }
+            if !share.items.isEmpty { tiles }
         }
         .frame(maxWidth: .infinity, minHeight: share.barrier == nil ? 140 : 0, alignment: .topLeading)
         .padding(.horizontal, 4)
+    }
+
+    private var words: Binding<String> { Binding(get: { share.words }, set: { share.write($0) }) }
+
+    private var field: some View {
+        TextField("", text: words, prompt: Text("想做什么？"), axis: .vertical)
+            .font(.title3)
+            .lineSpacing(6)
+            .tint(Gilt.gold)
+            .lineLimit(2...6)
+            .focused($typing)
+            .disabled(!workspace.ready)
+            .accessibilityLabel(Text("首条消息"))
+            .accessibilityIdentifier("share.words")
+            .frame(maxWidth: .infinity, minHeight: share.items.isEmpty ? 92 : 0, alignment: .topLeading)
+            .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
+    }
+
+    private var tiles: some View {
+        ScrollViewReader { row in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(share.items) { tile($0) }
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            }
+            .scrollIndicators(.hidden)
+            // What does not come along may lie beyond the edge.
+            .onChange(of: failing) { _, next in
+                if let next { withAnimation(Gilt.motion) { row.scrollTo(next, anchor: .center) } }
+            }
+        }
     }
 
     private var failing: Int? { share.items.first { $0.problem != nil }?.id }

@@ -96,10 +96,22 @@ watch_walk() {
     fi
   done
 }
+# The page in the share sheet may use about 120 MB on a phone: what it uses here, whenever that has changed.
+watch_share() {
+  local pid now old=""
+  while sleep 2; do
+    pid=$(pgrep -x TeleplyShare | head -n 1 || true)
+    [ -n "$pid" ] || continue
+    now=$(sudo footprint -p "$pid" 2>/dev/null | grep -m 1 -oE 'Footprint: [0-9.]+ [KMG]B' || true)
+    if [ -n "$now" ] && [ "$now" != "$old" ]; then old=$now; echo "$(date -u +%H:%M:%S) $pid $now" >> "$results/share-memory.txt"; fi
+  done
+}
 walk() { CHECKED_ELSEWHERE=1 bash apps/ios/scripts/ci-check.sh shots 2>&1 | tee "$results/$WHAT.log"; }
 status=0
 watch_walk &
 watcher=$!
+watch_share &
+sharer=$!
 walk || status=$?
 film_stop
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
@@ -111,7 +123,7 @@ if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios
   walk || status=$?
 fi
 film_stop
-kill "$watcher" 2>/dev/null || true
+kill "$watcher" "$sharer" 2>/dev/null || true
 sudo chown -R "$(id -un)" "$results" 2>/dev/null || true
 cp apps/ios/build/shots/*.png "$results/" 2>/dev/null || true
 # Every step of the finger, with its time: xcbeautify leaves them out of the log above, and a crash of the compiler or the app too.
