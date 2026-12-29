@@ -8,9 +8,15 @@ defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool Y
 source apps/ios/scripts/ci-common.sh
 generate_project
 cd "$IOS_DIR"
+# Compiled for its own sake: which lines take the compiler longer than three seconds, and an end to those that take a minute.
+slow=()
+case "$WHAT" in compile-*)
+  slow=('OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -warn-long-function-bodies=3000 -Xfrontend -warn-long-expression-type-checking=3000 -Xfrontend -solver-expression-time-threshold=60') ;;
+esac
 build() {
+  date -u
   xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
-    -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd "${slow[@]+"${slow[@]}"}" \
     COMPILER_INDEX_STORE_ENABLE=NO ARCHS="$(uname -m)" 2>&1 | tee "$out/$1.log" | grep -E "error:|\*\* |^Testing" || true
   grep -q "TEST BUILD SUCCEEDED" "$out/$1.log"
 }
