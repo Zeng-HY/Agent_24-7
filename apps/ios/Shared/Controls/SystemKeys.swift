@@ -120,9 +120,7 @@ nonisolated struct VoiceAskIntent: AudioRecordingIntent, LiveActivityIntent {
         guard systemContext.currentMode.canContinueInForeground else { return voice.stranded() }
         do { try await continueInForeground(alwaysConfirm: false) } catch { return voice.stranded() }
         let latest = ContinuousClock.now + .seconds(4)
-        while UIApplication.shared.applicationState != .active, ContinuousClock.now < latest {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
+        while UIApplication.shared.applicationState != .active, ContinuousClock.now < latest { await KeyVoice.rest(.milliseconds(50)) }
         if await voice.goOn() == .front { voice.stranded() }
     }
     #endif

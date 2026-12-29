@@ -14,10 +14,12 @@ final class VoiceCapsule {
     fileprivate private(set) var width: CGFloat = 390
     fileprivate private(set) var dark = false
     @ObservationIgnored private var window: CapsuleWindow?
+    @ObservationIgnored private weak var main: UIWindow?
 
     /// [main]: the app's own window, whenever it is there or has another size or look.
     func stand(over main: UIWindow) {
         guard let scene = main.windowScene, !(main is CapsuleWindow) else { return }
+        self.main = main
         let window = window ?? make(scene)
         if window.windowScene !== scene { window.windowScene = scene }
         if window.isHidden { window.isHidden = false }
@@ -31,11 +33,17 @@ final class VoiceCapsule {
         if self.dark != dark { self.dark = dark }
     }
 
+    /// Looks where it stands. A phone that is turned takes along a window smaller than the screen, and may do so after the app's own window
+    /// has told of its new size: the capsule was nowhere to be seen then (12-29).
+    fileprivate func again() {
+        if let main { stand(over: main) }
+    }
+
     private func make(_ scene: UIWindowScene) -> CapsuleWindow {
         let next = CapsuleWindow(windowScene: scene)
         next.windowLevel = .alert + 1
         next.backgroundColor = .clear
-        let host = UIHostingController(rootView: CapsuleStage(place: self))
+        let host = CapsuleHost(rootView: CapsuleStage(place: self))
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
         next.rootViewController = host
@@ -53,6 +61,13 @@ private final class CapsuleWindow: UIWindow {
     override var canBecomeKey: Bool { false }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         shapes.values.contains { $0.insetBy(dx: -4, dy: -4).contains(point) }
+    }
+}
+
+private final class CapsuleHost: UIHostingController<CapsuleStage> {
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { _ in VoiceCapsule.shared.again() }
     }
 }
 
@@ -111,6 +126,8 @@ private struct CapsuleStage: View {
         .padding(.top, place.top)
         .animation(still ? .easeOut(duration: 0.2) : Look.grow, value: voice.ask?.id)
         .animation(still ? .easeOut(duration: 0.2) : Look.grow, value: voice.hint)
+        .onChange(of: voice.ask?.id) { place.again() }
+        .onChange(of: voice.hint) { place.again() }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 

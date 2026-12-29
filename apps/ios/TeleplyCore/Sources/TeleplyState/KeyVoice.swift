@@ -168,7 +168,7 @@ public final class KeyVoice {
             next.vanish()
             return refused(front)
         }
-        while next.phase == .preparing, ask === next { try? await Task.sleep(for: .milliseconds(30)) }
+        while next.phase == .preparing, ask === next { await Self.rest(.milliseconds(30)) }
         if next.heard {
             if !front {
                 behind = VoiceKey.Behind(system: parts.system)
@@ -179,6 +179,12 @@ public final class KeyVoice {
             return .done
         }
         return next.ended == .noSound ? refused(front) : .done
+    }
+
+    /// A pause that a cancelled task keeps too. The system may give up a press at any time, and a loop that waits for something would then
+    /// go round without rest on the main thread.
+    public static func rest(_ time: Duration) async {
+        await Task { try? await Task.sleep(for: time) }.value
     }
 
     /// Behind another app it only counts as the system's own doing once the app in front does get the microphone: a call that goes on

@@ -36,10 +36,6 @@ final class KeyTour: WalkCase {
         _ = w.wait(w.element("voice.sent"), "voice.sent", timeout: 20)
     }
 
-    @MainActor private func keyboard(_ w: Walk, _ what: String) {
-        if !w.app.keyboards.firstMatch.waitForExistence(timeout: 15) { XCTFail("No keyboard: \(what)") }
-    }
-
     // MARK: 语音提问 in the app
 
     /// One press to speak, the next to stop; the words stand there and then go out. The page that is read does not change.
@@ -88,7 +84,7 @@ final class KeyTour: WalkCase {
         w.key("voice")
         w.tap("voice.words")
         _ = w.ready("new.source.codex", timeout: 20)
-        keyboard(w, "after a tap on the words")
+        w.onTheKeyboard("after a tap on the words")
         w.gone("voice.capsule", "The capsule stayed over the panel")
         let field = w.labelled("首条消息")
         XCTAssertTrue((field.value as? String)?.contains(spoken) == true, "The panel holds “\(field.value ?? "")”")
@@ -111,7 +107,7 @@ final class KeyTour: WalkCase {
     @MainActor func testVoiceOverSheets() {
         let w = launch(voice: spoken, unhurried: true)
         w.tap("main.box")
-        keyboard(w, "in the panel")
+        w.onTheKeyboard("in the panel")
         let field = w.labelled("首条消息")
         w.type("Draft-30", in: field)
         guard speak(w) else { return }
@@ -194,7 +190,7 @@ final class KeyTour: WalkCase {
         settings(w)
         w.key("newChat")
         _ = w.ready("new.source.codex", timeout: 20)
-        keyboard(w, "in the panel a key opened")
+        w.onTheKeyboard("in the panel a key opened")
         XCTAssertFalse(w.app.navigationBars["设置"].firstMatch.exists, "The settings stayed")
         w.snap("key-new")
         // While it listens nothing else happens; its own capsule says so.
@@ -244,7 +240,7 @@ final class KeyTour: WalkCase {
         _ = w.ready("page.details.open")
         w.key("newChat")
         _ = w.ready("new.source.codex", timeout: 20)
-        keyboard(w, "in the panel, from a conversation")
+        w.onTheKeyboard("in the panel, from a conversation")
         w.snap("key-new-from-page")
         w.key("resume")
         _ = w.ready("page.title", timeout: 20)
@@ -269,7 +265,7 @@ final class KeyTour: WalkCase {
             return XCTFail("No way out of the photos")
         }
         exit.tap()
-        keyboard(w, "after the photos")
+        w.onTheKeyboard("after the photos")
         XCTAssertTrue(w.element("new.source.codex").exists, "The panel went away with the photos")
         w.snap("key-photos-after")
         // A simulator has no camera, and the panel says so.
@@ -327,7 +323,25 @@ final class KeyTour: WalkCase {
         Thread.sleep(forTimeInterval: 1.2)
         guard speak(w) else { return }
         w.snap("voice-main")
+        inSight(w, "lying down")
+        // Turned while it listens, and back again.
+        XCUIDevice.shared.orientation = .portrait
+        Thread.sleep(forTimeInterval: 1.5)
+        inSight(w, "standing again")
+        w.snap("voice-turned")
+        XCUIDevice.shared.orientation = .landscapeRight
+        Thread.sleep(forTimeInterval: 1.5)
+        inSight(w, "on the other side")
         w.tap("voice.cancel")
+        w.gone("voice.capsule", "✕ did not take it away")
+    }
+
+    /// The capsule stands at the top of the page and in its middle.
+    @MainActor private func inSight(_ w: Walk, _ what: String) {
+        guard let capsule = w.ready("voice.capsule") else { return }
+        let page = w.app.frame, place = capsule.frame
+        print("CAPSULE \(what): \(place) in \(page)")
+        if !page.contains(place) || abs(place.midX - page.midX) > 3 || place.minY > 100 { XCTFail("\(what), the capsule is at \(place) of \(page)") }
     }
 
     @MainActor func testVoicePad() throws {

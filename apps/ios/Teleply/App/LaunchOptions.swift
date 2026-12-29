@@ -83,9 +83,6 @@ enum LaunchOptions {
         return seconds > 0 ? seconds : 12
     }
 
-    /// -TeleplyPanelWay <n>: how the panel of a new conversation and its keyboard come up, for a comparison (PanelTrial).
-    static var panelWay: Int { UserDefaults.standard.integer(forKey: "TeleplyPanelWay") }
-
     /// -TeleplyStillDust: the gold bar and its dust draw one frame and rest, as with 减弱动态效果, for the simulated finger.
     nonisolated static var stillDust: Bool { flag("-TeleplyStillDust") }
 

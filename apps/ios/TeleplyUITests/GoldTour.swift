@@ -277,7 +277,7 @@ final class GoldTour: WalkCase {
     @MainActor func testDraftStandsOnTheMainPage() {
         let w = launch(unhurried: true)
         w.tap("main.box")
-        if !w.app.keyboards.firstMatch.waitForExistence(timeout: 15) { XCTFail("The panel opened without the keyboard") }
+        w.onTheKeyboard("in the panel, from the box")
         w.snap("typing")
         let field = w.labelled("首条消息")
         w.type("帮我列一份搬家清单", in: field)

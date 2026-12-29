@@ -31,7 +31,7 @@ class WalkCase: XCTestCase {
     /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false, countdown: Int = 0, way: Int = 0) -> Walk {
+                           share: Int = 0, pictures: Bool = false, countdown: Int = 0) -> Walk {
         continueAfterFailure = !failFast
         let app = XCUIApplication()
         let english = variant == "en"
@@ -48,7 +48,6 @@ class WalkCase: XCTestCase {
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
-        if way > 0 { arguments += ["-TeleplyPanelWay", String(way)] }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
         if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
@@ -285,6 +284,20 @@ class WalkCase: XCTestCase {
         }
         if source.exists { XCTFail("The panel did not close") }
         settle()
+    }
+
+    /// The keyboard is there and the panel's foot stands on it: not under it, and not so high that it covers the lines above.
+    func onTheKeyboard(_ what: String) {
+        let keys = app.keyboards.firstMatch, send = element("new.send")
+        guard keys.waitForExistence(timeout: 20) else { return XCTFail("No keyboard: \(what)") }
+        guard wait(send, "new.send, \(what)") else { return }
+        var gap: CGFloat = 0
+        for _ in 0..<10 {
+            gap = keys.frame.minY - send.frame.maxY
+            if gap >= -2 && gap <= 60 { return }
+            settle()
+        }
+        XCTFail("\(what): the foot of the panel stands \(Int(gap)) points over the keyboard")
     }
 
     // MARK: The pages

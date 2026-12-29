@@ -22,6 +22,7 @@ struct NewChatSheet: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
     @State private var presentedVisit: UUID?
+    @State private var sense = PanelSense()
     @State private var choosing = false
     @State private var speaking = false
     @State private var entering: NewEntry?
@@ -33,7 +34,6 @@ struct NewChatSheet: View {
     @State private var touched = false
     @State private var confirming: JSONValue?
     @State private var retainedBy = ""
-    @State private var height = PresentationDetent.height(510)
     @FocusState private var typing: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -99,7 +99,7 @@ struct NewChatSheet: View {
         }
         // The card's list scrolls; without the card a drag upwards still makes the panel larger.
         .presentationContentInteraction(pick.shown ? .scrolls : .automatic)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large], selection: $height)
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(46)
         .presentationBackground { NewPaper() }
@@ -118,9 +118,8 @@ struct NewChatSheet: View {
             choosing = false
             speaking = false
             entering = entry
-            if entry == .write, LaunchOptions.panelWay == 2 || LaunchOptions.panelWay == 4 { height = .large }
         }
-        .task(id: presentedVisit == nil && (entering?.waits == true || LaunchOptions.panelWay == 1) ? nil : entering) { await enter() }
+        .task(id: presentedVisit == nil && entering?.waits == true ? nil : entering) { await enter() }
         // Once by itself, and only while nobody writes; the keyboard comes after the answer.
         .onChange(of: asks, initial: true) {
             guard asks else { return }
@@ -128,7 +127,7 @@ struct NewChatSheet: View {
             openFolders(.ask, returns: true)
         }
         .background {
-            NewSheetAppearance {
+            NewSheetAppearance(sense: sense) {
                 if presentedVisit == nil { presentedVisit = UUID() }
             }
         }
@@ -156,7 +155,7 @@ struct NewChatSheet: View {
     }
 
     private func enter() async {
-        guard let entry = entering, !Task.isCancelled else { return }
+        guard let entry = entering, presentedVisit != nil || !entry.waits, !Task.isCancelled else { return }
         do {
             switch entry {
             case .write:
@@ -166,13 +165,7 @@ struct NewChatSheet: View {
                     try await Task.sleep(for: .milliseconds(30))
                 }
                 guard workspace.wish?.missing != true || workspace.wish?.ask != true else { break }
-                typing = true
-                // A field that has only just come may not take the keyboard at the first asking.
-                for _ in 0..<10 where !typing {
-                    try await Task.sleep(for: .milliseconds(80))
-                    guard !pick.shown, !choosing, !voice.active, !workspace.busy else { break }
-                    typing = true
-                }
+                try await write()
             case .folders:
                 openFolders(.list, returns: false)
             case .rename:
@@ -197,6 +190,15 @@ struct NewChatSheet: View {
         entering = nil
     }
 
+    /// The first message gets the keyboard. A field that has only just come may not take it at the first asking.
+    private func write() async throws {
+        for _ in 0..<12 where !typing {
+            guard !pick.shown, !choosing, !voice.active, !workspace.busy, attachments.menu == nil, !sense.covered else { return }
+            typing = true
+            try await Task.sleep(for: .milliseconds(80))
+        }
+    }
+
     /// 拍照提问, 发图提问: the camera or the photos at once, and afterwards the keyboard for what is asked about them.
     private func picture(_ source: AttachmentSession.Source) async throws {
         typing = false
@@ -212,10 +214,9 @@ struct NewChatSheet: View {
         }
         attachments.open(source, for: key, model: model)
         guard attachments.shown != nil else { return }
-        while attachments.shown != nil { try await Task.sleep(for: .milliseconds(120)) }
-        // The picker still has to leave.
-        try await Task.sleep(for: .milliseconds(450))
-        if ready, !pick.shown, !choosing, !voice.active, attachments.menu == nil { typing = true }
+        // Under a page that is still on its way out no field takes the keyboard.
+        while attachments.shown != nil || sense.covered { try await Task.sleep(for: .milliseconds(60)) }
+        if ready { try await write() }
     }
 
     /// It is not among the computer's folders, and nobody was asked yet.
@@ -335,8 +336,15 @@ struct NewChatSheet: View {
     }
 }
 
+/// The panel's own controller, asked whether something lies over the panel or is still leaving it.
+private final class PanelSense {
+    weak var controller: UIViewController?
+    var covered: Bool { controller?.presentedViewController != nil }
+}
+
 /// Present the system camera only after UIKit has completed the sheet transition.
 private struct NewSheetAppearance: UIViewControllerRepresentable {
+    let sense: PanelSense
     let appeared: () -> Void
 
     final class Observer: UIViewController {
@@ -351,6 +359,7 @@ private struct NewSheetAppearance: UIViewControllerRepresentable {
         let observer = Observer()
         observer.appeared = appeared
         observer.view.isUserInteractionEnabled = false
+        sense.controller = observer
         return observer
     }
 

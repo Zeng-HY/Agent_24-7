@@ -276,7 +276,7 @@ private struct WorkspaceView: View {
         .sheet(isPresented: newShown, onDismiss: { chrome.newBoxSource = nil }) {
             let panel = NewChatSheet(model: model)
                 .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
-            if let source = chrome.newBoxSource, LaunchOptions.panelWay < 3 {
+            if let source = chrome.newBoxSource {
                 panel.navigationTransition(.zoom(sourceID: "home.new.box", in: source))
             } else {
                 panel

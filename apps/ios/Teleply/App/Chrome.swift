@@ -5,8 +5,9 @@ import SwiftUI
 enum NewEntry {
     case write, choose, add, speak, folders, rename, camera, photos
 
-    /// Something that opens over the panel has to wait until that stands. The keyboard and the microphone come along with it.
-    var waits: Bool { self != .write && self != .speak }
+    /// Only the microphone listens while the panel is still on its way. A page over it cannot open yet, and a keyboard that comes then
+    /// is measured against the wrong edge: the foot stayed a whole keyboard too high (12-29).
+    var waits: Bool { self != .speak }
 }
 
 /// What the window shows on top of the pages: 设置 and the sidebar. Kept apart from the app's state because only
