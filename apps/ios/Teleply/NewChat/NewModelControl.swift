@@ -100,11 +100,11 @@ private struct NewModelTable: View {
             + (workspace.newOptions.changedEffort ? 1 : 0)
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                pick([:], label: L("自动"))
+                pick([:], label: L("自动"), alone: true)
                 ForEach(Array(families.enumerated()), id: \.offset) { _, family in
                     if family.versions.count == 1 || typeSize.isAccessibilitySize {
                         ForEach(Array(family.versions.enumerated()), id: \.offset) { _, row in
-                            pick(row, label: title(row))
+                            pick(row, label: title(row), alone: true)
                         }
                     } else {
                         HStack(spacing: 6) {
@@ -124,7 +124,7 @@ private struct NewModelTable: View {
                         showing = false
                     } label: {
                         Text(verbatim: L("默认") + " · " + L("推理强度")).foregroundStyle(.secondary)
-                            .padding(.horizontal, 8).frame(minHeight: 44)
+                            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -138,7 +138,8 @@ private struct NewModelTable: View {
         .font(.body)
     }
 
-    private func pick(_ row: JSONValue, label: String) -> some View {
+    /// [alone]: the only one in its line, which then belongs to it as a whole.
+    private func pick(_ row: JSONValue, label: String, alone: Bool = false) -> some View {
         let on = row["id"].string() == workspace.saved["new_model"].string()
         return Button {
             if !on || !row.isObject { workspace.selectNewModel(row) }
@@ -147,6 +148,8 @@ private struct NewModelTable: View {
             Text(label).fontWeight(on ? .semibold : .regular)
                 .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
                 .background(Color.secondary.opacity(on ? 0.13 : 0), in: Capsule())
+                .frame(maxWidth: alone ? .infinity : nil, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(row.isObject && !row["id"].string().isEmpty ? title(row) : label))
@@ -167,7 +170,8 @@ struct NewPermissionControl: View {
     var body: some View {
         let options = workspace.newOptions
         let rows = options.permissionRows
-        let picked = confirming?["value"].string() ?? workspace.saved["new_permission"].string()
+        let kept = workspace.saved["new_permission"].string()
+        let picked = confirming?["value"].string() ?? kept
         let current = picked.isEmpty ? options.permissions["effective_value"].string() : picked
         let index = rows.firstIndex { $0["value"].string() == current }
         let live = tracking.flatMap { rows.indices.contains($0) ? $0 : nil } ?? index
@@ -197,7 +201,8 @@ struct NewPermissionControl: View {
                     confirming = nil
                 }) { i in
                     guard rows.indices.contains(i) else { return }
-                    if NewChatOptions.dangerous(rows[i]) { confirming = rows[i] }
+                    // One that was settled already is not asked about again.
+                    if NewChatOptions.dangerous(rows[i]) { confirming = rows[i]["value"].string() == kept ? nil : rows[i] }
                     else { confirming = nil; workspace.setNewPermission(rows[i]) }
                 }
                 .frame(width: typeSize.isAccessibilitySize ? nil : min(164, CGFloat(rows.count) * 26 + 6))

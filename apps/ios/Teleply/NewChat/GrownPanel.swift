@@ -35,12 +35,10 @@ struct NewPanelHost: ViewModifier {
         if UIDevice.current.userInterfaceIdiom == .phone {
             content
                 .fullScreenCover(isPresented: $covered, onDismiss: {
-                    PanelNotes.note("COVER on dismiss")
                     // Not put away by this app: then the draft must not count as open, or no tap would open it again.
                     if !covered, shown { shown = false }
                 }) {
                     GrownPanel(model: model, shown: $shown) { cover(false) }
-                        .background { if PanelNotes.on { PanelProbe() } }
                         .presentationBackground(.clear)
                 }
                 .onChange(of: shown, initial: true) { if shown { cover(true) } }
@@ -56,31 +54,6 @@ struct NewPanelHost: ViewModifier {
     private func cover(_ on: Bool) {
         var quiet = Transaction()
         quiet.disablesAnimations = true
-        PanelNotes.note("COVER \(on) way \(PanelNotes.way) animations \(UIView.areAnimationsEnabled)")
-        if !on {
-            switch PanelNotes.way {
-            case 1:
-                DispatchQueue.main.async {
-                    PanelNotes.note("COVER now")
-                    withTransaction(quiet) { covered = false }
-                }
-                return
-            case 2:
-                UIView.setAnimationsEnabled(false)
-                withTransaction(quiet) { covered = false }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    UIView.setAnimationsEnabled(true)
-                    PanelNotes.note("COVER animations again")
-                }
-                return
-            case 3:
-                let page = PanelNotes.page
-                page?.presentingViewController?.dismiss(animated: false) { PanelNotes.note("COVER uikit done") }
-                withTransaction(quiet) { covered = false }
-                return
-            default: break
-            }
-        }
         withTransaction(quiet) { covered = on }
     }
 }
@@ -116,10 +89,7 @@ private struct GrownPanel: View {
             GeometryReader { all in
                 let window = all.frame(in: .global)
                 let place = anchor.place(PanelPlace(window.size, top: safe.minY - window.minY, low: safe.maxY - window.minY, needs: needs),
-                                         stays: stand.leaves && !PanelNotes.old)
-                let _ = PanelNotes.note(String(format: "BODY top %.1f keys %.0f needs %.0f safe %.0f-%.0f window %.0f %.0f part %.2f down %.0f box %.0f leaves %@",
-                                               place.top, place.keyboard, needs, safe.minY, safe.maxY, window.minY, window.height, part, down,
-                                               box?.minY ?? -1, String(stand.leaves)))
+                                         stays: stand.leaves)
                 ZStack(alignment: .topLeading) {
                     Rectangle().fill(.black)
                         .opacity((scheme == .dark ? 0.27 : 0.19) * dim)
@@ -159,14 +129,9 @@ private struct GrownPanel: View {
             // The second tap of a finger that meant the box does not reach what has just come up under it.
             .overlay { if !stand.stands { Color.clear.contentShape(Rectangle()) } }
             .contentShape(Rectangle())
-            .gesture(PanelPull(begins: { stand.stands && !stand.locked }, change: {
-                PanelNotes.note(String(format: "PULL change %.0f leaves %@", $0, String(stand.leaves)))
-                if !stand.leaves || PanelNotes.old { down = max(0, $0) }
-            },
+            .gesture(PanelPull(begins: { stand.stands && !stand.locked }, change: { if !stand.leaves { down = max(0, $0) } },
                                finish: { far, speed, broken in
-                PanelNotes.note(String(format: "PULL finish %.0f %.0f broken %@ stands %@ locked %@ leaves %@", far, speed, String(broken),
-                                       String(stand.stands), String(stand.locked), String(stand.leaves)))
-                guard !stand.leaves || PanelNotes.old else { return }
+                guard !stand.leaves else { return }
                 // A question or a file can come while the finger is still down: then it goes back up.
                 let gone = !broken && stand.stands && !stand.locked && (far > 110 || (speed > 900 && far > 12))
                 if gone { leave() } else { withAnimation(Gilt.motion) { down = 0 } }
@@ -205,7 +170,6 @@ private struct GrownPanel: View {
     }
 
     private func come() {
-        PanelNotes.note("COME shown \(shown)")
         guard shown else { return vanish() }
         begin(out: false)
         anchor.hidden = false
@@ -220,14 +184,12 @@ private struct GrownPanel: View {
             guard turn == mine else { return }
             chrome.newMoves = false
             stand.stands = true
-            PanelNotes.note("STANDS")
         }
     }
 
     /// Put away by hand: back into the box, or down when there is none. The workspace hears of it at the end, so that nothing changes on
     /// the way and nothing else has to be worked out meanwhile.
     private func leave() {
-        PanelNotes.note("LEAVE shown \(shown) stands \(stand.stands) locked \(stand.locked)")
         guard shown, stand.stands, !stand.locked else { return }
         begin(out: true)
         dismissHomeKeyboard()
@@ -243,7 +205,6 @@ private struct GrownPanel: View {
             }
         }
         withAnimation(.linear(duration: still ? 0.15 : 0.3), completionCriteria: .logicallyComplete) { dim = 0 } completion: {
-            PanelNotes.note("LEFT turn \(turn) mine \(mine)")
             guard turn == mine else { return }
             if shown { shown = false }
             end()
@@ -254,11 +215,10 @@ private struct GrownPanel: View {
     /// the same moment, and the page under it is another one already. So the panel itself goes at once, and what the screen showed a moment
     /// ago fades over the new page.
     private func vanish() {
-        PanelNotes.note("VANISH leaves \(stand.leaves)")
         guard !stand.leaves else { return }
         begin(out: true)
         anchor.fade()
-        if !PanelNotes.old { anchor.hidden = true }
+        anchor.hidden = true
         dismissHomeKeyboard()
         gone()
     }
@@ -417,11 +377,8 @@ private struct PanelGrowth<Panel: View>: View, nonisolated Animatable {
     var body: some View {
         let now = edges
         let shape = RoundedRectangle(cornerRadius: box == nil ? 46 : 28 + 18 * grown, style: .continuous)
-        let _ = PanelNotes.note(String(format: "DRAW part %.3f down %.1f top %.1f keys %.0f paper %.1f %.1f", part, down, place.top, place.keyboard,
-                                       now.minX, now.minY))
         sheet(now)
             .frame(width: now.width, height: now.height)
-            .overlay(alignment: .topLeading) { if PanelNotes.on { PanelHead().frame(width: 1, height: 1) } }
             .overlay(alignment: .top) {
                 panel
                     .safeAreaPadding(.bottom, place.inset)

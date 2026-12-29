@@ -213,10 +213,10 @@ struct NewFolderCard: View {
                 .ignoresSafeArea()
                 .accessibilityLabel(Text("收起"))
                 .accessibilityIdentifier("folder.veil")
-                card(space.size.height - keyboard - top - Self.edge)
+                // One paper for all of its pages: it takes the height of the next one while the words of that come in. Without a stack round
+                // them each page has a paper of its own, and the one before goes away with it (12-30).
+                ZStack(alignment: .bottomLeading) { card(space.size.height - keyboard - top - Self.edge) }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    // What stands in a line moves as one: the marks used to trail behind their words.
-                    .geometryGroup()
                     .background(fill)
                     .clipShape(FolderOutline(shape: shape, line: spot.line, tall: spot.tall))
                     .offset(y: (pick.row.midY - frame.minY - spot.line - spot.tall / 2) * (1 - move))
@@ -349,6 +349,8 @@ struct NewFolderCard: View {
             case .list, .find: choices(room, chosen: workspace.wish == nil)
             }
         }
+        // What stands in a line moves as one: the marks used to trail behind their words.
+        .geometryGroup()
         .transition(.asymmetric(insertion: .opacity.animation(still ? nil : .linear(duration: 0.12)), removal: .identity))
     }
 

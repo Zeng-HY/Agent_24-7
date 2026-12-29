@@ -149,6 +149,11 @@ final class KeyTour: WalkCase {
         w.snap("voice-island-after")
         w.app.activate()
         _ = w.ready("home", timeout: 15)
+        if w.element("voice.listening").exists {
+            // Simulators from iOS 26.4 on run no button of a card, just as they refuse the keys in Shortcuts (KeyIntents).
+            if #unavailable(iOS 26.4) { XCTFail("The gold button of the card did nothing") }
+            w.tap("voice.send")
+        }
         w.tap("home.directory")
         _ = w.wait(w.words("苏州"), "the conversation begun behind", timeout: 15)
         w.snap("voice-island-list")
@@ -178,7 +183,7 @@ final class KeyTour: WalkCase {
     // MARK: The other keys
 
     @MainActor private func settings(_ w: Walk) {
-        if !w.element("directory.settings").exists { w.tap("home.directory") }
+        if !w.listStands { w.openList() }
         w.tap("directory.settings")
         w.tap("home.settings.full")
         _ = w.wait(w.app.navigationBars["设置"].firstMatch, "the settings", timeout: 15)

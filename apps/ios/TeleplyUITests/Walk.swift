@@ -32,7 +32,7 @@ class WalkCase: XCTestCase {
     /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0, way: Int? = nil, list: Int? = nil) -> Walk {
+                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0) -> Walk {
         continueAfterFailure = !failFast
         // The walk before this one may have left it lying down.
         if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
@@ -55,8 +55,6 @@ class WalkCase: XCTestCase {
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
         if mixed { arguments.append("-TeleplyShareMixed") }
-        if let way { arguments += ["-TeleplyPanelWay", String(way)] }
-        if let list { arguments += ["-TeleplyListWay", String(list)] }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
@@ -77,7 +75,7 @@ class WalkCase: XCTestCase {
         }
         _ = walk.ready("home", timeout: 30)
         _ = walk.ready("main.suggestion.0", timeout: 40)
-        // The tester sees the closed list for a moment. What asks whether it is open must not begin before that is over.
+        if UIDevice.current.userInterfaceIdiom == .phone, walk.listStands { XCTFail("The list stands open at the start") }
         walk.settle()
         return walk
     }
@@ -348,6 +346,10 @@ class WalkCase: XCTestCase {
         settle()
     }
 
+    /// The list on the left is open. The tester also finds what is hidden from VoiceOver: the head and the foot of the closed list are there
+    /// for it at any time (12-30). Only the rows are not.
+    var listStands: Bool { element("directory.recent").exists }
+
     /// The list on the left, all the way in.
     func openList() {
         tap(element("page.directory").exists ? "page.directory" : "home.directory")
@@ -357,8 +359,7 @@ class WalkCase: XCTestCase {
 
     /// From an open conversation to the list on the left, and the row of [key] in 最近.
     func row(_ key: String) -> XCUIElement {
-        // While the list lies under the page it is not there for the tester.
-        if !element("directory.recent").exists { tap(element("page.directory").exists ? "page.directory" : "home.directory") }
+        if !listStands { tap(element("page.directory").exists ? "page.directory" : "home.directory") }
         let row = element("directory.recent." + key)
         _ = hittable(row, key)
         return row
@@ -366,7 +367,7 @@ class WalkCase: XCTestCase {
 
     /// The row of [key] under its [project] in the list on the left, for one that is not among the recent ones.
     func row(_ key: String, in project: String) -> XCUIElement {
-        if !element("directory.recent").exists { tap(element("page.directory").exists ? "page.directory" : "home.directory") }
+        if !listStands { tap(element("page.directory").exists ? "page.directory" : "home.directory") }
         let row = element("directory.chat." + key), folder = app.buttons[project].firstMatch
         func reach(_ target: XCUIElement) {
             for _ in 0..<4 where !inList(target) { drag(from: at(0.4, 0.7), dy: -220) }

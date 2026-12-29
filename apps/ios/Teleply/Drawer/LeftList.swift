@@ -89,8 +89,7 @@ struct LeftList: View {
         .background(HomeInk.under.ignoresSafeArea())
         .ignoresSafeArea(.keyboard, edges: page.typing == .list || page.searching ? [] : .bottom)
         .sheet(isPresented: $archive) { NavigationStack { ArchivedView(model: model) } }
-        .modifier(ListTryInside(open: open))
-        .accessibilityElement(children: (ListTry.way == 2 || ListTry.way == 5) && !open ? .ignore : .contain)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawer")
         .accessibilityAction(.escape) { chrome.closeDrawer() }
         .onChange(of: model.homePlace) {

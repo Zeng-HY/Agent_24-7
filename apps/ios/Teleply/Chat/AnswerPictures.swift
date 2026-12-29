@@ -143,7 +143,8 @@ struct ResourcePicture: View {
     }
 
     var body: some View {
-        Group {
+        // Not a Group: that hands the task on to each side, and the picture was fetched a second time as soon as it stood there.
+        ZStack {
             if let image {
                 Image(uiImage: image)
                     .resizable()

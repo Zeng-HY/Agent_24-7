@@ -110,6 +110,40 @@ final class GoldTour: WalkCase {
         w.snap("main-antigravity")
     }
 
+    /// What lets an assistant work without asking stands at the far right and wants a second tap; a tap anywhere else takes it back.
+    @MainActor func testPermissionWantsASecondTap() {
+        let w = launch(unhurried: true)
+        w.tap("main.box")
+        w.tap("new.source.antigravity")
+        w.shows("new", "Pro", "High", "Antigravity's own")
+        func says(_ name: String, _ what: String) {
+            if !w.labelled("权限：" + name).waitForExistence(timeout: 6) { XCTFail("\(what): the permission is not “\(name)”") }
+        }
+        says("运行命令前问你", "At first")
+        w.tapStop("new.permission", 1, of: 2)
+        guard w.ready("new.permission.confirm", timeout: 4) != nil else { return }
+        w.snap("permission-pending")
+        w.at(0.5, 0.35).tap()
+        w.gone("new.permission.confirm", "A tap beside it did not take it back")
+        says("运行命令前问你", "Taken back")
+        // The second tap has to come within four seconds: nothing is looked for in between, and a tired machine gets another chance.
+        guard let end = w.ready("new.permission")?.frame else { return }
+        let last = w.point(end.maxX - 15, end.midY)
+        for _ in 0..<3 where w.element("new.permission.confirm").exists || !w.labelled("权限：全自动").exists {
+            last.tap()
+            last.tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        w.gone("new.permission.confirm", "The second tap did not settle it")
+        says("全自动", "After the second tap")
+        w.snap("permission-risky")
+        last.tap()
+        w.settle()
+        XCTAssertFalse(w.element("new.permission.confirm").exists, "It asks again about what was settled")
+        w.tapStop("new.permission", 0, of: 2)
+        says("运行命令前问你", "Back without a question")
+    }
+
     /// What is sent is what the bar showed, and the next new conversation starts from there.
     @MainActor func testSendsWhatItShows() {
         let w = launch(unhurried: true, failFast: true)
@@ -317,7 +351,7 @@ final class GoldTour: WalkCase {
             w.at(0.4, 0.3).tap()
             w.settle()
             w.gone("directory.usage.panel", "A tap beside it does not close the usage")
-            if !w.element("directory.usage").exists { XCTFail("That tap also opened a conversation") }
+            if !w.listStands { XCTFail("That tap also opened a conversation") }
         }
         w.tap("directory.recent")
         w.gone("directory.recent.claude:trip", "最近 did not fold")

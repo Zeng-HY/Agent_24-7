@@ -22,7 +22,7 @@ final class PanelTour: WalkCase {
             w.onTheKeyboard("by the key, round \(round)")
             if round == 1 { w.snap("panel-key") }
             w.closePanel()
-            if w.element("directory.recent").exists { w.at(0.97, 0.5).tap() }
+            if w.listStands { w.at(0.97, 0.5).tap() }
             w.settle()
         }
     }
