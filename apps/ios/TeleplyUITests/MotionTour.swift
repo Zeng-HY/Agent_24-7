@@ -30,41 +30,6 @@ final class MotionTour: WalkCase {
         w.film("message goes out", 14) { w.onPanel("创建并发送").tap() }
     }
 
-    @MainActor func testNotes0() { notes(0) }
-    @MainActor func testNotes1() { notes(1) }
-    @MainActor func testNotes2() { notes(2) }
-    @MainActor func testNotes3() { notes(3) }
-    @MainActor func testNotes9() { notes(9) }
-    @MainActor func testSlowNotes9() { notes(9, slowly: true) }
-
-    @MainActor private func notes(_ way: Int, slowly: Bool = false) {
-        let w = launch(unhurried: true, folders: true, way: way)
-        func step(_ name: String, _ seconds: TimeInterval, _ action: () -> Void) {
-            print(String(format: "NOTE %.3f way %d %@", ProcessInfo.processInfo.systemUptime, way, name))
-            action()
-            Thread.sleep(forTimeInterval: slowly ? seconds * 3 : seconds)
-        }
-        if slowly { w.slow(true) }
-        defer { if slowly { w.slow(false) } }
-        step("opens", 4) { w.touch("main.box") }
-        step("closes by a tap beside it", 3) { w.at(0.5, 0.055).tap() }
-        step("opens again", 4) { w.touch("main.box") }
-        step("pulled a little", 3) {
-            guard let source = w.ready("new.source.codex")?.frame else { return }
-            let start = w.point(source.midX, source.minY - 16)
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: .slow, thenHoldForDuration: 0.4)
-        }
-        step("pulled down", 3) {
-            guard let source = w.ready("new.source.codex")?.frame else { return }
-            w.point(source.midX, source.minY - 16).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.96))
-        }
-        if slowly { w.slow(false) }
-        step("opens once more", 4) { w.touch("main.box") }
-        w.type("Draft-33", in: w.labelled("首条消息"))
-        if slowly { w.slow(true) }
-        step("goes out", 4) { w.onPanel("创建并发送").tap() }
-    }
-
     /// The window at the right, by its button and by a finger, and the list on the left.
     @MainActor func testWindow() {
         let w = launch(unhurried: true, family: true, levels: true)

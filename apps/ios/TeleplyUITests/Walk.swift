@@ -32,7 +32,7 @@ class WalkCase: XCTestCase {
     /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0, way: Int? = nil) -> Walk {
+                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0) -> Walk {
         continueAfterFailure = !failFast
         // The walk before this one may have left it lying down.
         if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
@@ -55,7 +55,6 @@ class WalkCase: XCTestCase {
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
         if mixed { arguments.append("-TeleplyShareMixed") }
-        if let way { arguments += ["-TeleplyPanelWay", String(way)] }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
