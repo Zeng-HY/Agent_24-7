@@ -142,8 +142,10 @@ final class GoldTour: WalkCase {
         last.tap()
         w.settle()
         XCTAssertFalse(w.element("new.permission.confirm").exists, "It asks again about what was settled")
+        says("全自动", "Tapped once more")
         w.tapStop("new.permission", 0, of: 2)
-        says("运行命令前问你", "Back without a question")
+        says("运行命令前问你", "Back")
+        XCTAssertFalse(w.element("new.permission.confirm").exists, "It asks about the one that asks before it works")
     }
 
     /// What is sent is what the bar showed, and the next new conversation starts from there.

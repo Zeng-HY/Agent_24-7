@@ -222,9 +222,16 @@ struct NewPermissionControl: View {
                     confirming = nil
                 }) { i in
                     guard rows.indices.contains(i) else { return }
-                    // One that was settled already is not asked about again.
-                    if NewChatOptions.dangerous(rows[i]) { confirming = rows[i]["value"].string() == kept ? nil : rows[i] }
-                    else { confirming = nil; workspace.setNewPermission(rows[i]) }
+                    let row = rows[i]
+                    if !NewChatOptions.dangerous(row) {
+                        confirming = nil
+                        workspace.setNewPermission(row)
+                    } else if row["value"].string() != kept {
+                        confirming = row
+                    } else {
+                        // It was settled already. Not `c ? nil : row`: that nil is JSONValue.null, which asks about nothing.
+                        confirming = nil
+                    }
                 }
                 .frame(width: typeSize.isAccessibilitySize ? nil : min(164, CGFloat(rows.count) * 26 + 6))
             }

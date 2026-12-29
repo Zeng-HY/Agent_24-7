@@ -171,8 +171,38 @@ final class ShareTour: WalkCase {
             guard let away = w.ready("share.item.1")?.buttons.firstMatch.frame else { return }
             w.point(away.midX, away.midY).tap()
         }
+        // Whatever takes the keyboard away or brings it back: the rows near the thumb go with it.
         w.film("its keyboard", 9) { w.touch("share.words") }
+        w.film("its folders over the keyboard", 8) { w.touch("new.project") }
+        w.film("its keyboard back again", 8) { w.touch("folder.veil") }
+        w.film("its keyboard pulled down", 9) {
+            guard let words = w.ready("share.words")?.frame else { return }
+            w.point(words.midX, words.maxY + 60).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.97))
+        }
+        w.film("its keyboard once more", 9) { w.touch("share.words") }
         w.film("its message goes out", 14) { w.touch("new.send") }
+    }
+
+    /// The same three ways one after the other.
+    @MainActor func testFilmKeyboard() {
+        for count in [3, 5, 6] {
+            let w = launch(unhurried: true, folders: true, share: count)
+            leave(w)
+            guard open(w) else { return }
+            _ = w.ready("share.item.\(count - 1)", timeout: 30)
+            Thread.sleep(forTimeInterval: 3)
+            w.slow(true)
+            w.film("\(count) keyboard comes", 9) { w.touch("share.words") }
+            w.film("\(count) folders over the keyboard", 8) { w.touch("new.project") }
+            w.film("\(count) keyboard back again", 8) { w.touch("folder.veil") }
+            w.film("\(count) keyboard pulled down", 9) {
+                guard let words = w.ready("share.words")?.frame else { return }
+                w.point(words.midX, words.maxY + 60).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.97))
+            }
+            w.film("\(count) keyboard once more", 9) { w.touch("share.words") }
+            w.film("\(count) message goes out", 12) { w.touch("new.send") }
+            w.slow(false)
+        }
     }
 
     // MARK: Out of the phone's own apps
