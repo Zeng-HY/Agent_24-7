@@ -19,7 +19,9 @@ struct SharePage: View {
     @State private var memo = FolderMemo()
     @State private var choosing = false
     @State private var confirming: JSONValue?
+    /// The height between the head and the foot, and the foot's own.
     @State private var room: CGFloat = 0
+    @State private var footing: CGFloat = 70
     @FocusState private var typing: Bool
     @Environment(\.plainPaper) private var plain
 
@@ -34,10 +36,10 @@ struct SharePage: View {
         let chosen = workspace.wish == nil ? workspace.saved["folder"].string() : ""
         return memo.list(workspace.newFolderRows, app: share.app, chosen: chosen) { share.turns(share.app) }
     }
-    /// Words that were typed here are nowhere else.
+    /// Words that were typed here are nowhere else. And with the keyboard up a pull is meant for the keyboard, not for the page.
     private var precious: Bool {
         share.stage == .sending || share.stage == .keeping
-            || open && !share.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || open && (typing || pick.shown || !share.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {
@@ -99,31 +101,33 @@ struct SharePage: View {
     private var permits: Bool { share.barrier == nil && ready && !(share.app == "claude" && workspace.newOptions.mode == "plan") }
 
     private var page: some View {
-        ScrollView {
-            switch share.items.count {
-            case 5, 6:
-                rows.frame(minHeight: room, alignment: .top)
-            default:
-                WholeRoom {
-                    Color.clear.containerRelativeFrame(.vertical).allowsHitTesting(false).accessibilityHidden(true)
-                    rows
-                }
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
-            #if DEBUG
-            DiagnosticsLog.shared.note("share room \(old) \(new) at \(Date().timeIntervalSince1970)")
-            MediaGroup.notes = DiagnosticsLog.shared.recent.joined(separator: "\n")
-            #endif
-            if share.items.count == 6, old > 0, new > old { withAnimation(.smooth(duration: 0.3)) { room = new } } else { room = new }
+        let left = share.items.count == 5
+        return ScrollView {
+            rows.frame(minHeight: room, alignment: .top)
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit($0, $1) }
+        // The foot hangs on the same height as the rows, so that both go with the keyboard as one. Left to the system it was at the bottom
+        // at once every other time, or the rows were (12-30).
+        .overlay(alignment: .top) {
+            if !left {
+            foot.overlay { cancelSurface }
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footing = $0 }
+                .padding(.top, room)
+                .opacity(room > 0 ? 1 : 0)
+            }
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             head.overlay { cancelSurface }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            foot.overlay { cancelSurface }
+            if left {
+                foot.overlay { cancelSurface }
+            } else {
+                Color.clear.frame(height: footing).allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         .accessibilityHidden(pick.shown)
         .overlay {
@@ -131,6 +135,19 @@ struct SharePage: View {
                 // The bar above is higher than the edge of the app's panel.
                 NewFolderCard(workspace: workspace, pick: pick, folders: folders, top: 158) { typing = true }
             }
+        }
+    }
+
+    /// A keyboard that comes takes along what follows it here. One that goes does not, and what follows it needs a movement of its own.
+    private func fit(_ old: CGFloat, _ new: CGFloat) {
+        #if DEBUG
+        DiagnosticsLog.shared.note("share room \(old) \(new) at \(Date().timeIntervalSince1970)")
+        MediaGroup.notes = DiagnosticsLog.shared.recent.joined(separator: "\n")
+        #endif
+        if old > 0, new > old + 40 || share.items.count == 6 && new < old - 40 {
+            withAnimation(.smooth(duration: 0.3)) { room = new }
+        } else {
+            room = new
         }
     }
 
@@ -240,15 +257,19 @@ struct SharePage: View {
         guard share.canSend else { return }
         // Nothing goes out before it is settled where to.
         guard workspace.wish == nil else { return askFolder() }
-        typing = false
+        letGo()
         share.send()
         hold()
+    }
+
+    private func letGo() {
+        if share.items.count == 5 { withAnimation(.smooth(duration: 0.3)) { typing = false } } else { typing = false }
     }
 
     private func askFolder() {
         guard available, !pick.shown else { return }
         pick.returns = typing
-        typing = false
+        letGo()
         confirming = nil
         pick.open(workspace.wish?.missing == true ? .ask : .list)
     }
@@ -328,24 +349,5 @@ struct SharePage: View {
             guard share.stage == .unsure else { return nil }
             return Labels.pick("没等到电脑回话，打开遥应看看", english: "The computer has not answered yet. Look in Teleply.")
         }
-    }
-}
-
-/// The second view takes at least all the height of the first, which is as high as the page between its head and its foot. Worked out while
-/// the page is laid out: a height that is measured first and kept in a state came later than a keyboard that went, and the rows near the
-/// thumb were at the bottom before the keyboard was (12-30).
-private nonisolated struct WholeRoom: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
-        let room = subviews[0].sizeThatFits(proposal)
-        let width = proposal.width ?? room.width
-        let rows = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
-        return CGSize(width: width, height: max(room.height, rows.height))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-        subviews[0].place(at: bounds.origin, proposal: proposal)
-        subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

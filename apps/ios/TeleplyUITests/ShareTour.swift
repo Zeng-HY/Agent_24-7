@@ -89,6 +89,10 @@ final class ShareTour: WalkCase {
         w.tapStop("new.effort", 2, of: 4)
         w.snap("share-level")
         w.tap("new.model")
+        // The tester does not wait for what moves in here. The first row of the table says that it is open.
+        let first = w.app.buttons.matching(NSPredicate(format: "label IN %@", ["自动", "Auto"])).firstMatch
+        if !first.waitForExistence(timeout: 20) { XCTFail("The table of models did not open") }
+        Thread.sleep(forTimeInterval: 1)
         w.snap("share-models")
         // Beside the table, between the two buttons above.
         w.at(0.5, 0.12).tap()
@@ -153,6 +157,33 @@ final class ShareTour: WalkCase {
         w.gone("share.keep", "The page did not close after 存到遥应", timeout: 20)
     }
 
+    /// With the keyboard up, or with words in it, a pull takes the keyboard away and not the page.
+    @MainActor func testPulledDown() {
+        let w = launch(share: 2)
+        leave(w)
+        guard open(w) else { return }
+        _ = w.ready("new.send", timeout: 20)
+        for written in [false, true] {
+            w.tap("share.words")
+            if !w.app.keyboards.firstMatch.waitForExistence(timeout: 15) { XCTFail("No keyboard") }
+            if written { w.element("share.words").typeText("Draft-33") }
+            pull(w)
+            Thread.sleep(forTimeInterval: 3)
+            guard w.element("share.words").exists else {
+                return XCTFail(written ? "A pull took the page away, and its words" : "A pull took the page away together with the keyboard")
+            }
+            w.snap(written ? "share-pulled-words" : "share-pulled")
+        }
+        w.tap("share.close")
+        w.gone("share.words", "✕ did not close the page")
+    }
+
+    /// Quickly from the free room under the files to the lower edge.
+    @MainActor private func pull(_ w: Walk) {
+        guard let file = w.ready("share.item.0")?.frame else { return }
+        w.point(w.app.frame.midX, file.maxY + 14).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.97))
+    }
+
     /// For the eye, ten times as slow (MotionTour): how the page comes, what opens in it, and how it goes.
     @MainActor func testFilm() {
         let w = launch(unhurried: true, folders: true, share: 2)
@@ -175,15 +206,12 @@ final class ShareTour: WalkCase {
         w.film("its keyboard", 9) { w.touch("share.words") }
         w.film("its folders over the keyboard", 8) { w.touch("new.project") }
         w.film("its keyboard back again", 8) { w.touch("folder.veil") }
-        w.film("its keyboard pulled down", 9) {
-            guard let words = w.ready("share.words")?.frame else { return }
-            w.point(words.midX, words.maxY + 60).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.97))
-        }
+        w.film("its keyboard pulled down", 9) { pull(w) }
         w.film("its keyboard once more", 9) { w.touch("share.words") }
         w.film("its message goes out", 14) { w.touch("new.send") }
     }
 
-    /// The same three ways one after the other.
+    /// Three ways one after the other. Then a pull without words.
     @MainActor func testFilmKeyboard() {
         for count in [3, 5, 6] {
             let w = launch(unhurried: true, folders: true, share: count)
@@ -195,14 +223,26 @@ final class ShareTour: WalkCase {
             w.film("\(count) keyboard comes", 9) { w.touch("share.words") }
             w.film("\(count) folders over the keyboard", 8) { w.touch("new.project") }
             w.film("\(count) keyboard back again", 8) { w.touch("folder.veil") }
-            w.film("\(count) keyboard pulled down", 9) {
-                guard let words = w.ready("share.words")?.frame else { return }
-                w.point(words.midX, words.maxY + 60).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.97))
-            }
+            w.element("share.words").typeText("Draft-34")
+            Thread.sleep(forTimeInterval: 1)
+            w.film("\(count) keyboard pulled down", 9) { pull(w) }
             w.film("\(count) keyboard once more", 9) { w.touch("share.words") }
-            w.film("\(count) message goes out", 12) { w.touch("new.send") }
+            w.film("\(count) message goes out", 14) { w.touch("new.send") }
             w.slow(false)
         }
+    }
+
+    @MainActor func testFilmPull() {
+        let w = launch(unhurried: true, folders: true, share: 4)
+        leave(w)
+        guard open(w) else { return }
+        _ = w.ready("share.item.3", timeout: 30)
+        Thread.sleep(forTimeInterval: 3)
+        w.slow(true)
+        defer { w.slow(false) }
+        w.film("4 keyboard comes", 9) { w.touch("share.words") }
+        w.film("4 pulled without words", 9) { pull(w) }
+        w.film("4 page pulled down", 9) { pull(w) }
     }
 
     // MARK: Out of the phone's own apps
