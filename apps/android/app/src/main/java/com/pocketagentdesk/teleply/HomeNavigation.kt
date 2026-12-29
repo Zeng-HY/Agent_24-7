@@ -65,13 +65,14 @@ internal fun Modifier.homeSwipeRight(
     }
 }
 
+/** [home]: the new list is under the page; null keeps the sidebar of an older computer. [beside]: the list stands in the page itself. */
 @Composable
-internal fun HomeNavigation(s: ReaderState, vm: ReaderViewModel, width: Dp, ime: Boolean,
-                            content: @Composable (() -> Unit) -> Unit) {
+internal fun HomeNavigation(s: ReaderState, vm: ReaderViewModel, width: Dp, ime: Boolean, home: HomeState? = null,
+                            beside: Boolean = false, content: @Composable (() -> Unit) -> Unit) {
     val p = LocalTeleply.current
     val still = rememberReducedMotion()
     val dismiss = rememberDismissInput()
-    val allowed = s.screen == Screen.Chats || s.screen == Screen.Reading
+    val allowed = !beside && (s.screen == Screen.Chats || s.screen == Screen.Reading)
     var open by remember(s.scope, s.device?.id, s.screen) { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val position = remember { Animatable(0f) }
@@ -87,7 +88,7 @@ internal fun HomeNavigation(s: ReaderState, vm: ReaderViewModel, width: Dp, ime:
         if (still || !allowed) position.snapTo(target)
         else position.animateTo(target, spring(dampingRatio = .94f, stiffness = 330f))
     }
-    LaunchedEffect(open) { if (open) vm.loadTree() }
+    LaunchedEffect(open) { if (open) vm.loadTree() else if (!beside) home?.rest() }
     val fraction = if (!allowed) 0f else if (still) (if (open) 1f else 0f) else (drag ?: released ?: position.value).coerceIn(0f, 1f)
     val gesture = if (!allowed || ime && s.screen != Screen.Reading) Modifier else Modifier.homeSwipeRight(open, px, edge, owner = Triple(s.screen, s.scope, s.device?.id), drag = { part ->
         if (part != null) drag = if (open) 1f - part else part
@@ -97,8 +98,11 @@ internal fun HomeNavigation(s: ReaderState, vm: ReaderViewModel, width: Dp, ime:
             drag = null
         }
     }) { if (!open) dismiss(); open = !open }
-    Box(Modifier.fillMaxSize().then(gesture).background(if (p.dark) Color(0xFF191917) else Color(0xFFF1F0EC))) {
-        if (open || fraction > 0f) WorkspaceDrawer(s, vm, { open = false }, width, opening = open)
+    Box(Modifier.fillMaxSize().then(gesture).background(if (home != null) p.ink.under else if (p.dark) Color(0xFF191917) else Color(0xFFF1F0EC))) {
+        if (allowed && (open || fraction > 0f)) {
+            if (home != null) LeftList(s, vm, home, open, column = false, { open = false }, Modifier.width(width))
+            else WorkspaceDrawer(s, vm, { open = false }, width, opening = open)
+        }
         val shape = RoundedCornerShape(topStart = 36.dp * fraction, bottomStart = 36.dp * fraction)
         Box(Modifier.fillMaxSize().offset { IntOffset((fraction * px).roundToInt(), 0) }.clip(shape)) {
             val accessibility = when {
@@ -112,9 +116,13 @@ internal fun HomeNavigation(s: ReaderState, vm: ReaderViewModel, width: Dp, ime:
                 else -> Modifier
             }
             Box(Modifier.fillMaxSize().then(accessibility)) {
-                content { dismiss(); open = true }
+                CompositionLocalProvider(LocalHomeAnimating provides (!open && fraction == 0f)) {
+                    content { dismiss(); open = true }
+                }
             }
             if (open || fraction > 0f) Box(Modifier.matchParentSize().background(p.page.copy(alpha = .58f * fraction.coerceIn(0f, 1f)))
+                // The new list has no button of its own to shut it, so what is left of the page says what a tap does.
+                .then(if (home != null) Modifier.semantics { contentDescription = homeText("关闭导航", "Close directory") } else Modifier)
                 .clickable(onClickLabel = homeText("关闭导航", "Close directory")) { open = false })
         }
         BackHandler(open) { open = false }

@@ -1,6 +1,10 @@
 package com.pocketagentdesk.teleply
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,11 +18,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 private val PlanInk = Color(0xFF0B0B0D)
 
@@ -27,6 +34,7 @@ internal fun NewPlanPage(
     goal: String, main: String, catalog: AgentCatalogSnapshot, available: List<String>,
     plan: NewChatPlan, zh: Boolean, extras: Int, busy: Boolean, error: String?, canCreate: Boolean,
     onEdit: (NewChatPlan) -> Unit, onBack: () -> Unit, onConfirm: () -> Unit,
+    onGoal: (String) -> Unit = {},
 ) {
     val p = LocalTeleply.current
     val lead = catalog.name(main)
@@ -34,7 +42,16 @@ internal fun NewPlanPage(
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
     val title = if (zh) "策划" else "Plan"
     Dialog(onDismissRequest = { if (editing != null) editing = null else if (!busy) onBack() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // The page reaches up behind the clock, whose colour has to suit it.
+        (LocalView.current.parent as? DialogWindowProvider)?.window?.let { window ->
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).run {
+                    isAppearanceLightStatusBars = !p.dark
+                    isAppearanceLightNavigationBars = !p.dark
+                }
+            }
+        }
         editing?.let { index ->
             PlanStepEditor(plan, index, others, catalog, zh, onCancel = { editing = null }) {
                 onEdit(it)
@@ -49,7 +66,17 @@ internal fun NewPlanPage(
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Column(Modifier.fillMaxWidth().background(PlanInk, RoundedCornerShape(22.dp)).padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(goal, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    val focus = remember { FocusRequester() }
+                    val style = MaterialTheme.typography.titleMedium.copy(color = Color.White)
+                    BasicTextField(goal, onGoal, Modifier.fillMaxWidth().focusRequester(focus).testTag("plan-goal"),
+                        textStyle = style, cursorBrush = SolidColor(FirstGold), decorationBox = { field ->
+                            Box {
+                                if (goal.isEmpty()) Text(newLabel("想做什么？", "What would you like to do?"),
+                                    style = style, color = Color.White.copy(alpha = .55f))
+                                field()
+                            }
+                        })
+                    LaunchedEffect(Unit) { if (goal.isBlank()) focus.requestFocus() }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SourceMark(catalog.info(main), Modifier.background(if (p.dark) p.card else Color.White, CircleShape).padding(4.dp), 18.dp)
                         Text(if (zh) "主助手 · $lead" else "Main · $lead", Modifier.weight(1f), color = Color.White)
@@ -68,7 +95,6 @@ internal fun NewPlanPage(
                 }
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card)) {
                     plan.steps.forEachIndexed { index, step ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = p.line)
                         val number = index + 1
                         val assistant = step.assistant ?: main
                         val invalid = step.assistant != null && step.assistant !in others
@@ -99,10 +125,10 @@ internal fun NewPlanPage(
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onBack, Modifier.weight(1f).heightIn(min = 52.dp), enabled = !busy,
                     colors = ButtonDefaults.buttonColors(containerColor = p.card, contentColor = p.text)) {
-                    Text(if (zh) "改要求" else "Edit goal")
+                    Text(newLabel("返回", "Back"))
                 }
                 Button(onConfirm, Modifier.weight(1.5f).heightIn(min = 52.dp).testTag("plan-confirm"),
-                    enabled = !busy && canCreate && plan.valid(others),
+                    enabled = !busy && goal.isNotBlank() && canCreate && plan.valid(others),
                     colors = ButtonDefaults.buttonColors(containerColor = PlanInk, contentColor = Color.White)) {
                     Text(if (zh) "确认开始" else "Confirm and start")
                 }
@@ -126,9 +152,11 @@ private fun PlanStepEditor(plan: NewChatPlan, index: Int, others: List<String>, 
         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.sheetTitle, color = p.text)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 16.dp)) {
             Column(Modifier.fillMaxWidth().background(p.card, RoundedCornerShape(20.dp)).padding(16.dp)) {
-                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("plan-step-text"),
-                    label = { Text(if (zh) "这一步做什么" else "Step goal") }, minLines = 2, maxLines = 5,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = p.text, focusedLabelColor = p.text, cursorColor = p.text))
+                Text(newLabel("这一步做什么", "Step goal"), style = MaterialTheme.typography.note, color = p.muted)
+                Spacer(Modifier.height(6.dp))
+                BasicTextField(text, { text = it }, Modifier.fillMaxWidth().background(p.page, RoundedCornerShape(16.dp))
+                    .padding(14.dp).testTag("plan-step-text"), minLines = 2, maxLines = 5,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text), cursorBrush = SolidColor(FirstGold))
                 if (others.isNotEmpty() || !valid) {
                     val names = listOf(if (zh) "主助手" else "Main assistant") + others.map { catalog.name(it) }
                     PlanChoice(if (zh) "建议分工" else "Suggest", names, assistant?.let { others.indexOf(it) + 1 } ?: 0,

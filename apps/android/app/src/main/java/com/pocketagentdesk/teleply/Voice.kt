@@ -15,6 +15,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -192,6 +199,7 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
         if (active || busy) return
         val s = Session(chat, app, title, folder, start, end)
         session = s
+        vm.recording = this
         mode = VoiceMode.Press; heard = ""; partial = ""; seconds = 0; levels.clear(); cancelArmed = false; pill = null
         // The computer starts listening while the phone does; without it, the cloud gets the whole recording at the end.
         scope.launch {
@@ -306,7 +314,7 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
             catch (_: Exception) {
                 end()
                 pill = VoicePill("没转成文字", if (synchronized(s.lock) { s.all.isNotEmpty() }) "换云端识别" else null, { cloudAgain(s) }, error = true, hideAfter = 10000)
-            } finally { busy = false }
+            } finally { busy = false; if (vm.recording === this@PcVoice) vm.recording = null }
         }
     }
 
@@ -316,7 +324,10 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
         cancelOnComputer(s)
     }
     private fun drop(s: Session) { s.stopping = true; s.capture?.cancel(); s.sender?.cancel(); end(); session = null }
-    private fun end() { mode = VoiceMode.Idle; heard = ""; partial = ""; levels.clear(); cancelArmed = false }
+    private fun end() {
+        mode = VoiceMode.Idle; heard = ""; partial = ""; levels.clear(); cancelArmed = false
+        if (vm.recording === this) vm.recording = null
+    }
     private fun cancelOnComputer(s: Session) { s.sid?.let { vm.cancelVoice(s.chat, it) } }
     private fun query(s: Session) = mapOf("tidy" to if (voiceTidy(context)) "1" else "0", "app" to s.app, "title" to s.title.take(120), "folder" to s.folder.take(120))
 
@@ -425,13 +436,25 @@ internal fun VoicePillRow(pill: VoicePill) {
     }
 }
 
+/** The neighbouring button centres its icon when it takes the microphone's place. */
+internal val LocalDraftMic = staticCompositionLocalOf { true }
+
 /** Both sheets use the same recording controls; their existing buttons stay in the same row. */
 @Composable
 internal fun DraftVoiceField(
     vm: ReaderViewModel, destination: VoiceDestination, enabled: Boolean,
     read: () -> String, write: (String) -> Unit,
     field: @Composable () -> Unit,
-    actions: @Composable androidx.compose.foundation.layout.RowScope.(Boolean) -> Unit,
+    /** Moves the row of buttons; the words above it stay. */
+    lead: Dp = 0.dp,
+    asked: Boolean = false, onAsked: () -> Unit = {},
+    /** What stands in place of [field] while it records. */
+    live: @Composable (PcVoice) -> Unit = { VoiceLive(it) },
+    /** Right of the microphone, or in its place when nothing here can listen; away while it records. */
+    beside: (@Composable RowScope.() -> Unit)? = null,
+    /** Under the row, recording or not. */
+    below: (@Composable ColumnScope.(recording: Boolean) -> Unit)? = null,
+    actions: @Composable RowScope.(Boolean) -> Unit,
 ) = androidx.compose.runtime.key(destination.key) {
     val reader by vm.state.collectAsStateWithLifecycle()
     val currentRead by rememberUpdatedState(read)
@@ -439,14 +462,24 @@ internal fun DraftVoiceField(
     val target = remember { VoiceDraftTarget({ currentRead() }, { currentWrite(it) }) }
     val voice = rememberPcVoice(vm, target)
     voice.pill?.let { VoicePillRow(it) }
-    if (voice.active) VoiceLive(voice) else field()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    var here by remember(reader.device?.id) { mutableStateOf<Boolean?>(null) }
+    if (voice.active) live(voice) else field()
+    Row(Modifier.fillMaxWidth().offset(x = if (voice.active) 0.dp else lead), verticalAlignment = Alignment.CenterVertically) {
         if (voice.active) VoiceBar(voice, Modifier.weight(1f))
-        MicButton(vm, voice, reader, { currentRead().length.let { it to it } }, destination, enabled) {
-            voice.pill = VoicePill(it, error = true, hideAfter = 6000)
+        // Reserve the same slot while the status reply reaches the parent, even on the first frame of a live mic.
+        val reserve = beside != null && !voice.active && here == null
+        Box(if (reserve) Modifier.width(48.dp) else Modifier) {
+            MicButton(vm, voice, reader, { currentRead().length.let { it to it } }, destination, enabled,
+                asked, onAsked, onHere = { here = it }) {
+                voice.pill = VoicePill(it, error = true, hideAfter = 6000)
+            }
+        }
+        if (!voice.active && beside != null) {
+            CompositionLocalProvider(LocalDraftMic provides (here != false)) { beside() }
         }
         actions(voice.active)
     }
+    if (below != null) Column(Modifier.fillMaxWidth()) { below(voice.active) }
 }
 
 /** What has been heard so far, in the card in place of the text box (web .rec-text): settled words, then the guess. */
@@ -496,7 +529,15 @@ fun VoiceBar(voice: PcVoice, modifier: Modifier = Modifier) {
  * phone's own recogniser ([SystemMicButton]).
  */
 @Composable
-fun MicButton(vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: () -> Pair<Int, Int>, destination: VoiceDestination? = null, ready: Boolean = true, onNote: (String) -> Unit) {
+fun MicButton(
+    vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: () -> Pair<Int, Int>,
+    destination: VoiceDestination? = null, ready: Boolean = true,
+    /** Asked for from the main page: as if tapped, once the computer can listen. */
+    asked: Boolean = false, onAsked: () -> Unit = {},
+    /** Whether there is a microphone here at all; null while nobody knows. */
+    onHere: (Boolean?) -> Unit = {},
+    onNote: (String) -> Unit,
+) {
     val p = LocalTeleply.current
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -505,6 +546,7 @@ fun MicButton(vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: ()
     val key = destination?.key ?: chat.key ?: return
     var computer by remember(s.device?.id) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(s.device?.id) { computer = runCatching { vm.voiceAvailable() }.getOrDefault(true) }
+    LaunchedEffect(computer) { onHere(if (destination == null && computer == false) true else computer) }
     if (destination != null && computer != true) return
     if (computer == false) { SystemMicButton(vm.composer, onNote); return }
     val where by rememberUpdatedState(selection)
@@ -525,6 +567,12 @@ fun MicButton(vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: ()
         onDispose { owner.lifecycle.removeObserver(observer); if (voice.active) voice.cancel() }
     }
     val enabled = (if (destination != null) ready else chat.ready) && computer != null
+    LaunchedEffect(asked, enabled, voice.mode) {
+        if (asked && enabled && voice.mode == VoiceMode.Idle) {
+            onAsked()
+            if (permitted()) { start(); voice.toTap() } else permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     val mode = voice.mode
     val label = when (mode) { VoiceMode.Idle -> "语音输入"; VoiceMode.Recording -> "完成，把文字放进输入框"; VoiceMode.Finishing -> "正在出字"; else -> "松开放进输入框" }
     val (fill, ink) = when (mode) {

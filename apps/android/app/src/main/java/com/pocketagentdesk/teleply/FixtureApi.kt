@@ -10,7 +10,7 @@ import org.json.JSONObject
  * notifications, the computer's voice service and an HTML page with its picture. State lives in [FixtureWorld] so
  * that switching source keeps what was answered.
  */
-class FixtureApi(private val source: String = "codex", val world: FixtureWorld = FixtureWorld()) : ReadApi {
+open class FixtureApi(private val source: String = "codex", val world: FixtureWorld = FixtureWorld()) : ReadApi {
     override fun forSource(app: String): ReadApi = FixtureApi(app, world)
 
     /** 开发者选项 → 示例网络 (0.9.1): the demo computer answers after a while, or cannot be reached at all. */
@@ -44,7 +44,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "console/layout" -> world.layoutReply(query,body)
         "agent/choices" -> world.agentChoices(query["id"].orEmpty())
         "agent/choose" -> world.choose(requireNotNull(body))
-        "chat/new/options" -> if (query["app"] == "testing") world.newOptions() else JSONObject("""{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"medium","label":"中"}]}]}""")
+        "chat/new/options" -> if (query["app"] == "testing") world.newOptions() else JSONObject("""{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"low","label":"低"},{"id":"medium","label":"中"},{"id":"high","label":"高"}]}]}""")
         "chat/folders" -> world.folders(query["app"].orEmpty())
         "chat/new/draft" -> world.newDraft()
         "chat/new" -> world.createNew(body ?: JSONObject())

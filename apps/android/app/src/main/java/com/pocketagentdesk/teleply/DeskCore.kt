@@ -282,7 +282,7 @@ fun parseDeskChoices(j: JSONObject): DeskChoices {
     return DeskChoices(
         app = j.string("app"), model = model.string("now"), effort = j.optJSONObject("effort")?.string("now").orEmpty(), speed = j.optJSONObject("speed")?.string("now").orEmpty(),
         models = model.objects("options").filter { it.string("value").isNotEmpty() }.map { m ->
-            DeskModel(m.string("value"), m.string("label").ifBlank { m.string("value") }, m.string("hint"), values(m, "efforts"), m.string("effort"), values(m, "speeds")) },
+            DeskModel(m.string("value"), m.string("label").ifBlank { m.string("value") }, m.string("hint"), lowFirst(values(m, "efforts")) { it.value }, m.string("effort"), values(m, "speeds")) },
         permissions = values(permission, "options"), permission = permission.string("now"),
         whenIs = j.optJSONObject("when")?.let { w -> buildMap { for (k in w.keys()) put(k, w.string(k)) } }.orEmpty(), steer = j.string("steer"),
     )

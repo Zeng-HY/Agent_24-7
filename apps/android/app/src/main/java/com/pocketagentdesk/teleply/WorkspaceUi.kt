@@ -1,6 +1,14 @@
 package com.pocketagentdesk.teleply
 
 import android.content.Context
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -12,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -37,7 +47,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -51,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 
 fun operationLabel(value:String)=when(value) { "pending" -> "待回答";"answered" -> "已回答";"draft" -> "草稿";"submitting","creating","dispatching" -> "正在提交，结果可核对";"unconfirmed","unknown" -> "结果待确认";"accepted" -> "已接收";"failed" -> "失败";"current" -> "当前版本";"updated" -> "文件已更新";"missing" -> "文件缺失";else -> value }
@@ -103,6 +111,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 
 @Composable internal fun NewChatSheet(vm:ReaderViewModel,s:WorkspaceState,reader:ReaderState) {
     val c=vm.workspace
+    val entry = remember { c.entry.also { c.entry = null } }
     val catalog=reader.catalog
     val target=reader.pendingNew
     val k=s.key
@@ -116,7 +125,9 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     LaunchedEffect(known,app,switchingAllowed) {
         if(switchingAllowed && !known.isNullOrEmpty() && app !in known) vm.switchNewSource(known.first())
     }
-    TeleplySheet(newLabel("新建对话","New conversation"),{ c.close();vm.consumeNew() },style=SheetStyle.NewChat) {
+    val pick=remember(app) { FolderPick() }
+    TeleplySheet(newLabel("新建对话","New conversation"),{ c.close();vm.consumeNew() },style=SheetStyle.NewChat,
+        over=if(pick.shown) ({ FolderCard(vm,pick) }) else null, grow=entry!=null) {
         val j=if(ready) draft else JSONObject().put("first_message",target?.text.orEmpty())
         val data=remember(s.newData,ready) { if(ready) JSONObject(s.newData) else JSONObject() }
         if(apps.size>1) FirstSources(apps,app,catalog,switchingAllowed,vm::switchNewSource)
@@ -128,31 +139,58 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
         }
         // A first message under way no longer holds the sheet (0.8, web 10-16): it is followed on its own page.
         if(ready) { s.error?.let { Text(it,style=MaterialTheme.typography.note,color=LocalTeleply.current.error) } }
-        NewChat(vm,app,catalog,data,j,s,ready,reader.fixture)
+        NewChat(vm,app,catalog,data,j,s,ready,reader.fixture,pick,entry)
     }
 }
 
-@Composable private fun ColumnScope.NewChat(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,data:JSONObject,j:JSONObject,s:WorkspaceState,ready:Boolean,fixture:Boolean) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ColumnScope.NewChat(
+    vm:ReaderViewModel, app:String, catalog:AgentCatalogSnapshot, data:JSONObject, j:JSONObject,
+    s:WorkspaceState, ready:Boolean, fixture:Boolean, pick:FolderPick, entry:NewEntry?,
+) {
     val c=vm.workspace;val p=LocalTeleply.current;val context=LocalContext.current
     val info=catalog.info(app);val caps=info.caps
     val o=remember(data,j,app,catalog,s.newCurrent,ready) { NewChatOptions(app,data,j,catalog,if(ready) s.newCurrent else emptySet()) }
     var note by remember { mutableStateOf("") }
     val pickers=rememberAttachPickers(vm) { note=it }
-    val folders=remember(data,app) { recentFirst(context,app,data.json("folders").rows("items") { it }) }
     val folder=j.string("folder");val projectless=j.string("projectless")=="1"
+    val wish=s.wish
+    val folders=rememberNewFolders(vm,app,data,if(wish==null) folder else "")
+    val openFolders=pick.opener()
     val projectsCurrent=(if(info.legacy) "folders" else "models") in s.newCurrent
     LaunchedEffect(folders,ready,projectsCurrent) {
         if(ready && projectsCurrent && app!="deepseek" && folder.isBlank() && o.folder.isEmpty() &&
-            !projectless && folders.isNotEmpty()) c.chooseFolder(folders.first().string("path"),false)
+            !projectless && folders.isNotEmpty() && c.state.value.wish==null) c.chooseFolder(folders.first().path,false)
+    }
+    // A folder that is not there is asked about as soon as the panel stands, but never over somebody's writing: then its row
+    // has the golden dot, and sending asks. A message that was not sent opens the card where it was left.
+    val settled by rememberUpdatedState(LocalSheetSettled.current)
+    val canAsk by rememberUpdatedState(ready && !s.busy)
+    val writing by rememberUpdatedState(WindowInsets.isImeVisible)
+    LaunchedEffect(wish?.missing) {
+        if(wish?.missing!=true || !wish.ask) return@LaunchedEffect
+        snapshotFlow { settled && canAsk }.first { it }
+        if(!writing && !pick.shown) {
+            pick.hadKeyboard=true
+            pick.open(FolderPage.Ask)
+        }
+        c.folderAsked()
+    }
+    LaunchedEffect(Unit) {
+        val page=when(entry) { NewEntry.Folders -> FolderPage.List;NewEntry.Rename -> FolderPage.Name;else -> return@LaunchedEffect }
+        snapshotFlow { settled && canAsk }.first { it }
+        pick.hadKeyboard=true
+        pick.open(page)
     }
     val extras=j.rows("uploads") { it }.size+j.rows("references") { it }.size
     val readingFiles by vm.workspace.readingFiles.collectAsStateWithLifecycle()
     val uploading=s.key in readingFiles || j.rows("uploads") { it }.any { it.string("status")!="ready" }
     val goal=j.string("first_message")
     val validProject=when {
+        wish!=null -> true
         o.folder.isNotEmpty() -> o.offers("create_folder")
         folder.isBlank() -> caps.newProjectless
-        app=="deepseek" || app=="antigravity" -> projectsCurrent && folders.any { it.string("path")==folder }
+        app=="deepseek" || app=="antigravity" -> projectsCurrent && data.json("folders").rows("items") { it.string("path") }.contains(folder)
         else -> true
     }
     val canCreate=ready && !s.busy && caps.new && (goal.isNotBlank() || extras>0 && o.mode!="goal") &&
@@ -162,13 +200,21 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     var planning by remember(owner) { mutableStateOf(false) }
     val reader by vm.state.collectAsStateWithLifecycle()
     val available=reader.newableApps()
+    val mayPlan=ready && !s.busy && caps.new && (available==null || app in available)
+    var choose by remember { mutableStateOf(entry==NewEntry.Choose) }
     val canPlan=canCreate && goal.isNotBlank() && caps.new && (available==null || app in available)
     val plan=s.newPlan
     if(planning && ready && owner!=null && plan!=null) {
         NewPlanPage(goal,app,catalog,available.orEmpty(),plan,zh,extras,s.busy,s.error,canPlan,
+            onGoal={ c.edit("first_message",it) },
             onEdit={ c.editPlan(owner,it) },onBack={ planning=false },onConfirm={
-                if(!fixture) rememberFolder(context,app,folder)
-                c.confirmPlan(owner,goal,plan,zh) { vm.state.value.newableApps() }
+                if(wish!=null) {
+                    planning=false
+                    openFolders(if(wish.missing) FolderPage.Ask else FolderPage.List)
+                } else {
+                    if(!fixture) rememberFolder(context,app,folder)
+                    c.confirmPlan(owner,goal,plan,zh) { vm.state.value.newableApps() }
+                }
             })
     }
     // Files dragged in from another app join the first message, as they join a conversation's draft (12-15); only where
@@ -176,10 +222,11 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     var dropping by remember { mutableStateOf(false) }
     val drop=attachDropModifier(vm,s.key.takeIf { ready }) { dropping=it }
     Box(Modifier.fillMaxWidth().then(drop)) {
-        NewComposer(vm,app,catalog,j,s,ready,s.busy,pickers,canCreate && (available==null || app in available),canPlan,zh,o,settings={
-            FirstProjects(o,folders,caps.newProjectless,ready && !s.busy,c) { FolderMenu(vm) }
-            FirstSettings(o,ready && !s.busy,c,zh)
-            o.issue?.let { issue ->
+        NewComposer(vm,app,catalog,j,s,ready,s.busy,pickers,canCreate && (available==null || app in available),
+            mayPlan,zh,o,pick.message,entry,settings={
+            FolderRow(o,folders,data.has("folders"),wish,pick,ready && !s.busy)
+            FirstSettings(o,ready && !s.busy,c,choose) { choose=false }
+            if (!s.newOptionsPending) o.issue?.let { issue ->
                 Text(issue,color=p.error,style=MaterialTheme.typography.note)
                 TextButton(c::resetNewChoices) { Text(newLabel("重置首发设置","Reset first message settings")) }
             }
@@ -188,7 +235,10 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
                 c.editPlan(owner,plan ?: NewChatPlan.suggestions(zh))
                 planning=true
             }
-        }) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+        }) {
+            if(wish!=null) openFolders(if(wish.missing) FolderPage.Ask else FolderPage.List)
+            else { if(!fixture) rememberFolder(context,app,folder);c.create() }
+        }
         if(dropping) AttachDropHint()
     }
     if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.note,color=p.muted)
@@ -196,12 +246,77 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     s.newNote?.let { Text(it,style=MaterialTheme.typography.note,color=p.muted,modifier=Modifier.clickable { c.panel("new") }) }
 }
 
-/** The first message (web .new-composer): attachment tiles, the text, then ＋ and the round 创建并发送 button. */
-@Composable private fun NewComposer(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,j:JSONObject,s:WorkspaceState,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,canPlan:Boolean,zh:Boolean,o:NewChatOptions,settings:@Composable ()->Unit,onPlan:()->Unit,onCreate:()->Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun NewComposer(
+    vm:ReaderViewModel, app:String, catalog:AgentCatalogSnapshot, j:JSONObject, s:WorkspaceState,
+    ready:Boolean, busy:Boolean, pickers:AttachPickers, canCreate:Boolean, mayPlan:Boolean, zh:Boolean,
+    o:NewChatOptions, message:FocusRequester, entry:NewEntry?, settings:@Composable ()->Unit, onPlan:()->Unit, onCreate:()->Unit,
+) {
     val p=LocalTeleply.current;val menus=LocalMenuHost.current;val plus=remember { MenuAnchor() }
     val caps=catalog.info(app).caps
     val text=j.string("first_message")
-    val maxField=(LocalConfiguration.current.screenHeightDp*0.28f).dp
+    val enabled = ready && !busy
+    val attachments = catalog.allowsNewAttachments(app)
+    val add = newLabel("添加附件或引用", "Add attachment or reference")
+    val showAdd by rememberUpdatedState {
+        menus?.show(MenuRequest(plus.bounds, MenuPlacement.BelowStart, add, width = 240.dp) {
+            AttachMenu(app, enabled, pickers, vm, catalog)
+        })
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    var asked by remember { mutableStateOf(false) }
+    val settled by rememberUpdatedState(LocalSheetSettled.current)
+    val canWrite by rememberUpdatedState(ready)
+    val canAdd by rememberUpdatedState(enabled && attachments)
+    val focus by rememberUpdatedState(message)
+    LaunchedEffect(Unit) {
+        if (entry == null || entry == NewEntry.Folders || entry == NewEntry.Rename) return@LaunchedEffect
+        if (entry != NewEntry.Write) snapshotFlow { settled }.first { it }
+        when (entry) {
+            NewEntry.Add -> {
+                withTimeoutOrNull(3000) {
+                    snapshotFlow { canAdd && plus.bounds.width > 0f }.first { it }
+                    showAdd()
+                }
+                return@LaunchedEffect
+            }
+            NewEntry.Choose, NewEntry.Folders, NewEntry.Rename -> return@LaunchedEffect
+            NewEntry.Speak -> {
+                asked = true
+                delay(3000)
+                if (!asked) return@LaunchedEffect
+                asked = false
+            }
+            NewEntry.Write -> Unit
+        }
+        snapshotFlow { canWrite }.first { it }
+        // The question about the folder comes first; its card gives the words the keyboard when it is answered.
+        if (vm.workspace.state.value.wish?.let { it.missing && it.ask } == true) return@LaunchedEffect
+        focus.requestFocus()
+        keyboard?.show()
+        delay(400)
+        if (!focused && canWrite) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
+
+    val ime = WindowInsets.isImeVisible
+    var expecting by remember { mutableStateOf(entry == NewEntry.Write) }
+    LaunchedEffect(ime) {
+        if (expecting && !ime) delay(1000)
+        expecting = false
+    }
+    val limit = (LocalConfiguration.current.screenHeightDp * .28f).dp.coerceAtLeast(56.dp)
+    val window = LocalWindowInfo.current.containerSize.height
+    val maxField = if (!ime) limit else with(LocalDensity.current) {
+        val room = window - WindowInsets.ime.getBottom(this) - WindowInsets.statusBars.getTop(this)
+        (room.toDp() - 8.dp - 416.dp).coerceIn(56.dp, limit)
+    }
+    val minField by animateDpAsState(if (ime || expecting) 56.dp else 136.dp, tween(200), label = "draft-height")
+    val fieldSize = Modifier.fillMaxWidth().heightIn(min = minOf(minField, maxField), max = maxField)
+    val inset = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
     Column(Modifier.fillMaxWidth()) {
         Attachments(j,vm,ws=s)
         val key = vm.workspace.state.value.key ?: ChatKey("", "", "@new", app)
@@ -212,106 +327,63 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
                 if (current.key == key && current.pane == "new") vm.workspace.edit("first_message", value)
             },
             field = {
-                Box(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)) {
+                Box(inset) {
                     if(text.isEmpty()) Text(if(zh) "想做什么？" else "What would you like to do?",style=MaterialTheme.typography.bodyLarge,color=p.muted)
                     BasicTextField(
                         text,
                         { vm.workspace.edit("first_message",it) },
-                        Modifier.fillMaxWidth().heightIn(min=minOf(136.dp,maxField),max=maxField).testTag("new-message").semantics { contentDescription=if(zh) "首条消息" else "First message" },
+                        fieldSize.focusRequester(message).onFocusChanged { focused = it.isFocused }
+                            .testTag("new-message").semantics { contentDescription=if(zh) "首条消息" else "First message" },
                         enabled=ready && !busy,
                         textStyle=MaterialTheme.typography.bodyLarge.copy(color=p.text),
                         cursorBrush=SolidColor(FirstGold),
                     )
                 }
+            },
+            lead = (-9.5).dp, asked = asked, onAsked = { asked = false },
+            live = { voice -> Box(inset) { VoiceLive(voice, fieldSize) } },
+            beside = if (!attachments) null else ({
+                val mic = LocalDraftMic.current
+                val press = remember { MutableInteractionSource() }
+                Box(Modifier.size(48.dp).menuAnchor(plus).testTag("new-add")
+                    .clickable(press, indication = null, enabled = enabled, role = Role.Button) { showAdd() }
+                    .semantics { contentDescription = add },
+                    contentAlignment = if (mic) Alignment.CenterStart else Alignment.Center) {
+                    Icon(TeleplyIcons.Plus, null, Modifier.offset(x = if (mic) (-2.2).dp else 0.dp)
+                        .size(21.dp).pressScale(press, .86f).testTag("new-add-icon"), tint = p.muted)
+                }
+            }),
+            below = { recording ->
+                Spacer(Modifier.height(8.dp))
                 settings()
                 Spacer(Modifier.height(12.dp))
-            }) { recording ->
-            if (recording) return@DraftVoiceField
-            val enabled=ready && !busy
-            Box(Modifier.weight(1f)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).newActionSurface(),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    if(catalog.allowsNewAttachments(app)) {
-                        val add=if(zh) "添加附件或引用" else "Add attachment or reference"
-                        TeleplyIconButton(TeleplyIcons.Plus,add,{
-                            menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,add,width=240.dp) { AttachMenu(app,enabled,pickers,vm,catalog) })
-                        },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.text,enabled=enabled)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val goal = o.offers("goal") && o.efforts.isEmpty()
+                    if (o.offers("plan") || o.offers("managed") || goal || caps.new) {
+                        Row(Modifier.newActionSurface(), verticalAlignment = Alignment.CenterVertically) {
+                            if (o.offers("plan")) NewSwitch("plan", newLabel("先出计划", "Plan mode"), o.mode=="plan", enabled) {
+                                vm.workspace.toggleNewMode("plan")
+                            }
+                            if (o.offers("managed")) NewSwitch("managed", newLabel("电脑后台", "Run in background"),
+                                o.mode=="managed", enabled) { vm.workspace.toggleNewMode("managed") }
+                            if (goal) NewSwitch("goal", newLabel("一直做", "Goal"), o.mode=="goal", enabled) {
+                                vm.workspace.toggleNewMode("goal")
+                            }
+                            if (caps.new) NewSwitch("prepare", newLabel("先策划", "Plan first"), false, mayPlan && !recording, onPlan)
+                        }
                     }
-                    if(o.offers("plan")) NewSwitch("plan",if(zh) "先出计划" else "Plan mode",o.mode=="plan",enabled) { vm.workspace.toggleNewMode("plan") }
-                    if(o.offers("managed")) NewSwitch("managed",if(zh) "电脑后台" else "Run in background",o.mode=="managed",enabled) { vm.workspace.toggleNewMode("managed") }
-                    if(o.offers("goal") && o.efforts.isEmpty()) NewSwitch("goal",if(zh) "一直做" else "Goal",o.mode=="goal",enabled) { vm.workspace.toggleNewMode("goal") }
-                    if(caps.new) NewSwitch("prepare",if(zh) "先策划" else "Plan first",false,canPlan,onPlan)
+                    Spacer(Modifier.weight(1f))
+                    val send = canCreate && !recording
+                    val disc = if (send) Color.Black else if (p.dark) Color(0xFF484848) else Color(0xFFE5E5E5)
+                    val arrow = if (send) FirstGold else if (p.dark) Color(0xFFB8B8B8) else Color(0xFF777777)
+                    IconButton(onCreate, Modifier.size(52.dp).background(disc, RoundedCornerShape(26.dp))
+                        .testTag("new-send"), enabled = send) {
+                        Icon(TeleplyIcons.Send, if (zh) "创建并发送" else "Create and send", Modifier.size(28.dp), tint = arrow)
+                    }
                 }
-            }
-            Spacer(Modifier.width(10.dp))
-            val disc = if (canCreate) Color.Black else if (p.dark) Color(0xFF484848) else Color(0xFFE5E5E5)
-            val arrow = if (canCreate) FirstGold else if (p.dark) Color(0xFFB8B8B8) else Color(0xFF777777)
-            IconButton(onCreate, Modifier.size(52.dp).background(disc, RoundedCornerShape(26.dp))
-                .testTag("new-send"), enabled = canCreate) {
-                Icon(TeleplyIcons.Send, if (zh) "创建并发送" else "Create and send", Modifier.size(28.dp), tint = arrow)
-            }
-        }
+            },
+        ) {}
     }
-}
-
-/** 项目 menu: 无项目 first (not for DeepSeek), then the projects, recently used first; a search box over 8 of them. */
-@Composable private fun MenuScope.FolderMenu(vm:ReaderViewModel) {
-    val ws by vm.workspace.state.collectAsStateWithLifecycle()
-    val k=ws.key ?: return
-    val catalog=LocalAgentCatalog.current;val caps=catalog.info(k.app).caps;val layout=catalog.cardLayout(k.app)
-    val c=vm.workspace;val context=LocalContext.current
-    // The list of last time at once; the computer's comes in behind and replaces it (0.8: it used to read first).
-    LaunchedEffect(Unit) { if(catalog.info(k.app).legacy) c.loadNewFolders() }
-    val data=remember(ws.newData) { runCatching { JSONObject(ws.newData) }.getOrDefault(JSONObject()) }
-    val j=remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
-    val folders=remember(data,k.app) { recentFirst(context,k.app,data.json("folders").rows("items") { it }) }
-    var query by remember { mutableStateOf("") }
-    val projectless=j.string("folder").isBlank() && j.string("new_folder").isEmpty()
-    Column(Modifier.fillMaxWidth()) {
-        if(folders.size>8) MenuSearch(query,{ query=it },newLabel("搜索项目名称或路径","Find a project or path"))
-        Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())) {
-            val loose=newLabel("无项目","No project")
-            if(caps.newProjectless && (query.isBlank() || loose.contains(query.trim(),true))) {
-                val detail=when(layout) {
-                    "claude.v1" -> "Claude 不选文件夹，电脑上显示 No folder"
-                    "codex.v1" -> "在「文档\\Codex」下新建一个文件夹"
-                    else -> "不放进任何项目"
-                }
-                MenuRow(loose,{ c.chooseFolder("",true) },detail=newLabel(detail,"Start outside a project"),trailing=if(projectless) MenuTrailing.Checked else MenuTrailing.None)
-            }
-            val words=query.trim()
-            val hits=folders.filter { f -> words.isBlank() || (f.string("name")+" "+f.string("path")+" "+f.strings("sources").joinToString(" ")).contains(words,ignoreCase=true) }
-            hits.forEach { f ->
-                val path=f.string("path")
-                MenuRow(f.string("name").ifBlank { path },{ c.chooseFolder(path,false) },detail=path,trailing=if(!projectless && j.string("folder")==path) MenuTrailing.Checked else MenuTrailing.None)
-            }
-            when {
-                !data.has("folders") -> MenuLoading(newLabel("首次读取电脑上的项目…","Loading projects…"))
-                hits.isEmpty() && words.isNotBlank() -> MenuHint(newLabel("没有匹配的项目文件夹","No matching projects"))
-                folders.isEmpty() -> MenuHint(newLabel(if(!caps.newProjectless) "电脑上的 ${sourceName(k.app,catalog)} 还没有工作区" else "电脑上还没有项目文件夹","No projects on this computer"))
-            }
-        }
-    }
-}
-
-private const val RecentKey="new_folders_"
-
-private fun recentFolders(context:Context,app:String):List<String> = runCatching {
-    val array=JSONArray(context.getSharedPreferences("teleply_ui",Context.MODE_PRIVATE).getString(RecentKey+app,"[]"))
-    (0 until array.length()).map { array.getString(it) }
-}.getOrDefault(emptyList())
-
-/** Remembers the project a new conversation went to, so the next one starts there (web lbr_new_folder). */
-private fun rememberFolder(context:Context,app:String,path:String) {
-    if(path.isBlank()) return
-    val list=(listOf(path)+recentFolders(context,app).filter { it!=path }).take(8)
-    context.getSharedPreferences("teleply_ui",Context.MODE_PRIVATE).edit().putString(RecentKey+app,JSONArray(list).toString()).apply()
-}
-
-/** Projects used recently from this phone first, the rest in the computer's order. */
-private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):List<JSONObject> {
-    val recent=recentFolders(context,app)
-    return folders.sortedBy { f -> recent.indexOf(f.string("path")).let { if(it<0) Int.MAX_VALUE else it } }
 }
 
 // --- Attachments, references and computer files ---------------------------------------------------------------

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -56,7 +59,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -333,10 +338,10 @@ internal class DeskHalf(card: DeskCard) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DeskCardView(card: DeskCard, more: Int, assistant: String, half: DeskHalf, onSay: (DeskSay) -> Unit, onOpen: () -> Unit) {
+internal fun DeskCardView(card: DeskCard, more: Int, assistant: String, half: DeskHalf, onSay: (DeskSay) -> Unit, onOpen: () -> Unit, failed: Boolean = false) {
     key(card.qid, card.id) {
         CompositionLocalProvider(LocalTeleply provides if (LocalTeleply.current.dark) DeskLightAnswers else DeskAnswerPalette) {
-            DeskCardContent(card, more, assistant, half.forCard(card), { onSay(it.copy(pendingId = card.id)) }, onOpen)
+            DeskCardContent(card, more, assistant, half.forCard(card), { onSay(it.copy(pendingId = card.id)) }, onOpen, failed)
         }
     }
 }
@@ -346,16 +351,32 @@ internal val ReadingGold = Color(0xFFE7BF43)
 private val DeskOrange = ReadingGold
 private val DeskLightAnswers = TeleplyLightPalette.copy(
     noteBg = Color(0xFFF3F0EB), card = Color(0xFFE3DFD9), accent = DeskInk, onAccent = Color.White,
-    selected = Color(0xFFDEDAD6), onSelected = DeskInk, askDot = DeskInk,
+    selected = Color(0xFFDEDAD6), onSelected = DeskInk, askDot = DeskOrange, text = DeskInk, muted = Color(0xFF706C66),
 )
 private val DeskAnswerPalette = TeleplyDarkPalette.copy(
     noteBg = DeskInk, card = Color(0xFF1D1D22), accent = Color.White, onAccent = DeskInk,
     selected = Color(0xFF353539), onSelected = Color.White, askDot = DeskOrange,
 )
 
+/** An answer in one's own words: a soft field without an outline, the hint in it until something is written. */
+@Composable
+private fun DeskOwnWords(words: String, hint: String, secret: Boolean, enabled: Boolean, change: (String) -> Unit) {
+    val p = LocalTeleply.current
+    val style = MaterialTheme.typography.bodyLarge
+    BasicTextField(words, change, Modifier.fillMaxWidth().clip(TeleplyShape.Option).background(p.card).padding(14.dp).semantics { contentDescription = hint },
+        enabled = enabled, singleLine = secret, maxLines = if (secret) 1 else 4, textStyle = style.copy(color = p.text), cursorBrush = SolidColor(p.text),
+        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None) { field ->
+        Box {
+            if (words.isEmpty()) Text(hint, style = style, color = p.muted)
+            field()
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeskCardContent(card: DeskCard, more: Int, assistant: String, half: DeskHalf, onSay: (DeskSay) -> Unit, onOpen: () -> Unit) {
+private fun DeskCardContent(card: DeskCard, more: Int, assistant: String, half: DeskHalf, onSay: (DeskSay) -> Unit, onOpen: () -> Unit, failed: Boolean) {
     val p = LocalTeleply.current
     val born = remember(card.qid, card.id) { SystemClock.uptimeMillis() }
     val young = { SystemClock.uptimeMillis() - born < DeskDeafMs }
@@ -371,7 +392,7 @@ private fun DeskCardContent(card: DeskCard, more: Int, assistant: String, half: 
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (say.isNotBlank() || note.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-            DeskDot(DeskWords.Waiting, Modifier.padding(end = 8.dp))
+            if (failed) StateSign(StateMark.Failed, Modifier.padding(end = 8.dp)) else DeskDot(DeskWords.Waiting, Modifier.padding(end = 8.dp))
             Text(say.ifBlank { if (many) "" else "在等你回答" }, style = MaterialTheme.typography.card, fontWeight = FontWeight.Medium, color = p.text, modifier = Modifier.weight(1f).semantics { heading() })
             if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(start = 8.dp))
         }
@@ -393,15 +414,17 @@ private fun DeskCardContent(card: DeskCard, more: Int, assistant: String, half: 
                         DeskAnswerButtons(card, q.options, born, { onSay(DeskSay(it.key)) }, onSay, lightPanel = !p.dark)
                         if (short) DeskSkip(card, born) { onSay(DeskSay("skip")) }
                     }
-                } else for (o in q.options) OptionCard(o.label, o.description, o.key in chosen, enabled = idle, multiple = q.multi, description = "选择${o.label}") { on ->
+                } else for (o in q.options) OptionCard(o.label, o.description, o.key in chosen, enabled = idle, multiple = q.multi, description = "选择${o.label}", edge = false) { on ->
                     if (young()) return@OptionCard
                     half.keys[q.id] = if (q.multi) (if (on) chosen + o.key else chosen - o.key) else setOf(o.key)
                     if (!q.multi) half.words.remove(q.id)
                 }
                 if (q.freeText && card.textWhere == "here") {
                     val words = half.words[q.id].orEmpty()
-                    TeleplyTextField(words, { half.words[q.id] = it; if (!q.multi) half.keys.remove(q.id) }, if (q.secret) "写在这里，不会显示出来" else if (q.options.isEmpty()) "写你的回答" else "也可以自己写",
-                        singleLine = q.secret, minLines = 1, maxLines = if (q.secret) 1 else 4, keyboardType = if (q.secret) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Text, enabled = idle, visualTransformation = if (q.secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+                    DeskOwnWords(words, if (q.secret) "写在这里，不会显示出来" else if (q.options.isEmpty()) "写你的回答" else "也可以自己写", q.secret, idle) {
+                        half.words[q.id] = it
+                        if (!q.multi) half.keys.remove(q.id)
+                    }
                 }
             }
         }

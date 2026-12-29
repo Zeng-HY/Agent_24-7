@@ -1,6 +1,7 @@
 package com.pocketagentdesk.teleply
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.requiredWidth
@@ -60,15 +61,15 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("new-message").performScrollTo().performTextInput("测试失败")
         compose.onNodeWithTag("new-send").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.state.value.chat?.id?.startsWith("new:")==true && vm.jobs.jobs.value.singleOrNull()?.state=="failed" }
-        // Its page says so, and the line opens what can be done.
-        compose.onNode(hasContentDescription("打开处理", substring=true) or hasContentDescription("open options", substring=true)).performClick()
+        // Its page says why, with what can be done about it. A card that has just come up does not take a tap yet.
         compose.onNodeWithText("本地示例：电脑上的应用没有响应，首条消息没有发出").assertExists()
-        compose.onNode(hasText("恢复草稿") or hasText("Restore draft")).assertExists()
-        compose.onNode(hasText("继续发送") or hasText("Continue sending")).performClick()
+        compose.onNode(hasText("改一改") or hasText("Edit")).assertExists()
+        android.os.SystemClock.sleep(DeskDeafMs+50)
+        compose.onNode(hasText("再发一次") or hasText("Send again")).performClick()
         // Sent again as the same request: its page becomes the conversation.
         compose.waitUntil(10000) { vm.state.value.chat?.id?.startsWith("fixture-new-")==true && !vm.state.value.busy }
         compose.runOnIdle { org.junit.Assert.assertTrue(vm.jobs.jobs.value.isEmpty()) }
-        // Another that fails goes back into the sheet with 恢复草稿.
+        // Another that fails goes back into the sheet with 改一改.
         compose.onNodeWithContentDescription("返回").performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Chats && !vm.state.value.busy }
         compose.onNodeWithContentDescription("新建对话").performClick()
@@ -76,8 +77,9 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("new-message").performScrollTo().performTextInput("测试失败")
         compose.onNodeWithTag("new-send").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.jobs.jobs.value.singleOrNull()?.state=="failed" }
-        compose.onNode(hasContentDescription("打开处理", substring=true) or hasContentDescription("open options", substring=true)).performClick()
-        compose.onNode(hasText("恢复草稿") or hasText("Restore draft")).performClick()
+        compose.waitForIdle()
+        android.os.SystemClock.sleep(DeskDeafMs+50)
+        compose.onNode(hasText("改一改") or hasText("Edit")).performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && org.json.JSONObject(vm.workspace.state.value.saved).string("first_message")=="测试失败" }
         compose.runOnIdle { org.junit.Assert.assertTrue(vm.jobs.jobs.value.isEmpty()) }
     }
@@ -322,9 +324,10 @@ abstract class ReaderUiScenarios {
         launch();fixtureList();compose.onNodeWithContentDescription("新建对话").performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.pane=="new" && !vm.workspace.state.value.busy && vm.workspace.state.value.ready }
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).string("folder").isNotBlank() }
-        // The folder rail and the reasoning slider are both on this sheet.
-        compose.onNodeWithText("固定测试项目").assertExists()
-        compose.onNode(hasText("无项目") or hasText("No project")).performScrollTo().performClick()
+        // The folder's row and the reasoning slider are both on this sheet; the row opens the card with all the folders.
+        compose.onNodeWithTag("new-project").assert(hasText("固定测试项目"))
+        compose.onNodeWithTag("new-project").performScrollTo().performClick()
+        compose.onNode(hasText("默认文件夹") or hasText("Default folder")).performClick()
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).let { it.string("folder")=="" && it.string("projectless")=="1" } }
         compose.onNodeWithTag("new-model").performScrollTo().performClick()
         compose.onNodeWithText("测试模型").performClick()
@@ -1059,21 +1062,19 @@ abstract class ReaderUiScenarios {
     @Test fun unknownAssistantRendersWithGenericStyleAndReadOnlyComposer() {
         val dev=Computer("a".repeat(32),"测试电脑 A",true)
         val unknownChat=Chat("u1","未知助手对话","项目","只读内容","idle","mystery_bot")
+        val state=ReaderState(
+            screen=Screen.Chats,
+            device=dev,
+            app="mystery_bot",
+            chats=listOf(unknownChat),
+            sources=SourceInfo(dev.id,listOf("codex","mystery_bot")),
+            catalog=AgentCatalogSnapshot.Builtin,
+        )
         compose.setContent {
+            // A computer that sends no conversations of its own accord keeps the list page.
+            LocalContext.current.getSharedPreferences(FoldPrefs,0).edit().putBoolean(homeSourceKey(state)+".threads",false).commit()
             val model=remember { ReaderViewModel(UiMemoryStore()) { FixtureApi() } }
-            TeleplyTheme {
-                ReaderApp(
-                    ReaderState(
-                        screen=Screen.Chats,
-                        device=dev,
-                        app="mystery_bot",
-                        chats=listOf(unknownChat),
-                        sources=SourceInfo(dev.id,listOf("codex","mystery_bot")),
-                        catalog=AgentCatalogSnapshot.Builtin,
-                    ),
-                    model,
-                )
-            }
+            TeleplyTheme { ReaderApp(state,model) }
         }
         compose.onNodeWithText("未知助手对话").assertIsDisplayed()
         chip("mystery_bot").assertExists()

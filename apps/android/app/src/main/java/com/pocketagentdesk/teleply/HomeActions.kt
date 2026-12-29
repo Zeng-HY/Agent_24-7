@@ -63,6 +63,7 @@ internal fun rememberDismissInput(): () -> Unit {
     return remember(focus, keyboard) { { focus.clearFocus(); keyboard?.hide(); Unit } }
 }
 
+/** The pencil of an older computer's pages; the new ones have theirs at the foot of the list on the left. */
 @Composable
 internal fun NewConversationButton(s: ReaderState, vm: ReaderViewModel, modifier: Modifier = Modifier,
                                    label: String = homeText("新建对话", "New conversation")) {

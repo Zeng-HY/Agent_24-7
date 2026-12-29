@@ -189,11 +189,12 @@ private fun HomeMenu(thing: HomeThing?, member: HomeMember, d: DeskList, s: Read
 @Composable
 internal fun Modifier.homeOpen(member: HomeMember, d: DeskList, s: ReaderState, vm: ReaderViewModel): Modifier {
     val item = member.item
-    return if (s.listLocked) this else goldSpeak(item, vm).clickable(role = Role.Button) {
+    // The click stands first: the one further in takes the finger, and with the hold in there speech never began.
+    return if (s.listLocked) this else clickable(role = Role.Button) {
         if (vm.state.value.visit == s.visit && vm.state.value.device?.id == d.state.device &&
             item.key !in vm.state.value.hidden && !vm.state.value.listLocked)
             vm.open(item.chat(member.rec, d.old[item.key]))
-    }
+    }.goldSpeak(item, vm)
 }
 
 @Composable

@@ -80,9 +80,16 @@ internal fun HomeSizeSteps() {
 }
 
 @Composable
-internal fun HomeQuick(s: ReaderState, vm: ReaderViewModel, close: () -> Unit, settings: () -> Unit) {
+internal fun HomeQuick(s: ReaderState, vm: ReaderViewModel, close: () -> Unit, home: HomeState? = null, settings: () -> Unit) {
     val graph = LocalContext.current.applicationContext as? NativeApplication
     var notifications by remember { mutableStateOf(false) }
+    var editing by remember(home) { mutableStateOf(false) }
+    if (editing && home != null) {
+        TeleplySheet(homeText("快捷设置", "Quick settings"), { editing = false }) {
+            HomeOrderEditor(home.sources, home.order) { editing = false }
+        }
+        return
+    }
     TeleplySheet(homeText("快捷设置", "Quick settings"), close) {
         val themes = listOf("light", "system", "dark")
         QuickSteps(homeText("外观", "Appearance"),
@@ -100,6 +107,9 @@ internal fun HomeQuick(s: ReaderState, vm: ReaderViewModel, close: () -> Unit, s
                     current -> "✓"
                     else -> null
                 })
+        }
+        if (home != null && home.sources.size >= 2) {
+            CardRow(homeText("助手顺序", "Assistant order"), { editing = true }, chevron = true)
         }
         CardRow(homeText("全部设置", "All settings"), { close(); settings() }, value = BuildConfig.VERSION_NAME, chevron = true)
     }

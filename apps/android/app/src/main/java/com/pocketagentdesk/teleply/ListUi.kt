@@ -612,8 +612,6 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
     moreItem(s,vm)
 }
 
-private data class NameRequest(val group: LayoutGroup?, val moving: Chat?)
-
 private fun LazyListScope.mineRows(s: ReaderState, vm: ReaderViewModel, folds: Set<String>, toggleFold: (String)->Unit,
     swipe: SwipeState, sections: Set<String>, toggleSection: (String)->Unit, onMenu: (Chat)->Unit,
     name: (LayoutGroup?)->Unit, delete: (LayoutGroup)->Unit, clearQuery: ()->Unit) {

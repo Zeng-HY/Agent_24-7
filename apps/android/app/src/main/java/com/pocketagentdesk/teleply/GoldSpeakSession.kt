@@ -16,7 +16,8 @@ import kotlinx.coroutines.launch
 
 internal data class GoldSpeakTarget(val key: ChatKey, val chat: Chat, val origin: String, val label: String) {
     fun matches(s: ReaderState) = !s.expired && s.scope == key.scope && s.origin == origin && s.device?.id == key.device
-    fun canOpen(s: ReaderState) = matches(s) && s.screen == Screen.Chats && !s.listLocked && chatKey(chat) !in s.hidden
+    fun canOpen(s: ReaderState) = matches(s) && chatKey(chat) !in s.hidden &&
+        (s.screen == Screen.Chats || s.screen == Screen.Reading && !s.listLocked)
 }
 
 internal fun DeskItem.speakTarget(s: ReaderState, record: DeskRecord?): GoldSpeakTarget? {
@@ -37,10 +38,11 @@ internal class GoldSpeak(private val vm: ReaderViewModel, private val scope: Cor
     var session by mutableStateOf<GoldSpeakSession?>(null)
         private set
 
-    fun start(context: Context, target: GoldSpeakTarget, anchor: GoldSpeakAnchor): GoldSpeakSession? {
-        if (session != null || !target.canOpen(vm.state.value)) return null
+    fun start(context: Context, target: GoldSpeakTarget, anchor: GoldSpeakAnchor,
+              offers: Boolean? = null, opened: () -> Unit = {}): GoldSpeakSession? {
+        if (session != null || vm.recording != null || !target.canOpen(vm.state.value)) return null
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
-        val next = GoldSpeakSession(vm, child, target, context.applicationContext, anchor)
+        val next = GoldSpeakSession(vm, child, target, context.applicationContext, anchor, offers, opened)
         session = next
         next.start()
         return next
@@ -53,7 +55,9 @@ internal class GoldSpeak(private val vm: ReaderViewModel, private val scope: Cor
     }
 
     fun review(target: GoldSpeakTarget, words: String = "") {
-        if (target.canOpen(vm.state.value)) vm.open(target.chat)
+        val now = vm.state.value
+        val reading = now.screen == Screen.Reading && now.app == target.key.app && now.chat?.let(::chatKey) == chatKey(target.chat)
+        if (!reading && target.canOpen(now)) vm.open(target.chat)
         if (words.isBlank()) return
         scope.launch {
             combine(vm.state, vm.composer.state) { s, c ->
@@ -61,7 +65,7 @@ internal class GoldSpeak(private val vm: ReaderViewModel, private val scope: Cor
                     s.chat?.let(::chatKey) == chatKey(target.chat) && c.ready && c.key == target.key
             }.first { it }
             val c = vm.composer.state.value
-            val prefix = if (c.draft.isNotEmpty() && !c.draft.endsWith('\n')) "\n" else ""
+            val prefix = if (!reading && c.draft.isNotEmpty() && !c.draft.endsWith('\n')) "\n" else ""
             vm.composer.insertVoice(target.key, prefix + words, c.draft.length)
         }
     }
@@ -71,6 +75,7 @@ internal class GoldSpeak(private val vm: ReaderViewModel, private val scope: Cor
 internal class GoldSpeakSession(
     private val vm: ReaderViewModel, private val scope: CoroutineScope,
     val target: GoldSpeakTarget, context: Context, anchor: GoldSpeakAnchor,
+    val offers: Boolean?, private val opened: () -> Unit,
 ) {
     // A running pill and a list row can both show the same conversation.
     var host by mutableStateOf<GoldSpeakAnchor?>(anchor)
@@ -88,10 +93,17 @@ internal class GoldSpeakSession(
     val unavailable get() = available == false
     val fallback get() = interim
 
+    /** Nothing was said: there is no speech here, or the finger only rested on the row. */
+    val silent get() = available != true ||
+        voice.heard.isBlank() && voice.partial.isBlank() && voice.levels.count { it > .3f } < 3
+
     fun start() {
+        val initial = vm.state.value
+        val screen = initial.screen
+        val chat = initial.chat?.let(::chatKey)
         scope.launch {
-            vm.state.first { !target.matches(it) || it.screen != Screen.Chats }
-            cancel()
+            vm.state.first { !target.matches(it) || it.screen != screen || it.chat?.let(::chatKey) != chat }
+            this@GoldSpeakSession.cancel()
         }
         scope.launch {
             available = try { !vm.state.value.fixture && vm.state.value.device?.connectable == true && vm.voiceAvailable() }
@@ -138,5 +150,6 @@ internal class GoldSpeakSession(
         if (vm.goldSpeak.session !== this) return
         cancel()
         vm.goldSpeak.review(target, text)
+        opened()
     }
 }

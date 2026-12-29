@@ -6,34 +6,46 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.pocketagentdesk.teleply.glass.blur
-import com.pocketagentdesk.teleply.glass.drawPlainBackdrop
+
+/** Pixel coordinates within the sheet. Lift moves the whole panel, words moves its contents inside the clip. */
+internal class SheetGrowth(val left: Float, val top: Float, val right: Float, val radius: Float,
+                           val lift: Float, val words: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
+        Outline.Rounded(RoundRect(Rect(left, top, right, size.height), CornerRadius(radius)))
+}
+
+internal fun sheetGrowth(own: Rect, box: Rect, part: Float, density: Float): SheetGrowth {
+    val rest = 1f - part
+    val top = (own.height - box.height) * rest
+    return SheetGrowth((box.left - own.left) * rest, top, own.width - (own.right - box.right) * rest,
+        (28f + 12f * part) * density, (box.bottom - own.bottom) * rest, top)
+}
+
+@Composable
+internal fun Modifier.newSheetShadow() = softShadow(ComposeShape, LocalTeleply.current, TeleplyShadow.Menu)
 
 private val ComposeShape = RoundedCornerShape(40.dp)
 
+/** Not seen through: the page's rows showed as grey smears behind the words, and a blur has no place in the motion. */
 @Composable
-internal fun Modifier.newSheetSurface(): Modifier {
-    val p = LocalTeleply.current
-    val backdrop = LocalGlassBackdrop.current
-    val fill = if (p.dark) Color(0xFF22211F) else Color(0xFFFAFAF9)
-    val surface = softShadow(ComposeShape, p, TeleplyShadow.Menu).clip(ComposeShape)
-    // One native blur on supported devices. Skip refraction, animated highlights and nested blurs.
-    if (backdrop == null || LocalGlassMode.current == GlassMode.Solid || !TeleplyMotion.enabled()) {
-        return surface.background(fill)
-    }
-    val tint: DrawScope.() -> Unit = remember(fill) { { drawRect(fill.copy(alpha = .91f)) } }
-    return surface.drawPlainBackdrop(backdrop, { ComposeShape }, { blur(12.dp.toPx()) }, tint)
-}
+internal fun Modifier.newSheetSurface(): Modifier =
+    clip(ComposeShape).background(if (LocalTeleply.current.dark) Color(0xFF22211F) else Color(0xFFFAFAF9))
 
 @Composable
 internal fun Modifier.newActionSurface(): Modifier {
@@ -45,11 +57,11 @@ internal fun Modifier.newActionSurface(): Modifier {
 @Composable
 internal fun NewSheetHandle(modifier: Modifier, enabled: Boolean, close: () -> Unit) {
     val title = newLabel("关闭新建对话", "Close new conversation")
-    Box(modifier.height(48.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(72.dp, 48.dp).clip(CircleShape)
+    Box(modifier.height(28.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(72.dp, 28.dp).clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = close)
-            .semantics { contentDescription = title }, contentAlignment = Alignment.Center) {
-            Box(Modifier.size(36.dp, 5.dp).background(LocalTeleply.current.muted.copy(alpha = .45f), CircleShape))
+            .semantics { contentDescription = title }, contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.padding(top = 9.dp).size(36.dp, 5.dp).background(LocalTeleply.current.muted.copy(alpha = .45f), CircleShape))
         }
     }
 }

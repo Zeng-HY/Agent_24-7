@@ -125,7 +125,7 @@ fun BindingSteps(busy: Boolean, onRefresh: () -> Unit) {
 }
 
 @Composable
-fun GuideTip(key: String, message: String) {
+fun GuideTip(key: String, message: String, modifier: Modifier = Modifier) {
     if (!LocalGuidance.current) return
     val prefs = guidePrefs(LocalContext.current)
     val show = remember(key) { !prefs.getBoolean("tip.$key", false) }
@@ -136,6 +136,6 @@ fun GuideTip(key: String, message: String) {
             delay(8000)
             visible = false
         }
-        if (visible) Text(message, style = MaterialTheme.typography.bodySmall)
+        if (visible) Text(message, modifier, style = MaterialTheme.typography.bodySmall)
     }
 }

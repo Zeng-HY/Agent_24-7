@@ -1,6 +1,7 @@
 package com.pocketagentdesk.teleply
 
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.PopupWindow
 import androidx.compose.foundation.background
@@ -15,11 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,22 +44,28 @@ internal fun GoldSpeakOverlay(session: GoldSpeakSession, bounds: Rect) {
             setParentCompositionContext(parent)
             setViewTreeLifecycleOwner(host.findViewTreeLifecycleOwner())
             setViewTreeSavedStateRegistryOwner(host.findViewTreeSavedStateRegistryOwner())
-            setContent { GoldSpeakCard(session, bounds) }
+            setContent { GoldSpeakCard(session, bounds, host) }
         }
         val popup = PopupWindow(content, MATCH_PARENT, MATCH_PARENT, false)
+        // Over the whole screen, the clock included.
+        popup.isClippingEnabled = false
         popup.showAtLocation(host, Gravity.NO_GRAVITY, 0, 0)
         onDispose { popup.dismiss(); content.disposeComposition() }
     }
 }
 
+/** [bounds]: the held row in the window of [host], which need not begin where this one does. */
 @Composable
-private fun GoldSpeakCard(session: GoldSpeakSession, bounds: Rect) {
+private fun GoldSpeakCard(session: GoldSpeakSession, bounds: Rect, host: View) {
     val voice = session.voice
-    BoxWithConstraints(Modifier.fillMaxSize().drawWithCache {
+    val view = LocalView.current
+    var shift by remember { mutableStateOf(Offset.Zero) }
+    fun View.onScreen() = IntArray(2).also(::getLocationOnScreen).let { Offset(it[0].toFloat(), it[1].toFloat()) }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { shift = host.rootView.onScreen() - view.onScreen() }.drawWithCache {
         val shade = Path().apply {
             fillType = PathFillType.EvenOdd
             addRect(Rect(0f, 0f, size.width, size.height))
-            if (!session.released) addRoundRect(RoundRect(bounds, CornerRadius(20.dp.toPx())))
+            if (!session.released) addRoundRect(RoundRect(bounds.translate(shift), CornerRadius(RowCorner.toPx())))
         }
         onDrawBehind { drawPath(shade, Color.Black.copy(alpha = .34f)) }
     }) {
@@ -95,6 +104,11 @@ private fun GoldSpeakCard(session: GoldSpeakSession, bounds: Rect) {
                     else -> Text(when {
                         voice.cancelArmed -> "松开取消"
                         session.preparing -> "正在连接语音…"
+                        session.offers != null && session.unavailable -> if (session.offers)
+                            homeText("这台电脑没有语音，松手看菜单", "Voice unavailable on this computer. Release for menu")
+                            else homeText("这台电脑没有语音", "Voice unavailable on this computer")
+                        session.offers == true -> homeText("松手看菜单", "Release for menu")
+                        session.offers == false -> homeText("正在连接语音…", "Connecting to voice…")
                         session.unavailable -> "语音还没准备好，松手打字"
                         else -> voice.pill?.text ?: "松手打字"
                     }, color = Color.White)

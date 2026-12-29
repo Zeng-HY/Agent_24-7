@@ -126,15 +126,14 @@ private val ReadingWidth = 820.dp
  * Messages scroll under the title bar and composer. Simple live cards dock at the bottom.
  * Long forms and older computers keep their timeline interactions.
  */
+/** [home]: what the window beside the conversation shows of the others; null on an older computer, which keeps the pencil up here. */
 @Composable
-fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?, directory: () -> Unit = {}) {
-    val theme = LocalTeleply.current
-    val palette = remember(theme) { readingPalette(theme) }
-    CompositionLocalProvider(LocalTeleply provides palette) { ReadingPage(s, vm, onBack, directory) }
+internal fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?, directory: () -> Unit = {}, home: HomeState? = null) {
+    HomeColours { ReadingPage(s, vm, onBack, directory, home) }
 }
 
 @Composable
-private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?, directory: () -> Unit) {
+private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?, directory: () -> Unit, home: HomeState?) {
     val p = LocalTeleply.current
     val density = LocalDensity.current
     val chatState = vm.composer.state.collectAsStateWithLifecycle()
@@ -349,8 +348,8 @@ private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit
     val threadLayout by remember(deskFeed) {
         derivedStateOf { deskFeed.value.book.order.firstOrNull()?.startsWith("thread:") == true }
     }
-    ReadingFrame(s, vm, rec, sheets, editable, actions = {
-        ChatHeaderActions(s, vm, chat, raw, sheets, showMenu = threadLayout || rec != null, showContext = true)
+    ReadingFrame(s, vm, rec, sheets, editable, home = home, actions = {
+        ChatHeaderActions(s, vm, chat, raw, sheets, showMenu = threadLayout || rec != null, showContext = true, window = true)
     }) {
     GlassScreen(
         Modifier.fillMaxSize().background(p.page).then(drop),
@@ -373,10 +372,13 @@ private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit
                 if (newPage) item(key = "new-first") {
                     Reading {
                         if (job == null) InfoNote("请回到对话列表查看结果。", Modifier.padding(vertical = 16.dp))
-                        else NewFirstMessage(job.text, newJobInline(job), job.problem) { vm.openJob(job) }
+                        else Column {
+                            NewFirstMessage(job.text, if (job.problem) "" else newJobInline(job))
+                            NewTroubleCard(job, s, vm)
+                        }
                     }
                 }
-                if (handoff != null) item(key = "handoff") { Reading { NewFirstMessage(handoff.text, "", false) {} } }
+                if (handoff != null) item(key = "handoff") { Reading { NewFirstMessage(handoff.text, "") } }
                 itemsIndexed(s.messages, key = { _, m -> "msg:${m.id}" }, contentType = { _, m -> m.role + m.kind + m.phase }) { index, message ->
                     // Taken out here, so the row below is the same as before when none of these changed.
                     val row = rows.getOrElse(index) { TimelineRow() }
@@ -428,7 +430,7 @@ private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit
         },
         overlay = {
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
-                ChatTopBar(s, vm, chat, raw, onBack, directory, sheets, rec, threadLayout)
+                ChatTopBar(s, vm, chat, raw, onBack, directory, home, sheets, rec, threadLayout)
                 s.chat?.takeIf { it.parent.isNotBlank() && branchLabel(it.kind).isNotEmpty() }?.let { branch ->
                     CardRow("${branchLabel(branch.kind)} · 来自「${branch.parentTitle.ifBlank { branch.parent }}」›", {
                         vm.open(Chat(branch.parent, branch.parentTitle, app = branch.parentApp.ifBlank { s.app }))
@@ -462,7 +464,7 @@ private fun ReadingPage(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit
                         DeskCardView(pinned, rec.cards.size - 1, s.catalog.name(s.app), halves.getOrPut(pinned.qid) { DeskHalf(pinned) },
                             { say -> answerCard(rec, pinned, say) }, vm.workspace::openOnComputer)
                     }
-                } else InputArea(s, vm, chat, workspace, raw, cards, rec, askSeen, voice, hideStep = progress.replacesStep) {
+                } else if (job?.state != "failed") InputArea(s, vm, chat, workspace, raw, cards, rec, askSeen, voice, hideStep = progress.replacesStep) {
                     scope.launch { list.animateScrollToItem(s.messages.size + lead + results.size) }
                 }
             }
@@ -538,7 +540,7 @@ class ChatSheets(val canSideChat: () -> Boolean = { false }, val onSideChat: (St
 // Title bar
 
 @Composable
-private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, onBack: (() -> Unit)?, directory: () -> Unit, sheets: ChatSheets, rec: DeskRecord?, threadLayout: Boolean) {
+private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, onBack: (() -> Unit)?, directory: () -> Unit, home: HomeState?, sheets: ChatSheets, rec: DeskRecord?, threadLayout: Boolean) {
     val p = LocalTeleply.current
     val dismiss = rememberDismissInput()
     val provisional = isNewPage(s.chat)
@@ -548,10 +550,12 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
     Row(
         Modifier.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .then(if (home == null) Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                else Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) {
+        if (home != null) HomeRound(TeleplyIcons.Menu, homeText("打开导航", "Open directory")) { directory() }
+        else if (onBack != null) {
             // A legacy filtered list still needs a direct Back action. Keep the directory
             // available on older machines without a live desk feed as well as modern threads.
             if (threadLayout || rec == null) HomeButton(TeleplyIcons.Menu, homeText("打开导航", "Open directory"), Modifier.homeGlass(), click = directory)
@@ -559,7 +563,7 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
         }
         val action = if (provisional) Modifier else Modifier.testTag("reading-details-open")
             .clickable(role = Role.Button, onClickLabel = details) { dismiss(); sheets.details = true }
-        Row(Modifier.weight(1f).then(action).heightIn(min = 48.dp).padding(horizontal = 6.dp),
+        Row(Modifier.weight(1f).then(action).heightIn(min = if (home == null) 48.dp else 44.dp).padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically) {
             HomeLogo(s.app, 20.dp)
@@ -569,12 +573,17 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                     minFontSize = 14.sp, maxFontSize = 17.sp, stepSize = .5.sp))
-            if (!provisional) Icon(TeleplyIcons.ChevronDown, null, Modifier.size(15.dp), p.muted)
+            if (home == null && !provisional) Icon(TeleplyIcons.ChevronDown, null, Modifier.size(15.dp), p.muted)
         }
-        if (!provisional && !threadLayout && rec == null) {
+        if (home == null && !provisional && !threadLayout && rec == null) {
             ChatHeaderActions(s, vm, chat, raw, sheets, showMenu = true, showContext = false)
         }
-        NewConversationButton(s, vm, Modifier.homeGlass())
+        if (home == null) NewConversationButton(s, vm, Modifier.homeGlass())
+        else if (provisional) Spacer(Modifier.size(44.dp))
+        else HomeRound(TeleplyIcons.Windows, homeText("对话窗口", "Conversation panel"), Modifier.testTag("reading-window")) {
+            dismiss()
+            sheets.details = true
+        }
     }
     // Keep the legacy stop target away from navigation, including at large font scales.
     if (!provisional && rec == null) {
@@ -597,7 +606,7 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
 
 @Composable
 private fun ChatHeaderActions(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject,
-                              sheets: ChatSheets, showMenu: Boolean, showContext: Boolean) {
+                              sheets: ChatSheets, showMenu: Boolean, showContext: Boolean, window: Boolean = false) {
     val menus = LocalMenuHost.current
     val more = remember { MenuAnchor() }
     val runtime = runtimeOf(s, raw)
@@ -606,13 +615,19 @@ private fun ChatHeaderActions(s: ReaderState, vm: ReaderViewModel, chat: Compose
     val runtimePanel = { MenuRequest(more.bounds, MenuPlacement.BelowEnd, "会话状态", width = 300.dp) { RuntimePanel(vm, sheets) } }
     Row(Modifier.menuAnchor(more), verticalAlignment = Alignment.CenterVertically) {
         if (showContext && (percent != null || compacting)) {
-            ContextRing(percent, { menus?.show(runtimePanel()) }, compacting = compacting)
+            ContextRing(percent, { menus?.show(runtimePanel()) }, compacting = compacting, narrow = window)
         }
-        if (showMenu) TeleplyIconButton(TeleplyIcons.More, "对话菜单", {
-            menus?.show(MenuRequest(more.bounds, MenuPlacement.BelowEnd, "对话菜单") {
-                ChatMenu(s, vm, chat, sheets) { menus.showAfter(runtimePanel()) }
-            })
-        }, style = IconButtonStyle.Plain)
+        if (showMenu) {
+            val show = {
+                menus?.show(MenuRequest(more.bounds, MenuPlacement.BelowEnd, "对话菜单") {
+                    ChatMenu(s, vm, chat, sheets) { menus.showAfter(runtimePanel()) }
+                })
+            }
+            if (window) Box(Modifier.size(34.dp, 44.dp).clickable(role = Role.Button) { show() },
+                contentAlignment = Alignment.Center) {
+                Icon(TeleplyIcons.More, "对话菜单", Modifier.size(22.dp), LocalTeleply.current.ink.text)
+            } else TeleplyIconButton(TeleplyIcons.More, "对话菜单", { show() }, style = IconButtonStyle.Plain)
+        }
     }
 }
 
@@ -625,14 +640,14 @@ private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: Compos
     if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
         MenuRow("从这里另开对话", { sheets.fork = true }, icon = TeleplyIcons.Open)
     if (sheets.canSideChat()) MenuRow("开侧边对话", { sheets.onSideChat("") }, icon = TeleplyIcons.Chat)
-    s.chat?.let { chat ->
+    if (!sheets.details) s.chat?.let { chat ->
         val count = chat.branches.size + (if (chat.parent.isNotBlank()) 1 else 0)
         if (count > 0) MenuRow("查看相关对话（$count）", { sheets.branches = true }, icon = TeleplyIcons.Info)
     }
     MenuRow("会话状态", onRuntime, icon = TeleplyIcons.Info)
     if (s.catalog.can(s.app) { it.usage }) MenuRow("用量", { sheets.usage = true }, icon = TeleplyIcons.Clock)
     if (s.catalog.can(s.app) { it.search }) MenuRow("查找消息", { sheets.search = true }, icon = TeleplyIcons.Search)
-    MenuRow("对话文件", { vm.workspace.panel("files") }, icon = TeleplyIcons.File)
+    if (!sheets.details) MenuRow("对话文件", { vm.workspace.panel("files") }, icon = TeleplyIcons.File)
     MenuRow("常用提示语", { sheets.prompts = true }, icon = TeleplyIcons.Text)
     if (unconfirmed > 0) MenuRow("待核对发送记录", { sheets.pending = true }, icon = TeleplyIcons.Clock, count = unconfirmed)
     if (!s.fixture) {

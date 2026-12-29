@@ -208,7 +208,7 @@ class HomeThreadUiTest {
                 swipeRight(startX = width * .14f, endX = width * .85f)
             }
         }
-        compose.onNodeWithTag("sidebar").assertIsDisplayed()
+        compose.onNodeWithTag(if (threads) "left-list" else "sidebar").assertIsDisplayed()
         compose.onNodeWithContentDescription("关闭导航").performClick()
         compose.onNodeWithTag("reading-details-open").performClick()
         compose.onNodeWithTag("reading-details").assertIsDisplayed()
@@ -219,7 +219,15 @@ class HomeThreadUiTest {
         compose.onNodeWithContentDescription("关闭详情").performClick()
         compose.onNodeWithTag("composer").performTextInput("draft-1")
         val app = vm.state.value.app
-        compose.onNodeWithTag("home-new").performClick()
+        if (!threads) compose.onNodeWithTag("home-new").performClick()
+        else {
+            // The pencil stands in the list on the left and leads to the main page, whose box opens the sheet.
+            compose.onNodeWithTag("reading-window").assertHasClickAction()
+            compose.onNodeWithContentDescription(homeText("打开导航", "Open directory")).performClick()
+            compose.onNodeWithTag("left-new").performClick()
+            compose.waitUntil(10000) { vm.state.value.screen == Screen.Chats && vm.workspace.state.value.key?.chat == "@new" && vm.workspace.state.value.ready }
+            compose.onNodeWithTag("main-box").performClick()
+        }
         compose.waitUntil(10000) { vm.workspace.state.value.pane == "new" }
         org.junit.Assert.assertEquals(app, vm.workspace.state.value.key?.app)
         org.junit.Assert.assertEquals("@new", vm.workspace.state.value.key?.chat)

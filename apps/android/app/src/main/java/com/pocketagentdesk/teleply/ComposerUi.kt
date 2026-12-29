@@ -436,13 +436,12 @@ private fun SteerWaitBar(s:ReaderState,chat:ComposerState,raw:JSONObject,vm:Read
 
 /**
  * The input card is never seen through: until 12-23 it was glass, and the conversation's words showed behind the ones being
- * written. White (dark #1E1E1E with a #767676 edge), as on the web; its shadow deepens on focus ([lift]). What stands around it
- * may still be glass.
+ * written. White, dark #1E1E1E, and no outline; its shadow deepens on focus ([lift]). What stands around it may still be glass.
  */
 @Composable
 internal fun Modifier.composerSurface(lift: Float): Modifier {
     val p = LocalTeleply.current; val shape = TeleplyShape.Composer
-    return softShadow(shape, p, TeleplyShadow.ComposerNear, TeleplyShadow.composerFar(lift)).clip(shape).background(p.card).then(if (p.dark) Modifier.border(1.dp, p.edge, shape) else Modifier)
+    return softShadow(shape, p, TeleplyShadow.ComposerNear, TeleplyShadow.composerFar(lift)).clip(shape).background(p.card)
 }
 
 /** The input card (spec 0.4 §4.3), 26dp corners: status line on top, attachments, the text, then ＋, the model and mode chips, voice and send. */
@@ -678,7 +677,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
             }
         }
         Column(Modifier.fillMaxWidth().testTag("composer-card").composerSurface(lift).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
-            GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
+            GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。", Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp))
             StatusLine(chat, ws, saved, note, vm, if (rec != null) null else awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
             if (!voice.active) Attachments(saved, vm, app = s.app, raw = raw, ws = ws)
             if (!voice.active && !newPage && codexCaps != null) {
@@ -860,7 +859,7 @@ private fun MenuScope.AgentChoiceMenu(kind: String, choice: JSONObject, controll
         } else {
             val id = option.string("id")
             val label = option.string("label").ifBlank { id }
-            val efforts = option.rows("efforts") { it }
+            val efforts = lowFirst(option.rows("efforts") { it }) { it.string("id") }
             if (efforts.isEmpty()) MenuRow(label, { controller.chooseAgentSetting(kind, id) },
                 trailing = if (current == id) MenuTrailing.Checked else MenuTrailing.None)
             for (effort in efforts) {
@@ -998,7 +997,7 @@ fun claudeEffortLabel(name: String): String {
 
 internal fun claudeEfforts(efforts: List<JSONObject>): ClaudeEfforts {
     val slider = efforts.singleOrNull()?.takeIf { it.optJSONObject("range") != null }
-        ?: return ClaudeEfforts(efforts.map { it.string("name") }.filter { it.isNotBlank() }.map { it to claudeEffortLabel(it) }, efforts.find { it.optBoolean("selected") }?.string("name"), null)
+        ?: return ClaudeEfforts(lowFirst(efforts.map { it.string("name") }.filter { it.isNotBlank() }) { it.trim().substringBefore(' ') }.map { it to claudeEffortLabel(it) }, efforts.find { it.optBoolean("selected") }?.string("name"), null)
     val range = slider.getJSONObject("range")
     val min = range.optDouble("min", 0.0)
     val max = range.optDouble("max", Double.NaN)
@@ -1128,7 +1127,7 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
             val groups = catalog.rows("groups") { it }
             val picks = groups.flatMap { g -> g.rows("models") { Pick(g.string("id"), g.string("name"), it) } }
             val selected = picks.find { it.model.string("id") == current.string("model") }
-            fun efforts(m: JSONObject) = m.optJSONObject("reasoning")?.rows("efforts") { it }.orEmpty()
+            fun efforts(m: JSONObject) = lowFirst(m.optJSONObject("reasoning")?.rows("efforts") { it }.orEmpty()) { it.string("id") }
             fun choose(pick: Pick, effort: String?) = c.action("deepseek/model", JSONObject().put("settings", JSONObject().put("provider", pick.provider).put("model", pick.model.string("id")).apply { if (!effort.isNullOrBlank()) put("reasoningEffort", effort) }))
             val steps = selected?.let { pick -> efforts(pick.model).map { it.string("id") to it.string("name").ifBlank { it.string("id") } } }.orEmpty()
             val refreshing = choices.optBoolean("refreshing") && ws.choicesBusy
@@ -1387,7 +1386,8 @@ fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm
     if (caps.attachments) {
         val phoneReady = ready && vm.canAttach(vm.workspace.state.value.key)
         val zh = LocalConfiguration.current.locales[0].language == "zh"
-        GuideTip("image", if (zh) "可多选照片和视频，录音从手机文件添加。" else "Choose photos and videos together. Add recordings from Files.")
+        GuideTip("image", if (zh) "可多选照片和视频，录音从手机文件添加。" else "Choose photos and videos together. Add recordings from Files.",
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp))
         MenuRow(if (zh) "拍照" else "Camera", pickers::camera, icon = TeleplyIcons.Camera, enabled = phoneReady)
         MenuRow(if (zh) "照片和视频" else "Photos and videos", pickers::photo, icon = TeleplyIcons.Image, enabled = phoneReady)
         MenuRow(if (zh) "手机文件" else "Files", pickers::file, icon = TeleplyIcons.File,
@@ -1761,9 +1761,9 @@ private fun SuggestionTray(title: String, onDismiss: () -> Unit, content: @Compo
         Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
+            .softShadow(shape, p, TeleplyShadow.ComposerNear, TeleplyShadow.composerFar(0f))
             .clip(shape)
             .background(p.card)
-            .border(1.dp, if (p.dark) p.edge else p.line, shape)
             .heightIn(max = 220.dp)
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp),

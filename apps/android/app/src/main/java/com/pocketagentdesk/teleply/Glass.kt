@@ -32,6 +32,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.pocketagentdesk.teleply.glass.Backdrop
@@ -139,7 +142,8 @@ private val LargeDarkEffects: BackdropEffectScope.() -> Unit = {
     lens(24f.dp.toPx(), 48f.dp.toPx(), depthEffect = true)
 }
 private val DefaultRim = { Highlight.Default }
-private val PlainRim = { Highlight.Plain }
+/** Under a large panel in the dark, where [softShadow] draws none. */
+private val NightShadow = Shadow(radius = 28.dp, color = Color.Black.copy(alpha = .5f), offset = DpOffset(0.dp, 8.dp))
 private val GlassShadow = { BackdropShadow.Default }
 
 /**
@@ -184,8 +188,9 @@ fun rememberGlassPress(source: InteractionSource): GlassPress {
 
 /**
  * Glass surface for the control layer (spec 2.5): samples the page's recorded content, applies the size's recipe,
- * a light tint, the rim highlight and a soft shadow. In Solid mode it is the web's solid button or panel instead.
- * [solid] is the fill used then; dark mode adds the 1dp edge the web uses.
+ * a light tint and a soft shadow; a small one also has the rim highlight. In Solid mode it is a solid button or panel instead.
+ * [solid] is the fill used then; dark mode adds the 1dp edge the web uses to a small one. No line runs round a large one: its
+ * own colour and the shadow carry it.
  */
 @Composable
 fun Modifier.glass(
@@ -205,11 +210,10 @@ fun Modifier.glass(
             else -> p.glassSolid
         }
         val shadow = if (small) TeleplyShadow.Control else TeleplyShadow.Menu
-        val edge = if (small) p.edge else p.glassEdge
         return this
-            .softShadow(shape, p, shadow)
+            .then(if (p.dark && !small) Modifier.dropShadow(shape, NightShadow) else Modifier.softShadow(shape, p, shadow))
             .background(fill, shape)
-            .then(if (p.dark || !small) Modifier.border(1.dp, edge, shape) else Modifier)
+            .then(if (p.dark && small) Modifier.border(1.dp, p.edge, shape) else Modifier)
     }
     val backdrop = LocalGlassBackdrop.current ?: emptyBackdrop()
     val fill = when {
@@ -242,7 +246,7 @@ fun Modifier.glass(
             backdrop = backdrop,
             shape = shapeOf,
             effects = effects,
-            highlight = if (size == GlassSize.Large) PlainRim else DefaultRim,
+            highlight = if (size == GlassSize.Large) null else DefaultRim,
             shadow = GlassShadow,
             scale = scale,
             onDrawSurface = surface,

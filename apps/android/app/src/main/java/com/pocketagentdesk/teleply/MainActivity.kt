@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
                 // background check with it.
                 @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { chooseFirstSite(store,android.os.LocaleList.getDefault()[0]?.language.orEmpty());moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) }
                     clearOldSends(SettingsStore(graph),graph.database.positions())
-                } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() };it.desk.past=graph.push::past } as T
+                } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() };it.desk.past=graph.push::past;it.fixtureApi={ SampleApi() } } as T
             })
             val state by vm.state.collectAsStateWithLifecycle()
             // The app keeps answer thumbs and originals under its cache (§7); clearing on sign-out uses the same place.
@@ -274,31 +274,54 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
                 val drawerWidth=min(380.dp,(maxWidth - 64.dp).coerceAtLeast(1.dp))
                 val twoPane=useTwoPane(maxWidth.value,maxHeight.value,fontScale)
                 val listWidth=if(maxWidth>=1200.dp) 412.dp else 360.dp
-                HomeNavigation(s,vm,drawerWidth,imeVisible) { openMenu ->
+                val home=rememberHomeState(s,vm)
+                // An older computer keeps the list page and the sidebar it always had.
+                val modern=home.modern
+                val beside=modern && twoPane && (s.screen==Screen.Chats || s.screen==Screen.Reading)
+                HomeNavigation(s,vm,drawerWidth,imeVisible,home=home.takeIf { modern },beside=beside) { openMenu ->
                     Column(Modifier.fillMaxSize().background(p.page)) {
-                        if (s.fixture && s.screen == Screen.Chats) {
+                        val sample = s.fixture && s.screen == Screen.Chats
+                        if (sample) {
                             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("这是示例，装好电脑端就能连你自己的电脑", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                 TextButton(vm::showLogin) { Text("去登录") }
                             }
                         }
-                        when(s.screen) {
-                            Screen.Launch -> LaunchPage()
-                            Screen.Service -> ServiceScreen(s,vm)
-                            Screen.Login -> LoginPage(s,vm,create)
-                            Screen.Devices -> DevicesPage(s,vm)
-                            Screen.Chats -> savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) }
-                            Screen.Reading -> if(twoPane) {
+                        // Below that line the page starts at once: the line already keeps clear of the status bar. Told in words, because
+                        // a consumed inset is counted twice again after the activity is made anew (another theme, another language).
+                        CompositionLocalProvider(LocalUnderSample provides sample) { Box(Modifier.fillMaxSize()) {
+                            if(beside) {
+                                // One row for both pages, so that the list keeps its place when a conversation opens.
                                 Row(Modifier.fillMaxSize().testTag("two-pane")) {
-                                    Box(Modifier.width(listWidth).fillMaxHeight()) { savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) } }
+                                    LeftList(s,vm,home,open=true,column=true,close={},Modifier.width(listWidth))
                                     Spacer(Modifier.width(24.dp))
-                                    Box(Modifier.weight(1f).fillMaxHeight()) { ChatScreen(s,vm,null,openMenu) }
+                                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                                        if(s.screen==Screen.Reading) ChatScreen(s,vm,null,openMenu,home) else MainPage(s,vm,home,menu=null)
+                                    }
                                 }
-                            } else ChatScreen(s,vm,vm::back,openMenu)
-                            Screen.Settings -> SettingsScreen(s,vm) { replay = true }
-                            Screen.Developer -> DeveloperScreen(s,vm)
-                        }
+                            } else when(s.screen) {
+                                Screen.Launch -> LaunchPage()
+                                Screen.Service -> ServiceScreen(s,vm)
+                                Screen.Login -> LoginPage(s,vm,create)
+                                Screen.Devices -> DevicesPage(s,vm)
+                                Screen.Chats -> if(modern) MainPage(s,vm,home,openMenu)
+                                    else savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) }
+                                Screen.Reading -> if(modern) ChatScreen(s,vm,vm::back,openMenu,home) else if(twoPane) {
+                                    Row(Modifier.fillMaxSize().testTag("two-pane")) {
+                                        Box(Modifier.width(listWidth).fillMaxHeight()) { savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) } }
+                                        Spacer(Modifier.width(24.dp))
+                                        Box(Modifier.weight(1f).fillMaxHeight()) { ChatScreen(s,vm,null,openMenu) }
+                                    }
+                                } else ChatScreen(s,vm,vm::back,openMenu)
+                                Screen.Settings -> SettingsScreen(s,vm) { replay = true }
+                                Screen.Developer -> DeveloperScreen(s,vm)
+                            }
+                        } }
                     }
+                }
+                if(modern) {
+                    HomeAim(s,vm,home)
+                    HomeDialogs(s,vm,home)
                 }
             }
             if (guidance && s.screen == Screen.Chats && !s.fixture && graph != null && s.device != null) {
@@ -306,7 +329,6 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
             }
             WorkspacePanes(vm)
             PendingNewSheet(s,vm)
-            NewJobSheet(s,vm)
         }
         // Under the title bar: at the bottom it would cover the question bar and the input card.
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(top=76.dp),contentAlignment=Alignment.TopCenter) { DiagnosticToast() }
@@ -325,12 +347,14 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
         val key=ws.key ?: return@LaunchedEffect
         if(key.app==target.app && key.chat=="@new" && ws.ready) {
             target.restore?.let { vm.workspace.restoreNew(it) }
-            if(target.folder.isNotBlank() || target.projectless) vm.workspace.chooseFolder(target.folder,target.projectless && s.catalog.can(target.app) { it.newProjectless })
+            if(target.folder.isNotBlank()) vm.workspace.chooseFolder(target.folder,false)
+            else if(target.projectless && s.catalog.can(target.app) { it.newProjectless }) vm.workspace.pickFolder("")
+            target.wish?.let { vm.workspace.wishFolder(it) }
             if(target.text.isNotBlank()) {
                 val draft=runCatching { org.json.JSONObject(vm.workspace.state.value.saved).string("first_message") }.getOrDefault("")
                 vm.workspace.edit("first_message",if(draft.isBlank()) target.text else draft.trimEnd()+"\n"+target.text)
             }
-            vm.workspace.panel("new")
+            if(target.open) vm.workspace.panel("new") else vm.workspace.prepareNew()
             vm.consumeNew()
         }
     }

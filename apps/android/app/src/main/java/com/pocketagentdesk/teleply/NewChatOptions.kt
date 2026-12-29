@@ -31,37 +31,41 @@ internal fun newProjects(options: JSONObject): JSONObject {
     return JSONObject().put("items", items)
 }
 
-internal val newChoiceFields = listOf("new_model", "new_model_label", "new_effort", "new_speed", "new_mode",
+internal val newChoiceFields = listOf("new_model", "new_model_label", "new_effort", "new_effort_pick", "new_speed", "new_mode",
     "new_permission", "new_permission_name", "permission_confirmed", "new_folder")
 
-/** Only the current options response authorizes a choice. A cached list can supply project names. */
+/** Cached lists can show names and levels. Only current lists authorize features and permissions. */
 internal class NewChatOptions(
     val app: String, data: JSONObject, val draft: JSONObject,
-    catalog: AgentCatalogSnapshot, current: Set<String>
+    catalog: AgentCatalogSnapshot, lists: Set<String>
 ) {
     private val caps = catalog.info(app).caps
-    private val fresh = "models" in current
-    val options = if (fresh) data.optJSONObject("models") ?: JSONObject() else JSONObject()
+    val current = "models" in lists
+    val options = data.optJSONObject("models") ?: JSONObject()
     private val flags = options.optJSONObject("teleply_new")
-    fun offers(key: String) = flags?.opt(key) == true
+    fun offers(key: String) = current && flags?.opt(key) == true
     val parent = flags?.string("parent_label").orEmpty()
     val models = options.rows("models") { it }.filter { "model" in caps.settings && it.string("id").isNotBlank() }
     private val explicit = draft.string("new_model")
     private val selected = explicit.ifBlank { options.string("default_model_id") }
     val model = if (selected.isEmpty()) models.singleOrNull() else models.find { it.string("id") == selected }
-    val efforts = model?.rows("efforts") { it }.orEmpty().filter {
-        it.string("id").isNotBlank() && !it.string("id").equals("persistent", true)
+    companion object {
+        fun efforts(row: JSONObject?): List<JSONObject> = lowFirst(row?.rows("efforts") { it }.orEmpty().filter {
+            it.string("id").isNotBlank() && !it.string("id").equals("persistent", true)
+        }) { it.string("id") }
     }
+    val efforts = efforts(model)
     private val level = draft.string("new_effort")
-    val effort = level.ifBlank {
-        options.string("default_effort_id").takeIf { id -> explicit.isEmpty() && efforts.any { it.string("id") == id } }
-            ?: model?.string("default_effort").orEmpty()
-    }
+    val defaultEffort: String = options.string("default_effort_id").takeIf { id ->
+        explicit.isEmpty() && efforts.any { it.string("id") == id }
+    } ?: model?.string("default_effort")?.takeIf { id -> efforts.any { it.string("id") == id } }.orEmpty()
+    val effort = level.ifBlank { defaultEffort }
     val mode = draft.string("new_mode")
     private val speed = draft.string("new_speed")
     val fast = speed == "fast"
-    val offersFast: Boolean get() {
-        val row = model ?: return false
+    val fastSilent get() = current && app == "codex" && model != null && !options.has("teleply_new")
+    val offersFast get() = model?.let(::offersFast) == true
+    fun offersFast(row: JSONObject): Boolean {
         if (!offers("fast")) return false
         val excluded = Regex("opus[\\s._-]*5[._-]6(?!\\d)", RegexOption.IGNORE_CASE)
         if (listOf("id", "label", "model_id", "name").any { excluded.containsMatchIn(row.string(it)) }) return false
@@ -73,18 +77,25 @@ internal class NewChatOptions(
     }
     val permission = draft.string("new_permission")
     val permissionOptions = if (!catalog.allowsNewPermission(app)) null else if (app == "deepseek")
-        data.optJSONObject("permissions").takeIf { "permissions" in current } else options.optJSONObject("permissions")
+        data.optJSONObject("permissions").takeIf { "permissions" in lists }
+    else options.optJSONObject("permissions").takeIf { current }
     val permissions = permissionOptions?.rows("options") { it }.orEmpty().filter {
         it.string("value").isNotBlank() && it.string("value") != "plan"
     }
     val folder = draft.string("new_folder")
+    /** It may begin in no project; the computer makes a folder for it by itself (默认文件夹). */
+    val offersDefault = caps.newProjectless
+    /** The computer says nothing about making folders, an older Teleply there: the row stays and a tap says why. */
+    val folderSilent get() = current && app in listOf("codex", "claude") && !options.has("teleply_new")
     val issue: String? get() {
         if (folder.isNotEmpty()) {
             if (!offers("create_folder")) return newLabel("电脑未确认可以新建文件夹，请重选项目", "Choose a project again. Folder creation is unavailable.")
             folderIssue(folder)?.let { return it }
         }
-        if (explicit.isNotEmpty() && model == null) return newLabel("请重新选择模型", "Choose an available model.")
-        if (level.isNotEmpty() && efforts.none { it.string("id") == level }) return newLabel("请重新选择推理强度", "Choose an available reasoning level.")
+        if (explicit.isNotEmpty() && model == null && (current || models.isNotEmpty() || "model" !in caps.settings))
+            return newLabel("请重新选择模型", "Choose an available model.")
+        if (level.isNotEmpty() && (current || model != null) && efforts.none { it.string("id") == level })
+            return newLabel("请重新选择推理强度", "Choose an available reasoning level.")
         if (mode.isNotEmpty() && (mode !in listOf("plan","managed","goal") || !offers(mode)))
             return newLabel("电脑未确认所选模式，请重新选择", "Choose an available mode.")
         if (speed.isNotEmpty() && (!offersFast || speed !in listOf("fast","standard")))
@@ -105,7 +116,8 @@ internal class NewChatOptions(
         }
         val settings = JSONObject()
         if (explicit.isNotEmpty() || level.isNotEmpty() || speed.isNotEmpty()) {
-            settings.put("model", requireNotNull(model).getString("id")).put("effort", if (level.isEmpty()) JSONObject.NULL else level)
+            val id = explicit.ifBlank { model?.string("id") ?: error(newLabel("请重新选择模型", "Choose an available model.")) }
+            settings.put("model", id).put("effort", if (effort.isEmpty()) JSONObject.NULL else effort)
         }
         when (mode) {
             "plan" -> settings.put("mode", "plan")

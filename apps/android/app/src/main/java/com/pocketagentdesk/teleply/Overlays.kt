@@ -2,6 +2,12 @@ package com.pocketagentdesk.teleply
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
@@ -14,6 +20,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -41,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -53,6 +61,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -86,11 +95,17 @@ enum class SheetStyle {
 
 @Stable
 internal class SheetEntry(val id: Long) {
+    var grow by mutableStateOf(false)
+    var returning by mutableStateOf(false)
+    // The home page may leave the window before the last frame of a return.
+    var lastBox: Rect? = null
     var title by mutableStateOf("")
     var trailing by mutableStateOf<String?>(null)
     var style by mutableStateOf(SheetStyle.Opaque)
     var onDismiss by mutableStateOf<() -> Unit>({})
     var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
+    /** Drawn over the whole panel of a [SheetStyle.NewChat], in its shape; what lies under it is out of reach meanwhile. */
+    var over by mutableStateOf<(@Composable BoxScope.() -> Unit)?>(null)
     /** Its caller still shows it. The motion follows a frame later (see [SheetLayer]); closing starts at once. */
     var wanted by mutableStateOf(false)
     val visible = MutableTransitionState(false)
@@ -101,6 +116,11 @@ class SheetHostState {
     internal val entries = mutableStateListOf<SheetEntry>()
     private var next = 0L
     internal fun create() = SheetEntry(next++)
+    /**
+     * Where the main page's box stands in the window; null while that page is not on the screen. The panel for a new conversation
+     * grows out of it and goes back into it.
+     */
+    internal var box by mutableStateOf<Rect?>(null)
     val isOpen: Boolean get() = entries.any { it.wanted }
 }
 
@@ -112,7 +132,7 @@ fun SheetHost(content: @Composable () -> Unit) {
     val mode = LocalGlassMode.current
     val glass = mode != GlassMode.Solid && previewCount.value == 0
     val record = rememberLayerBackdrop()
-    val glassOpen = state.entries.any { it.style == SheetStyle.Glass || it.style == SheetStyle.NewChat && TeleplyMotion.enabled() }
+    val glassOpen = state.entries.any { it.style == SheetStyle.Glass }
     val open = state.entries.any { it.wanted }
     CompositionLocalProvider(LocalSheetHost provides state, LocalBackdropRecording provides (LocalBackdropRecording.current || (glass && glassOpen))) {
         Box(Modifier.fillMaxSize()) {
@@ -128,7 +148,10 @@ fun SheetHost(content: @Composable () -> Unit) {
                     CompositionLocalProvider(
                         LocalGlassMode provides if (!glass && entry.style == SheetStyle.Glass) GlassMode.Solid else mode,
                         LocalSheetSettled provides (entry.wanted && entry.visible.currentState && entry.visible.isIdle),
-                    ) { SheetLayer(state, entry, entry === top) }
+                    ) {
+                        if (entry.style == SheetStyle.NewChat) HomeColours { SheetLayer(state, entry, entry === top) }
+                        else SheetLayer(state, entry, entry === top)
+                    }
                 } }
             }
         }
@@ -145,6 +168,8 @@ fun TeleplySheet(
     onDismiss: () -> Unit,
     trailing: String? = null,
     style: SheetStyle = SheetStyle.Opaque,
+    over: (@Composable BoxScope.() -> Unit)? = null,
+    grow: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetHost.current ?: return
@@ -155,6 +180,8 @@ fun TeleplySheet(
         entry.style = style
         entry.onDismiss = onDismiss
         entry.content = content
+        entry.over = over
+        entry.grow = grow
     }
     DisposableEffect(entry) {
         entry.title = title
@@ -162,6 +189,8 @@ fun TeleplySheet(
         entry.style = style
         entry.onDismiss = onDismiss
         entry.content = content
+        entry.over = over
+        entry.grow = grow
         host.entries.add(entry)
         entry.wanted = true
         onDispose {
@@ -188,18 +217,45 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
     }
     val composing = entry.style == SheetStyle.NewChat
     val transition = rememberTransition(entry.visible, label = "sheet")
-    val animate = remember { TeleplyMotion.enabled() }
-    // Web values (spec 5): 200 ms from 12dp below and 0.98; the dimmed page fades in 160 ms; closing 120 ms.
-    val progress by transition.animateFloat(
-        transitionSpec = { if (composing && !animate) snap() else if (!animate) tween(80) else if (targetState) tween(200, easing = TeleplyMotion.StandardDecelerate) else tween(120) },
-        label = "sheet-progress",
-    ) { if (it) 1f else 0f }
-    val scrim by transition.animateFloat(transitionSpec = { if (composing && !animate) snap() else if (targetState) tween(160) else tween(120) }, label = "sheet-scrim") { if (it) 1f else 0f }
+    val animate = remember { TeleplyMotion.enabled() } && !(composing && rememberReducedMotion())
+    val closing = !entry.wanted
+    val scope = rememberCoroutineScope()
+    fun dismiss() {
+        if (composing) entry.returning = entry.grow && state.box != null
+        entry.onDismiss()
+        if (entry.returning) scope.launch {
+            repeat(2) { withFrameNanos { } }
+            if (entry.wanted) entry.returning = false
+        }
+    }
+    val hasBox by remember(state) { derivedStateOf { state.box != null } }
+    val growing = composing && animate && entry.grow && (if (closing) entry.returning else hasBox)
+    val progress by transition.animateFloat(transitionSpec = {
+        when {
+            growing -> tween(if (targetState) 360 else 300, easing = GoldEase)
+            composing && !animate -> snap()
+            !animate -> tween(80)
+            targetState -> tween(200, easing = TeleplyMotion.StandardDecelerate)
+            else -> tween(120)
+        }
+    }, label = "sheet-progress") { if (it) 1f else 0f }
+    val scrim by transition.animateFloat(transitionSpec = {
+        when {
+            growing -> tween(300, easing = LinearEasing)
+            composing && !animate -> snap()
+            else -> tween(if (targetState) 160 else 120)
+        }
+    }, label = "sheet-scrim") { if (it) 1f else 0f }
+    val fill = if (growing) transition.animateFloat(transitionSpec = {
+        tween(80, if (targetState) 0 else 220, LinearEasing)
+    }, label = "panel-fill") { if (it) 1f else 0f } else null
+    val words = if (growing) transition.animateFloat(transitionSpec = {
+        if (targetState) tween(180, 90, LinearEasing) else tween(100, easing = LinearEasing)
+    }, label = "panel-words") { if (it) 1f else 0f } else null
     LaunchedEffect(entry.wanted, entry.visible.currentState, entry.visible.isIdle) {
         if (!entry.wanted && entry.visible.isIdle && !entry.visible.currentState) state.entries.remove(entry)
     }
-    val closing = !entry.wanted
-    if (top && !closing) BackHandler { entry.onDismiss() }
+    if (top && !closing) BackHandler { dismiss() }
     val page = entry.style == SheetStyle.Page
     Box(
         Modifier.fillMaxSize()
@@ -209,13 +265,12 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer { alpha = scrim }
-                    .background(if (composing) p.scrim.copy(alpha = if (p.dark) .27f else .12f) else p.scrim)
-                    .pointerInput(entry, closing) { if (!closing) detectTapGestures { entry.onDismiss() } },
+                    .background(if (composing) p.scrim.copy(alpha = if (p.dark) .27f else .19f) else p.scrim)
+                    .pointerInput(entry, closing) { if (!closing) detectTapGestures { dismiss() } },
             )
         }
-        val density = LocalDensity.current
+        val localDensity = LocalDensity.current
         val drag = remember(entry) { Animatable(0f) }
-        val scope = rememberCoroutineScope()
         val dragState = rememberDraggableState { delta -> scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) } }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val maxSheet = maxHeight * 0.88f
@@ -226,6 +281,7 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
                 SheetStyle.Page -> Modifier.fillMaxSize()
                 SheetStyle.Glass, SheetStyle.NewChat -> Modifier
                     .align(Alignment.BottomCenter)
+                    .then(if (composing) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier)
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
                     .widthIn(max = 560.dp)
@@ -239,7 +295,7 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
             }
             val skin = when (entry.style) {
                 SheetStyle.Page -> Modifier.background(p.page)
-                SheetStyle.NewChat -> Modifier.newSheetSurface()
+                SheetStyle.NewChat -> if (growing) Modifier else Modifier.newSheetShadow().newSheetSurface()
                 SheetStyle.Glass -> Modifier.glass(GlassSheetShape, GlassSize.Large).clip(GlassSheetShape)
                 SheetStyle.Opaque -> Modifier
                     .softShadow(TeleplyShape.SheetTop, p, TeleplyShadow.Panel)
@@ -247,53 +303,82 @@ private fun SheetLayer(state: SheetHostState, entry: SheetEntry, top: Boolean) {
                     .background(p.card)
                     .windowInsetsPadding(WindowInsets.navigationBars)
             }
-            Column(
-                Modifier
-                    .imePadding()
-                    .then(frame)
-                    .graphicsLayer {
-                        alpha = progress
-                        if (page) {
-                            translationX = (1f - progress) * 24.dp.toPx()
-                        } else {
-                            val s = 0.98f + 0.02f * progress
-                            scaleX = s
-                            scaleY = s
-                            translationY = (1f - progress) * 12.dp.toPx() + drag.value
-                        }
-                    }
-                    .then(skin)
-                    .semantics { paneTitle = entry.title },
-            ) {
+            val place = Modifier.imePadding().then(frame)
+            val motion = if (growing) Modifier else Modifier.graphicsLayer {
+                alpha = progress
                 if (page) {
-                    entry.content(this)
+                    translationX = (1f - progress) * 24.dp.toPx()
                 } else {
-                    val dragArea = Modifier.fillMaxWidth()
-                        .draggable(
-                            dragState,
-                            Orientation.Vertical,
-                            enabled = !closing,
-                            onDragStopped = { velocity ->
-                                val far = drag.value > with(density) { 96.dp.toPx() } || velocity > 1200f
-                                if (far) entry.onDismiss()
-                                else if (composing && !animate) drag.snapTo(0f)
-                                else drag.animateTo(0f, tween(160))
-                            },
-                        )
-                    if (composing) NewSheetHandle(dragArea, !closing, entry.onDismiss)
-                    else Row(
-                        dragArea.padding(start = 16.dp, end = 8.dp, top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(entry.title, style = MaterialTheme.typography.sheetTitle, color = p.text, modifier = Modifier.weight(1f).semantics { heading() })
-                        entry.trailing?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(end = 4.dp)) }
-                        TeleplyIconButton(TeleplyIcons.Close, "关闭", { entry.onDismiss() }, style = IconButtonStyle.Plain, enabled = !closing)
-                    }
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = if (composing) 0.dp else 8.dp, bottom = if (composing) 14.dp else 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) { entry.content(this) }
+                    val s = 0.98f + 0.02f * progress
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - progress) * 12.dp.toPx() + drag.value
                 }
+            }.then(skin)
+            val body: @Composable BoxScope.() -> Unit = {
+                val over = entry.over.takeIf { composing }
+                Column(if (over == null) Modifier else Modifier.clearAndSetSemantics { }) {
+                    if (page) {
+                        entry.content(this)
+                    } else {
+                        val dragArea = Modifier.fillMaxWidth()
+                            .draggable(
+                                dragState,
+                                Orientation.Vertical,
+                                enabled = !closing,
+                                onDragStopped = { velocity ->
+                                    val far = drag.value > with(localDensity) { 96.dp.toPx() } || velocity > 1200f
+                                    if (far) dismiss()
+                                    else if (composing && !animate) drag.snapTo(0f)
+                                    else drag.animateTo(0f, tween(160))
+                                },
+                            )
+                        if (composing) NewSheetHandle(dragArea, !closing, ::dismiss)
+                        else Row(
+                            dragArea.padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(entry.title, style = MaterialTheme.typography.sheetTitle, color = p.text, modifier = Modifier.weight(1f).semantics { heading() })
+                            entry.trailing?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(end = 4.dp)) }
+                            TeleplyIconButton(TeleplyIcons.Close, "关闭", { entry.onDismiss() }, style = IconButtonStyle.Plain, enabled = !closing)
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = if (composing) 0.dp else 8.dp, bottom = if (composing) 14.dp else 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) { entry.content(this) }
+                    }
+                }
+                if (over != null) Box(Modifier.matchParentSize(), content = over)
+            }
+            val title = Modifier.semantics { paneTitle = entry.title }
+            if (!composing || !entry.grow || !animate) {
+                Box(place.then(motion).then(title), propagateMinConstraints = true, content = body)
+                return@BoxWithConstraints
+            }
+            var own by remember { mutableStateOf(Rect.Zero) }
+            fun growth(scale: Float): SheetGrowth {
+                val box = state.box?.also { entry.lastBox = it } ?: entry.lastBox ?: own
+                return sheetGrowth(own, box, progress, scale)
+            }
+            val measure = if (!growing) Modifier else Modifier.onGloballyPositioned {
+                own = Rect(it.positionInWindow(), Size(it.size.width.toFloat(), it.size.height.toFloat()))
+            }
+            Box(place.then(measure).then(motion), propagateMinConstraints = true) {
+                if (growing) Spacer(Modifier.matchParentSize().graphicsLayer {
+                    translationY = growth(density).lift + drag.value * progress
+                    alpha = ((progress - .9f) / .1f).coerceIn(0f, 1f)
+                }.newSheetShadow())
+                val panel = if (!growing) Modifier else Modifier.graphicsLayer {
+                    val bounds = growth(density)
+                    translationY = bounds.lift + drag.value * progress
+                    clip = progress < 1f
+                    shape = bounds
+                    alpha = fill?.value ?: progress
+                }.newSheetSurface().graphicsLayer {
+                    translationY = growth(density).words
+                    alpha = words?.value ?: progress
+                }
+                Box(panel.then(title), propagateMinConstraints = true, content = body)
             }
         }
     }

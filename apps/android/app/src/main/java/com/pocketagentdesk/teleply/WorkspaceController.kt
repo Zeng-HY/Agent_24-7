@@ -57,8 +57,14 @@ data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane
                           val converting:Boolean=false,val previewNote:String="",
                           /** Slash commands from GET /api/composer/commands?app=...&id=... for the current conversation. */
                           val commands:List<ComposerCommand> = emptyList(),val commandsLoaded:Boolean=false,
-                          /** Local to this binding. Returning to the composer keeps it, changing computers clears it. */
-                          val newCurrent:Set<String> = emptySet(), val newPlan:NewChatPlan?=null, val textPaging:TextPagingState=TextPagingState()) {
+                          /** Recent lists for this draft, checked on binding and when the panel opens. */
+                          val newCurrent:Set<String> = emptySet(), val newPlan:NewChatPlan?=null, val textPaging:TextPagingState=TextPagingState(),
+                          /** The lists of a new conversation the computer is asked for at the moment. */
+                          val newReading:Set<String> = emptySet(),
+                          /** The folder a new conversation is wanted in, until it is found among the computer's or another is chosen. */
+                          val wish:FolderWish?=null) {
+    /** What was chosen cannot be judged yet: the computer is still saying what there is. */
+    val newOptionsPending:Boolean get() = newReading.any { it !in newCurrent }
     /** One Claude button at a time: its click waits for the computer's window. */
     val pressing:Boolean get() = cards.values.any { it.startsWith("pressing:") }
 }
@@ -107,7 +113,8 @@ fun claudePressFound(pending:JSONObject,state:Control):String {
         else -> if(pendingCards("claude",raw).isNotEmpty()) "电脑上的 Claude 还在等你选；上次那一下可能没送到，请再选一次。" else "电脑上已经没有在等的选项，上次的选择已处理。"
     }
 }
-class WorkspaceController(private val scope:CoroutineScope,private val store:ReaderStore) {
+class WorkspaceController(private val scope:CoroutineScope,private val store:ReaderStore,
+                          private val now: () -> Long = System::currentTimeMillis) {
     private val mutable=MutableStateFlow(WorkspaceState());val state=mutable.asStateFlow()
     private var api:ReadApi?=null;private var key:ChatKey?=null;private var fixture=false
     /** Where this phone keeps answer thumbs and originals (§7); set by the app, absent in tests. */
@@ -143,6 +150,17 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     internal fun cachedDeepSeekModels():JSONObject?=key?.device?.let { catalogs["deepseek-models|$it"] }
     private val lists=mutableMapOf<ChatKey,JSONObject>()
     private val newReads=mutableMapOf<String,Job>()
+    /** Each assistant on each computer has its own list and main page refresh times. */
+    private val newCameAt = mutableMapOf<Pair<ChatKey, String>, Long>()
+    private val newAskedAt = mutableMapOf<ChatKey, Long>()
+    /** Never reset: a cancelled read must not clear the mark of the read after it. */
+    private val newRun = mutableMapOf<String, Int>()
+    private fun freshLists(k: ChatKey): Set<String> {
+        val time = now()
+        return listOf("models", "folders", "permissions").filterTo(mutableSetOf()) { name ->
+            newCameAt[k to name]?.let { time - it in 0L..600_000L } == true
+        }
+    }
     /** Called after an action reached the source, so the composer can re-read questions and state. */
     var changed:()->Unit = {}
     /** A state the computer sent back with an action (Claude settings): shown at once, no second read. */
@@ -163,10 +181,18 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     fun bind(next:ChatKey?,service:ReadApi?,synthetic:Boolean) {
         if(key==next && api===service) return
         linkRead?.cancel()
+        folderAim=null;folderBefore=null
         if(carry?.second!=next) carry=null
         read?.cancel();choiceRead?.cancel();commandRead?.cancel();newReads.values.forEach { it.cancel() };newReads.clear();jobs.forEach { it.cancel() };jobs.clear();val g=++generation
-        key=next;api=service;fixture=synthetic;mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}",commands=next?.let { commandCache[it] }.orEmpty(),commandsLoaded=next!=null && next in commandCache)
-        if(next==null) return
+        key=next;api=service;fixture=synthetic
+        mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}",
+            commands=next?.let { commandCache[it] }.orEmpty(),commandsLoaded=next!=null && next in commandCache,
+            newCurrent=if (next?.chat=="@new") freshLists(next) else emptySet())
+        if(next==null) {
+            newCameAt.clear()
+            newAskedAt.clear()
+            return
+        }
         modes[next]=synthetic
         read=launchSafe {
             try {
@@ -233,7 +259,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         } } catch(_:Exception) { update(k) { it.copy(ready=false,error="交互草稿保存失败") } } }
     }
     /** A file page keeps the file's text in [WorkspaceState.result]: it goes with the page, not into the status line. */
-    fun close() { saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(textPaging=TextPagingState(),pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
+    fun close() { saveJob?.cancel();read?.cancel();generation++;folderAim=null;folderBefore=null;mutable.update { it.copy(wish=null,textPaging=TextPagingState(),pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
     fun panel(name:String) {
         saveJob?.cancel();read?.cancel();generation++
         mutable.update { it.copy(textPaging=TextPagingState(),pane=name,data="{}",busy=false,error=null,preview=null,previewFile=null,newNote=if(name=="new") null else it.newNote,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") }
@@ -242,19 +268,32 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     /**
      * 新建对话 opens at once (0.8, web openNewSheet): the folders and models of last time are already there, the
      * computer's folder list comes in behind and replaces them, and the draft's request id is asked for meanwhile.
-     * Models and DeepSeek's permissions are read when their menu opens. Nothing here shows a progress bar.
+     * Reuse any read already in flight on the main page.
      */
     private fun openNew() {
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new") return
-        newReads.values.forEach { it.cancel() }
-        newReads.clear()
-        update(k) { it.copy(newCurrent=emptySet()) }
+        update(k) { it.copy(newCurrent=freshLists(k)) }
+        settleFolder()
         loadNewFolders()
         if (catalog().info(k.app).legacy) loadNewModels()
         if (k.app=="deepseek") loadNewPermissions()
         launchSafe { try { ensureNewId(k,service) } catch(e:CancellationException) { throw e } catch(_:Exception) { /* asked again on 创建并发送 */ } }
     }
+    /** Where the person tapped to begin; the panel takes it once it stands and sets it back to null. */
+    internal var entry: NewEntry? = null
+
+    /** The main page shows the model and the level without opening the panel: only the lists they need, no request number. */
+    internal fun prepareNew() {
+        val k=key ?: return
+        val s=state.value
+        if (k.chat!="@new" || api==null || !s.ready || s.pane!=null) return
+        val time=now()
+        if (newAskedAt[k]?.let { time-it in 0L until 60_000L } == true) return
+        newAskedAt[k]=time
+        loadNewModels()
+    }
+
     fun loadNewFolders() {
         if (key?.let { !catalog().info(it.app).legacy } == true) return loadNewModels()
         loadNewList("folders") { k,service -> service.detail(k.device,"chat/folders",mapOf("app" to k.app)) }
@@ -271,6 +310,9 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new" || newReads[name]?.isActive==true) return
         val synthetic=fixture
+        val run=(newRun[name] ?: 0)+1
+        newRun[name]=run
+        update(k) { it.copy(newReading=it.newReading+name) }
         newReads[name]=launchSafe {
             try {
                 val value=read(k,service)
@@ -282,12 +324,19 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 }
                 if (name=="models" && !catalog().info(k.app).legacy) next.put("folders",newProjects(value))
                 lists[k]=next
+                newCameAt[k to name]=now()
                 update(k) { it.copy(newData=next.toString(),newCurrent=it.newCurrent+name) }
+                settleFolder()
                 if(!synthetic) mutex.withLock { store.detail(k,"new_lists",next.toString()) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 val what=when(name) { "folders" -> "项目文件夹";"models" -> "模型列表";else -> "权限选项" }
-                if(valid(k)) update(k) { it.copy(newNote=newLabel("电脑上的${what}这次没读到，点此重试：","Could not load $name. Tap to retry. ")+(e.message ?: newLabel("没有回应","No response"))) }
+                newCameAt.remove(k to name)
+                newAskedAt.remove(k)
+                val note=newLabel("电脑上的${what}这次没读到，点此重试：","Could not load $name. Tap to retry. ")
+                update(k) { it.copy(newCurrent=it.newCurrent-name,newNote=note+(e.message ?: newLabel("没有回应","No response"))) }
+            } finally {
+                if (newRun[name]==run) update(k) { it.copy(newReading=it.newReading-name) }
             }
         }
     }
@@ -669,6 +718,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 val images=if (!snap.allowsNewAttachments(k.app)) emptyList() else j.rows("uploads") { it }.filter { it.optBoolean("image") }.mapNotNull { it.optJSONObject("meta") }
                 require(text.isNotBlank() || images.isNotEmpty() || references.length()>0) { "请输入首条消息" }
                 // No folder is 无项目, as the sheet shows it; sources without new_projectless need a workspace.
+                // Opened on its own page the panel asks before it comes this far.
+                if (state.value.pane=="new") state.value.wish?.let { error(newLabel("先选好放在哪个文件夹","Choose a folder first.")) }
                 val folder=j.string("folder").takeIf { options.folder.isEmpty() }.orEmpty();val projectless=options.folder.isEmpty() && caps.newProjectless && (j.string("projectless")=="1" || folder.isBlank())
                 require(folder.isNotBlank() || projectless || options.folder.isNotEmpty()) { "${snap.name(k.app)} 要选一个工作区" }
                 if (folder.isNotBlank() && (k.app=="deepseek" || k.app=="antigravity") && state.value.pane=="new") {
@@ -689,7 +740,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 } else options.applyTo(body)
                 val name=JSONObject(state.value.newData).optJSONObject("folders")?.rows("items") { it }?.find { it.string("path")==folder }?.string("name")
                 val job=NewJob(rid,k.app,if(projectless) "" else folder,projectless,if(options.folder.isNotEmpty()) options.folder else if(projectless) "" else name?.ifBlank { null } ?: folder.substringAfterLast('/').substringAfterLast('\\'),text,
-                    references=references.toString(),images=JSONArray(images).toString(),body=body.toString(),pending=JSONObject().put("state","creating").put("message","正在创建对话…").toString())
+                    references=references.toString(),images=JSONArray(images).toString(),body=body.toString(),pending=JSONObject().put("state","creating").put("message","正在创建对话…").toString(),
+                    makes=options.offers("create_folder"))
                 // The sheet starts afresh: same source, project and picks; the words, files and request id go with the job.
                 val fresh=JSONObject(j.toString()).apply {
                     listOf("new_id","first_message","uploads","references","new_folder","new_mode","new_speed").forEach { remove(it) }
@@ -706,8 +758,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         }
     }
     /**
-     * 恢复草稿 (web restore): a first message that was not sent goes back into the sheet to change and send again. Its
-     * pictures went up under the old request and cannot follow; the sheet says so.
+     * 改一改 (web restore): a first message that was not sent goes back into the sheet to change and send again. Pictures went
+     * up under its request number: they come along while the computer has not taken that one, else the sheet says so.
      */
     fun restoreNew(job:NewJob) {
         val k=key ?: return
@@ -715,23 +767,29 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val j=saved(k)
         val conflict=j.hasNewExtras() || j.string("first_message").isNotEmpty()
         if (conflict) {
+            entry=null
             update(k) { it.copy(result=newLabel("已保留现有草稿。处理后可从列表再次恢复。","Existing draft kept. Restore the failed message later from the list.")) }
             return
         }
         val body=JSONObject(job.body)
         val settings=body.optJSONObject("settings") ?: JSONObject()
+        val pictures=JSONArray(job.images).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         newChoiceFields.forEach { j.remove(it) }
         j.put("first_message",job.text).put("folder",job.folder).put("projectless",if(job.projectless) "1" else "")
-            .put("references",JSONArray(job.references)).put("uploads",JSONArray())
+            .put("references",JSONArray(job.references)).put("uploads",JSONArray(if (!job.refused) emptyList() else pictures.map { meta ->
+                JSONObject().put("local",meta.string("id")).put("name",meta.string("name").ifBlank { newLabel("图片","Image") })
+                    .put("image",true).put("status","ready").put("meta",meta)
+            }))
             .put("new_folder",body.string("new_folder")).put("new_permission",body.string("permission"))
             .put("new_model",settings.string("model")).put("new_effort",settings.string("effort"))
+            .put("new_effort_pick",settings.string("effort"))
             .put("new_speed",settings.string("speed")).put("new_mode",when {
                 settings.optBoolean("goal") -> "goal"
                 settings.optBoolean("managed") -> "managed"
                 else -> settings.string("mode")
             })
-        j.remove("new_id")
-        update(k) { it.copy(newPlan=null,result=if(JSONArray(job.images).length()>0)
+        if (job.refused) j.put("new_id",job.request) else j.remove("new_id")
+        update(k) { it.copy(newPlan=null,result=if(!job.refused && pictures.isNotEmpty())
             newLabel("照片没有跟着恢复，请重新添加","Add the photos again.") else "") }
         keepNew(k,j) { restored(job) }
     }
@@ -765,21 +823,30 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     internal fun resetNewChoices() = updateNew { newChoiceFields.forEach { remove(it) } }
 
     internal fun selectNewModel(id:String) = updateNew { options ->
-        val row=options.models.find { it.string("id")==id }
-        if (row==null && id.isNotEmpty()) return@updateNew
-        put("new_model",id).put("new_model_label",row?.string("label"))
-        remove("new_effort")
-        remove("new_speed")
+        if (id.isEmpty()) {
+            listOf("new_model","new_model_label","new_effort","new_effort_pick","new_speed").forEach { remove(it) }
+            return@updateNew
+        }
+        val row=options.models.find { it.string("id")==id } ?: return@updateNew
+        // Keep the hand-picked level through a temporary fallback on a less capable model.
+        val wanted=string("new_effort_pick").ifBlank { options.effort }
+        put("new_model",id).put("new_model_label",row.string("label"))
+        if (NewChatOptions.efforts(row).any { it.string("id")==wanted }) put("new_effort",wanted) else remove("new_effort")
+        if (!options.offersFast(row)) remove("new_speed")
     }
 
     internal fun selectNewEffort(level:String) = updateNew { options ->
         if (options.efforts.none { it.string("id")==level }) return@updateNew
-        put("new_model",options.model?.string("id")).put("new_effort",level)
+        put("new_model",options.model?.string("id")).put("new_model_label",options.model?.string("label"))
+        put("new_effort",level).put("new_effort_pick",level)
         if (options.mode=="goal") remove("new_mode")
     }
 
     internal fun toggleNewFast() = updateNew { options ->
-        if (options.offersFast) put("new_model",options.model?.string("id")).put("new_speed",if(options.fast) "standard" else "fast")
+        if (!options.offersFast) return@updateNew
+        put("new_model",options.model?.string("id")).put("new_model_label",options.model?.string("label"))
+        if (string("new_effort").isEmpty() && options.effort.isNotEmpty()) put("new_effort",options.effort)
+        put("new_speed",if(options.fast) "standard" else "fast")
     }
 
     internal fun toggleNewMode(mode:String) = updateNew { options ->
@@ -823,13 +890,78 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     /** 项目 of a new conversation: a folder, or 无项目. Chosen skills belong to the old folder and are dropped (web). */
     fun chooseFolder(path:String,projectless:Boolean) = destination(path,projectless,"")
 
+    /** The folder chosen on purpose since the panel opened, not the one it opened with: it goes along to another assistant. */
+    internal var folderAim:FolderWish?=null
+        private set
+
+    /** Where the draft was to work before a wanted folder was taken over without the computer's word for it: path, no project, new name. */
+    private var folderBefore:Triple<String,Boolean,String>?=null
+
+    /** Chosen by hand, one of the computer's; empty for the default folder. */
+    internal fun pickFolder(path:String) {
+        folderBefore=null
+        folderAim=if (path.isEmpty()) FolderWish("") else FolderWish(path.folderTail(),listOf(path))
+        chooseFolder(path,path.isEmpty())
+    }
+
     internal fun chooseNewFolder(name:String) {
-        if (state.value.firstOptions(catalog()).offers("create_folder") && folderIssue(name)==null)
-            destination("",false,name)
+        val options=state.value.firstOptions(catalog())
+        if (!options.offers("create_folder") || folderIssue(name)!=null) return
+        // Teleply has made one of that name before: that one it is.
+        val made=options.parent.folderPlace()+"/"+name.lowercase()
+        state.value.folderRows().map { it.string("path") }.find { it.folderPlace()==made }?.let { return pickFolder(it) }
+        folderBefore=null
+        folderAim=FolderWish(name,make=true)
+        destination("",false,name)
+    }
+
+    /** A new conversation is wanted in a folder known by its name. The draft keeps its own one until this is settled. */
+    internal fun wishFolder(wish:FolderWish) {
+        val k=key ?: return
+        if (k.chat!="@new" || !state.value.ready || k in active) return
+        folderAim=wish;folderBefore=null
+        update(k) { it.copy(wish=wish) }
+        settleFolder()
+    }
+
+    /** The question has come up by itself once. */
+    internal fun folderAsked() { key?.let { k -> update(k) { s -> s.copy(wish=s.wish?.copy(ask=false)) } } }
+
+    /**
+     * Finds the wanted folder among the computer's. The list may be the one of the last time: it answers at once, and the
+     * computer's own, some seconds later, can still say otherwise. A folder of the draft that has gone since is asked about too.
+     */
+    private fun settleFolder() {
+        val k=key ?: return
+        val s=state.value
+        if (k.chat!="@new" || !s.ready || k in active) return
+        val rows=s.folderRows()
+        val current=s.foldersCurrent(catalog())
+        val wish=s.wish ?: run {
+            val chosen=saved(k).string("folder")
+            if (!current || rows.isEmpty() || chosen.isEmpty() || !ownFolders(k.app) && k.app!="codex" && k.app!="claude" ||
+                rows.any { it.string("path").folderPlace()==chosen.folderPlace() }) return
+            folderAim?.takeIf { aim -> aim.places.any { it.folderPlace()==chosen.folderPlace() } } ?: FolderWish(chosen.folderTail(),listOf(chosen))
+        }
+        val found=wish.among(rows) ?: wish.likely().takeIf { !current && !ownFolders(k.app) }
+        when {
+            found!=null -> {
+                if (current) folderBefore=null
+                else if (folderBefore==null) folderBefore=saved(k).let { Triple(it.string("folder"),it.string("projectless")=="1",it.string("new_folder")) }
+                folderAim=folderAim?.let { it.copy(places=(listOf(found)+it.places).distinct()) }
+                destination(found,false,"")
+            }
+            wish.make && s.firstOptions(catalog()).offers("create_folder") -> destination("",false,wish.name)
+            current || rows.isNotEmpty() -> {
+                folderBefore?.let { (path,none,name) -> folderBefore=null;destination(path,none,name) }
+                update(k) { it.copy(wish=wish.copy(missing=true)) }
+            }
+        }
     }
 
     private fun destination(path:String,projectless:Boolean,name:String) {
         val k=key ?: return;if(!state.value.ready || k in active) return
+        update(k) { it.copy(wish=null) }
         val j=saved(k)
         if(j.string("new_folder")==name && j.string("folder")==path && (j.string("projectless")=="1")==projectless) return
         read?.cancel();generation++

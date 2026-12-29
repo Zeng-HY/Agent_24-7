@@ -153,7 +153,7 @@ fun resolveCodexMobileCaps(
     val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
     val modelId = chosenSettings.string("model").ifBlank { currentSettings.string("model") }
     val selectedModel = models.find { it.string("id") == modelId }
-    val modelEfforts = selectedModel?.safeStrings("efforts").orEmpty()
+    val modelEfforts = lowFirst(selectedModel?.safeStrings("efforts").orEmpty()) { it }
     val commandSupportsPersistent = "persistent" in effectiveCommands
     val persistentSupported = "persistent" in modelEfforts && commandSupportsPersistent
     val visibleEfforts = modelEfforts.filter { it != "persistent" || commandSupportsPersistent }

@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
@@ -47,67 +50,6 @@ internal fun FirstSources(apps:List<String>, app:String, catalog:AgentCatalogSna
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun FirstProjects(o:NewChatOptions, folders:List<JSONObject>, projectless:Boolean, enabled:Boolean,
-                           c:WorkspaceController, menu:@Composable MenuScope.()->Unit) {
-    val p=LocalTeleply.current
-    val host=LocalMenuHost.current
-    val anchor=remember { MenuAnchor() }
-    val folder=o.draft.string("folder")
-    val title=if(o.app=="deepseek") newLabel("工作区","Workspace") else newLabel("项目文件夹","Project folder")
-    var editing by remember(o.app) { mutableStateOf(false) }
-    val items=folders.map { it.string("path") to it.string("name").ifBlank { it.string("path") } }
-        .filter { it.first.isNotBlank() }.toMutableList()
-    if (projectless) items.add("" to newLabel("无项目","No project"))
-    if (folder.isNotBlank() && items.none { it.first==folder }) items.add(0,folder to folder.substringAfterLast('/').substringAfterLast('\\'))
-    val list=rememberLazyListState()
-    val selectedIndex=items.indexOfFirst { it.first==folder }
-    LaunchedEffect(selectedIndex,o.folder) { if (selectedIndex>=0 && o.folder.isEmpty()) list.scrollToItem(selectedIndex) }
-    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
-        IconButton({
-            host?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,title,width=340.dp,scrolls=false,maxHeight=420.dp,content=menu))
-        },Modifier.menuAnchor(anchor).testTag("new-project"),enabled=enabled) {
-            Icon(TeleplyIcons.Project,title,tint=p.muted,modifier=Modifier.size(21.dp))
-        }
-        if (o.folder.isNotBlank()) Text(o.folder,Modifier.widthIn(max=144.dp).clickable(enabled=enabled && o.offers("create_folder")) { editing=true }.padding(end=10.dp),
-            color=p.text,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
-        if (items.isEmpty()) Text(newLabel("选择工作区","Choose workspace"),Modifier.weight(1f),color=p.muted)
-        else LazyRow(Modifier.weight(1f),state=list) {
-            itemsIndexed(items) { i,(path,name) ->
-                val current=selectedIndex==i && o.folder.isEmpty()
-                Box(Modifier.heightIn(min=48.dp).widthIn(min=48.dp,max=200.dp)
-                    .clickable(enabled=enabled) { c.chooseFolder(path,path.isEmpty()) }
-                    .semantics { selected=current; if(path.isNotEmpty()) contentDescription=path }
-                    .padding(horizontal=9.dp),contentAlignment=Alignment.Center) {
-                    Text(name,color=if(current) p.text else p.muted,maxLines=1,overflow=TextOverflow.Ellipsis,
-                        fontWeight=if(current) FontWeight.Bold else FontWeight.Normal)
-                }
-            }
-        }
-        if(o.offers("create_folder")) IconButton({ editing=true },Modifier.testTag("new-folder"),enabled=enabled) {
-            Box(contentAlignment=Alignment.Center) {
-                Icon(TeleplyIcons.Project,newLabel("新建文件夹","New folder"),tint=p.muted)
-                Icon(TeleplyIcons.Plus,null,Modifier.size(14.dp).padding(top=2.dp),tint=p.text)
-            }
-        }
-    }
-    if(editing && o.offers("create_folder")) {
-        var name by remember { mutableStateOf(o.folder) }
-        val problem=folderIssue(name)
-        AlertDialog(onDismissRequest={editing=false},title={ Text(newLabel("新建文件夹","New folder")) },
-            text={ Column {
-                if (o.parent.isNotBlank()) Text(o.parent,style=MaterialTheme.typography.bodySmall)
-                OutlinedTextField(name,{name=it},Modifier.testTag("new-folder-name"),singleLine=true,
-                    label={Text(newLabel("文件夹名称","Folder name"))},isError=name.isNotEmpty() && problem!=null,
-                    supportingText={Text(if (name.isNotEmpty() && problem!=null) problem else newLabel("发送首句时创建","Created with your first message."))})
-            } },
-            confirmButton={ IconButton({ c.chooseNewFolder(name); editing=false },enabled=enabled && problem==null) {
-                Icon(TeleplyIcons.Check,newLabel("选中此文件夹","Select folder"))
-            } },
-            dismissButton={ TextButton({editing=false}) { Text(newLabel("取消","Cancel")) } })
     }
 }
 
@@ -148,34 +90,53 @@ private fun MenuScope.FirstModelTable(o:NewChatOptions,c:WorkspaceController) {
 }
 
 @Composable
-internal fun FirstSettings(o:NewChatOptions,enabled:Boolean,c:WorkspaceController,zh:Boolean) {
+internal fun FirstSettings(o:NewChatOptions,enabled:Boolean,c:WorkspaceController,
+                           open:Boolean=false,opened:()->Unit={}) {
     val p=LocalTeleply.current
     val host=LocalMenuHost.current
     val anchor=remember { MenuAnchor() }
     val name=newLabel("模型与推理强度","Model and reasoning")
-    val goal=o.mode=="goal"
-    val labels=o.efforts.map { row ->
-        val id=row.string("id")
-        if (zh && effortName(id)!=id) effortName(id) else if (!zh && id.all { it.isLetter() }) id.replaceFirstChar { it.uppercase() } else row.displayName()
-    } + if(o.offers("goal")) listOf(newLabel("一直做","Goal")) else emptyList()
-    val index=if(goal) labels.lastIndex else o.efforts.indexOfFirst { it.string("id")==o.effort }
+    val pick=o.pick()
+    val settled = LocalSheetSettled.current
+    val show by rememberUpdatedState {
+        host?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,name,width=312.dp) { FirstModelTable(o,c) })
+    }
+    val available by rememberUpdatedState(enabled && pick.choosable)
+    LaunchedEffect(open,settled) {
+        if (open && settled) {
+            withTimeoutOrNull(3000) {
+                snapshotFlow { available && anchor.bounds.width > 0f }.first { it }
+                show()
+            }
+            opened()
+        }
+    }
+    var hint by remember(pick.rail, pick.fastSilent) { mutableIntStateOf(0) }
+    LaunchedEffect(hint) { if (hint != 0) { delay(4000); hint = 0 } }
+    var at by remember(pick.rail) { mutableStateOf<Int?>(null) }
     if (o.models.isEmpty() && o.options.string("note").isNotBlank()) Text(o.options.string("note"),color=p.muted,style=MaterialTheme.typography.note)
     if (o.models.isNotEmpty()) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min=48.dp).menuAnchor(anchor).testTag("new-model")
-            .clickable(enabled=enabled) {
-                host?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,name,width=312.dp) { FirstModelTable(o,c) })
-            }.semantics(mergeDescendants=true) { contentDescription=name },verticalAlignment=Alignment.CenterVertically) {
-            Icon(TeleplyIcons.Spark,null,Modifier.padding(horizontal=13.dp).size(21.dp),tint=p.muted)
-            Text(o.model?.displayName() ?: o.options.string("default_model_label").ifBlank { newLabel("自动","Automatic") },
-                Modifier.weight(1f,fill=false),maxLines=2,overflow=TextOverflow.Ellipsis,color=p.text)
-            labels.getOrNull(index)?.let { Text(it,Modifier.padding(start=8.dp),fontWeight=FontWeight.Bold,color=p.text) }
+            .clickable(enabled=enabled) { show() }
+            .semantics(mergeDescendants=true) { contentDescription=name },verticalAlignment=Alignment.CenterVertically) {
+            Icon(TeleplyIcons.Stars,null,Modifier.padding(start=4.dp,end=14.dp).size(21.dp).testTag("new-model-icon"),tint=p.muted)
+            if (hint != 0) {
+                Text(newLabel("电脑端更新以后，新对话才有 Fast","Update Teleply on the computer to use Fast here"),
+                    color=p.ink.dim,fontSize=15.sp)
+            } else {
+                Text(pick.title,Modifier.weight(1f,fill=false),maxLines=2,overflow=TextOverflow.Ellipsis,color=p.text,fontSize=17.sp)
+                pick.level(at).takeIf { it.isNotEmpty() }?.let {
+                    Text(it,Modifier.padding(start=8.dp),fontWeight=FontWeight.Bold,color=p.text,fontSize=17.sp)
+                }
+            }
         }
-        if (o.offersFast) NewSwitch("fast","Fast",o.fast,enabled,c::toggleNewFast)
+        if (pick.offersFast || pick.fastSilent) {
+            GoldFastButton(pick.fast && !pick.fastSilent,enabled,Modifier.offset(x=4.dp).testTag("new-fast")) {
+                if (pick.fastSilent) hint++ else c.toggleNewFast()
+            }
+        }
     }
-    if (o.efforts.isNotEmpty()) NewRail(labels,index,newLabel("推理强度","Reasoning"),enabled,gold=true,
-        ultra=o.effort.equals("ultra",true),fast=o.fast,goal=goal) { i ->
-        if(i==o.efforts.size) c.toggleNewMode("goal") else c.selectNewEffort(o.efforts[i].string("id"))
-    }
+    NewEffortBar(pick,enabled,Modifier.testTag("new-effort"),preview={ at=it },choose=c::pickNewLevel)
     if(o.permissions.isNotEmpty() && !(o.app=="claude" && o.mode=="plan")) FirstPermission(o,enabled,c)
 }
 
@@ -191,12 +152,13 @@ internal fun FirstPermission(o:NewChatOptions,enabled:Boolean,c:WorkspaceControl
     val confirm=newLabel("确认选择此权限","Confirm this permission")
     LaunchedEffect(pending) { if (pending!=null) { delay(4000); pending=null } }
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
-        Icon(TeleplyIcons.Settings,null,Modifier.padding(horizontal=13.dp).size(21.dp),tint=p.muted)
+        Icon(TeleplyIcons.Shield,null,Modifier.padding(start=4.dp,end=14.dp).size(21.dp)
+            .testTag("new-permission-icon"),tint=p.muted)
         Column(Modifier.weight(1f)) {
-            Text(labels.getOrNull(shown).orEmpty(),color=if(pending!=null) p.error else p.text)
+            Text(labels.getOrNull(shown).orEmpty(),fontSize=17.sp,color=if(pending!=null) p.error else p.text)
             if(pending!=null) Text(options[shown].string("description").ifBlank { confirm },color=p.error,style=MaterialTheme.typography.note)
         }
-        Box(Modifier.fillMaxWidth(.40f)) {
+        Box(Modifier.width(newRailWidth(labels.size))) {
             NewRail(labels,shown,newLabel("权限","Permission"),enabled,confirmation= {
                 pending?.let { target ->
                     Popup(alignment=Alignment.Center,onDismissRequest={pending=null},properties=PopupProperties(focusable=true)) {

@@ -16,7 +16,7 @@ object TeleplyIcons {
     val Menu by lazy { line("menu", "M4 6h16M4 12h16M4 18h16") }
     val Back by lazy { line("back", "m14 5-7 7 7 7") }
     val Close by lazy { line("close", "m6 6 12 12M18 6 6 18") }
-    val New by lazy { line("new", "M12 5H5v14h14v-7M14 4l6 6M11 13l2-5 5-5 3 3-5 5z") }
+    val New by lazy { line("new", "M12.3 4.3H6.9a3.5 3.5 0 0 0-3.5 3.5v9.3a3.5 3.5 0 0 0 3.5 3.5h9.3a3.5 3.5 0 0 0 3.5-3.5v-5.4", "m9.7 14.3 0.7-2.7 8.7-8.7a1.1 1.1 0 0 1 1.6 0l0.4 0.4a1.1 1.1 0 0 1 0 1.6l-8.7 8.7z") }
     val More by lazy {
         line(
             "more",
@@ -65,6 +65,35 @@ object TeleplyIcons {
     val Archive by lazy { line("archive", "M3 4h18v4H3zM5 8v12h14V8M10 12h4") }
     /** The web's SPARK (static/new-chat-ui.js): the model row of a new conversation. */
     val Spark by lazy { line("spark", "M12 3.5l1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z", "M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z") }
+    /** Two stars: the model row of a new conversation (design draft 12-28). */
+    val Stars by lazy { line("stars", "M10 5.2c.65 4.7 2.9 7 7.5 7.6-4.6.6-6.85 2.9-7.5 7.6-.65-4.7-2.9-7-7.5-7.6 4.6-.6 6.85-2.9 7.5-7.6z", "M18.9 2.6v5.2M16.3 5.2h5.2") }
+    val Shield by lazy { line("shield", "M12 2.5 4.2 5.2v6.5c0 4.7 3.2 7.9 7.8 9.8 4.6-1.9 7.8-5.1 7.8-9.8V5.2z") }
+    /** The open conversation and the ones under it: two sheets, one over the other. */
+    val Windows by lazy {
+        line("windows", "M11.2 7.6h6.2a3.6 3.6 0 0 1 3.6 3.6v6.2a3.6 3.6 0 0 1-3.6 3.6h-6.2a3.6 3.6 0 0 1-3.6-3.6v-6.2a3.6 3.6 0 0 1 3.6-3.6z",
+            "M7.6 16.4H6.6A3.6 3.6 0 0 1 3 12.8V6.6A3.6 3.6 0 0 1 6.6 3h6.2a3.6 3.6 0 0 1 3.6 3.6v1")
+    }
+    /** What a conversation gave away: one line that parts in two. */
+    val Branch by lazy {
+        line("branch", "M12 20.8v-6c0-2.3-.8-3.9-2.3-5.4L4 3.7M12 14.8c0-2.3.8-3.9 2.3-5.4L20 3.7", "M3.6 8.6V3.3h5.3M20.4 8.6V3.3h-5.3")
+    }
+    val Pin by lazy { line("pin", "M8 3h8M9.3 3.2l.5 7M14.7 3.2l-.5 7M9.7 10c-2.6.9-4.3 2.6-4.3 4.9h13.2c0-2.3-1.7-4-4.3-4.9M12 15v6.2") }
+    /** A project on the left, shut and open. */
+    val ClosedFolder by lazy { line("closed-folder", "M2.5 17.5V6.4a2.3 2.3 0 0 1 2.3-2.3h3.9c.6 0 1.2.2 1.6.6l1 .9c.4.4 1 .6 1.6.6h6.3a2.3 2.3 0 0 1 2.3 2.3v9a2.3 2.3 0 0 1-2.3 2.3H4.8a2.3 2.3 0 0 1-2.3-2.3zM2.7 9.7h18.6") }
+    val OpenedFolder by lazy { line("opened-folder", "M2.6 15.8V6.4a2.3 2.3 0 0 1 2.3-2.3h3.5c.6 0 1.2.2 1.6.6l1 .9c.4.4 1 .6 1.6.6h4.6a2.3 2.3 0 0 1 2.3 2v1.4M4.7 19.8h13a2.3 2.3 0 0 0 2.2-1.6l1.7-5.5a1.5 1.5 0 0 0-1.4-2H8.6a2.3 2.3 0 0 0-2.2 1.6l-2.3 6.2a1 1 0 0 1-1.5-.8") }
+    /** 默认文件夹 and 新建文件夹, in the card of the new-conversation panel. */
+    val House by lazy { line("house", "M3 11.3 10.5 4.4a2.2 2.2 0 0 1 3 0L21 11.3M5.2 9.6v8.6a2.3 2.3 0 0 0 2.3 2.3h9a2.3 2.3 0 0 0 2.3-2.3V9.6") }
+    val NewFolder by lazy {
+        line("new-folder", "M21.5 12.4V8.5a2.3 2.3 0 0 0-2.3-2.3h-6.3c-.6 0-1.2-.2-1.6-.6l-1-.9c-.4-.4-1-.6-1.6-.6H4.8a2.3 2.3 0 0 0-2.3 2.3v11.1a2.3 2.3 0 0 0 2.3 2.3h8.4" +
+            "M18.7 15.5v6M15.7 18.5h6")
+    }
+    /** 只看哪几家. */
+    val Sliders by lazy {
+        line("sliders", "M2.6 6h11M18.4 6h3M2.6 12h4M11.4 12h10M2.6 18h11M18.4 18h3",
+            "M14 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0", "M7 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0", "M14 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0")
+    }
+    /** 用量. */
+    val Gauge by lazy { line("gauge", "M5.3 18.7a9.3 9.3 0 1 1 13.4 0", "m12 12.9 4-4.5", "M11 12.9a1 1 0 1 0 2 0a1 1 0 1 0-2 0") }
     /** A project (0.9, web sidebar `folder()`): the rounded folder, 1.5 stroke; used wherever a project is named. */
     val Project by lazy { line("project", "M3 8V6.5A2.5 2.5 0 0 1 5.5 4H9l2.5 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V8Zm0 1h18", width = 1.5f) }
     /** Conversations in no project (web sidebar LOOSE, 其他对话). */

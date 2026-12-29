@@ -327,13 +327,15 @@ fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, onSelect: (
  * Context usage ring (web .ctx-ring): 26dp, 3dp stroke, the percentage inside; amber from 80%.
  * When [compacting] is true, reuses the ring slot as an active progress indicator.
  * The number is decorative and does not scale with the font; screen readers get a full sentence.
+ * [narrow]: 28dp in a place of 36 by 44, for the window beside a conversation, where ⋯ stands right next to it.
  */
 @Composable
-fun ContextRing(percent: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, compacting: Boolean = false) {
+fun ContextRing(percent: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, compacting: Boolean = false, narrow: Boolean = false) {
     val p = LocalTeleply.current
     val value = percent?.coerceIn(0, 100)
     val warn = (value ?: 0) >= 80
-    val numberSize = with(LocalDensity.current) { 9.dp.toSp() }
+    val ring = if (narrow) 28.dp else 26.dp
+    val numberSize = with(LocalDensity.current) { (if (narrow) 10.dp else 9.dp).toSp() }
     val desc = when {
         compacting && value != null -> "正在压缩上下文，当前已用约 $value%，查看会话状态"
         compacting -> "正在压缩上下文，查看会话状态"
@@ -342,20 +344,19 @@ fun ContextRing(percent: Int?, onClick: () -> Unit, modifier: Modifier = Modifie
     }
     Box(
         modifier
-            .minimumInteractiveComponentSize()
-            .size(44.dp)
+            .then(if (narrow) Modifier.size(36.dp, 44.dp) else Modifier.minimumInteractiveComponentSize().size(44.dp))
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) {
         if (compacting) {
-            CircularProgressIndicator(Modifier.size(26.dp), color = p.accent, trackColor = p.line, strokeWidth = 3.dp)
+            CircularProgressIndicator(Modifier.size(ring), color = p.accent, trackColor = p.line, strokeWidth = 3.dp)
             if (value != null) {
                 Text("$value", style = TextStyle(fontSize = numberSize, lineHeight = numberSize, fontWeight = FontWeight.SemiBold), color = p.accent)
             }
         } else if (value != null) {
-            Canvas(Modifier.size(26.dp)) {
+            Canvas(Modifier.size(ring)) {
                 val stroke = 3.dp.toPx()
                 val inset = Offset(stroke / 2, stroke / 2)
                 val arc = Size(size.width - stroke, size.height - stroke)
@@ -623,6 +624,8 @@ fun OptionCard(
     multiple: Boolean = false,
     description: String? = null,
     status: String? = null,
+    /** Off on a card whose own colour already tells the options apart. */
+    edge: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     val p = LocalTeleply.current
@@ -633,7 +636,7 @@ fun OptionCard(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .clip(TeleplyShape.Option)
             .background(if (selected) p.selected else p.card)
-            .border(1.dp, if (selected) p.accent else p.line, TeleplyShape.Option)
+            .then(if (edge) Modifier.border(1.dp, if (selected) p.accent else p.line, TeleplyShape.Option) else Modifier)
             .then(action)
             .semantics(mergeDescendants = true) { if (description != null) contentDescription = description }
             .graphicsLayer { alpha = if (enabled || selected) 1f else 0.5f }
@@ -816,7 +819,7 @@ fun MenuHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             if (showing && request != null) {
                 BackHandler(enabled = state.request != null) { state.dismiss() }
                 CompositionLocalProvider(LocalGlassBackdrop provides if (glass) record else null, LocalGlassMode provides if (glass) mode else GlassMode.Solid) {
-                    MenuOverlay(state, request, visible, hostOrigin)
+                    HomeColours { MenuOverlay(state, request, visible, hostOrigin) }
                 }
             }
         }
@@ -998,7 +1001,7 @@ fun MenuScope.MenuRow(
 
 @Composable
 fun MenuScope.MenuDivider() {
-    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(LocalTeleply.current.line))
+    Spacer(Modifier.height(9.dp))
 }
 
 /** Grey note at the bottom of a menu (web #convFolder). */

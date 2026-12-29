@@ -12,6 +12,38 @@ internal val NewJob.retryable: Boolean get() {
             state=="failed" && p.optBoolean("not_submitted") && p.optBoolean("can_retry",true))
 }
 
+/** Turned away before the computer took it in: its number is still free, and the pictures under it still count. */
+internal val NewJob.refused: Boolean get() = state=="failed" && pendingJson().string("request_id").isEmpty()
+
+/** What stands between a first message and the computer: the words of its row and its page, and the answers to choose from. */
+internal data class NewTrouble(val title:String, val answers:List<NewAnswer>, val failed:Boolean=false)
+internal enum class NewAnswer { Make, Default, Folder, Rename, Again, Edit, Check, Open }
+
+private val folderGone=Regex("文件夹已移除|项目目录已改变|文件夹不存在|已移除或被替换")
+private val folderTaken=Regex("同名文件")
+private val folderWords=Regex("文件夹|项目目录|工作区|folder|directory",RegexOption.IGNORE_CASE)
+
+/** Null while nothing is wrong. [default]: its assistant can begin in no folder. */
+internal fun NewJob.trouble(default:Boolean=true):NewTrouble? {
+    if (!problem) return null
+    val said=note.ifBlank { pendingJson().string("message") }.trim().removeSuffix("。")
+    if (state=="unconfirmed") return NewTrouble(said.ifEmpty { newJobState(this) }, listOfNotNull(
+        NewAnswer.Open.takeIf { createdId.isNotBlank() }, NewAnswer.Check, NewAnswer.Again.takeIf { retryable }))
+    val place=folder.leaf().ifEmpty { label }
+    val own=ownFolders(app)
+    return when {
+        folderTaken.containsMatchIn(said) && label.isNotEmpty() ->
+            NewTrouble(newLabel("电脑上已经有「$label」这个名字了","“$label” already exists on this computer"),listOf(NewAnswer.Rename,NewAnswer.Folder))
+        folder.isNotEmpty() && folderGone.containsMatchIn(said) -> NewTrouble(
+            if (own) newLabel("${sourceName(app)} 里没有「$place」","“$place” is not in ${sourceName(app)}")
+            else newLabel("电脑上没有「$place」文件夹","No “$place” folder on this computer"),
+            listOfNotNull(if (!refused) null else if (makes && !own) NewAnswer.Make else NewAnswer.Default.takeIf { default },NewAnswer.Folder))
+        !projectless && folderWords.containsMatchIn(said) -> NewTrouble(said,listOf(NewAnswer.Folder,NewAnswer.Again).filter { it==NewAnswer.Folder || refused || retryable })
+        else -> NewTrouble(said.ifEmpty { newJobState(this) },
+            if (refused) listOf(NewAnswer.Edit,NewAnswer.Again) else listOfNotNull(NewAnswer.Again.takeIf { retryable },NewAnswer.Edit),true)
+    }
+}
+
 private fun String.leaf() = trimEnd('/','\\').substringAfterLast('/').substringAfterLast('\\')
 
 /** The POST can acknowledge a job before the first turn starts. Only the state endpoint

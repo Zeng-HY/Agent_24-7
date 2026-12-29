@@ -115,8 +115,6 @@ data class ReaderState(
     val moreKids: Map<String, List<Chat>> = emptyMap(),
     /** A new conversation just opened from its job: its first message shows until the record has it (web handoff). */
     val handoff: NewHandoff? = null,
-    /** The job whose sheet is open (核对结果, 继续发送, 恢复草稿, 移除), by request id. */
-    val jobSheet: String? = null,
     /** Which desktop apps the computer in use has (0.9.1): what the list chips, ⋯ 来源 and 新建对话 offer. */
     val sources: SourceInfo = SourceInfo(),
     /** Assistant manifests for the computer in use (plan §6.1); defaults to the three built-ins. */
@@ -193,8 +191,11 @@ internal fun childTarget(child:Chat,parent:Chat?):Chat = when {
 
 /** A row's key in the list: its source and id. */
 fun chatKey(chat: Chat) = chat.app + ":" + chat.id
-/** [text] is the first message carried over when the source is switched inside the sheet ([switching]: keep it open). */
-data class NewTarget(val app:String,val folder:String,val projectless:Boolean,val text:String="",val switching:Boolean=false,val restore:NewJob?=null)
+/**
+ * [text] is the first message carried over when the source is switched inside the sheet ([switching]: keep it open).
+ * [open] false: only the draft changes its assistant, the sheet stays away (the main page, [ReaderViewModel.aimNew]).
+ */
+data class NewTarget(val app:String,val folder:String,val projectless:Boolean,val text:String="",val switching:Boolean=false,val restore:NewJob?=null,val open:Boolean=true,val wish:FolderWish?=null)
 /** 中国大陆 ([TeleplySite.China]): the service built in, its domain since 10-31 (deploy/relay); an empty saved address means it. */
 /** The longest a message waits for a model or permission chosen just before it (遥应二代). */
 private const val SettleMs = 20_000L
@@ -219,7 +220,13 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     internal val agentCatalog = AgentCatalog()
     val composer=ChatController(viewModelScope,store)
     internal val goldSpeak = GoldSpeak(this, viewModelScope)
-    val workspace=WorkspaceController(viewModelScope,store)
+    /** Who listens at the moment. The phone has one microphone: a held row does not take it from a draft. */
+    internal var recording: PcVoice? = null
+    private var homeState: HomeState? = null
+    /** What the main page and the list on the left share, of the computer in use only ([homeSourceKey]). */
+    internal fun home(key: String, prefs: android.content.SharedPreferences): HomeState =
+        homeState?.takeIf { it.key == key } ?: HomeState(this, prefs, key).also { homeState = it }
+    val workspace=WorkspaceController(viewModelScope,store,now)
     val jobs=NewChatJobs(viewModelScope,store)
     /** 遥应二代: what is going on on the computer, pushed by it; an older computer has none of it ([DeskState.on]). */
     val desk=DeskLink(viewModelScope)
@@ -999,7 +1006,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      * without [app] starts in an app it has (0.9.1). Nothing here waits or shows a progress line: the sheet opens at
      * once (0.9.1: this used to run as a page operation, which cancelled a list read under way and redrew the page twice).
      */
-    fun startNew(app:String=state.value.app,folder:String="",projectless:Boolean=false,text:String="",switching:Boolean=false,restore:NewJob?=null) {
+    fun startNew(app:String=state.value.app,folder:String="",projectless:Boolean=false,text:String="",switching:Boolean=false,restore:NewJob?=null,open:Boolean=true,wish:FolderWish?=null) {
         pendingNotification=null
         val target=state.value.newApp(app)
         val fromReading=state.value.screen==Screen.Reading
@@ -1009,11 +1016,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val keepFolder=target==app
         // The list's ✎ with the sheet's draft already bound: open it in this frame, not after a round through pendingNew.
         val ws=workspace.state.value
-        if(!fromReading && !switched && folder.isBlank() && !projectless && text.isBlank() && restore==null && ws.ready && ws.key?.chat=="@new" && ws.key.app==target) {
-            workspace.panel("new");return
+        if(!fromReading && !switched && folder.isBlank() && !projectless && text.isBlank() && restore==null && wish==null && ws.ready && ws.key?.chat=="@new" && ws.key.app==target) {
+            if(open) workspace.panel("new") else workspace.prepareNew()
+            return
         }
         mutable.update { it.copy(screen=if(fromReading) Screen.Chats else it.screen,chat=if(fromReading) null else it.chat,busy=if(fromReading) false else it.busy,
-            pendingNew=NewTarget(target,if(keepFolder) folder else "",keepFolder && projectless,text,switching,restore)) }
+            pendingNew=NewTarget(target,if(keepFolder) folder else "",keepFolder && projectless,text,switching,restore,open,wish)) }
         val s=state.value
         viewModelScope.launch {
             if(switched && !s.fixture) store.source(target)
@@ -1028,7 +1036,34 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val draft=JSONObject(s.saved)
         if (draft.rows("uploads") { it.string("status") }.any { it=="uploading" || it=="checking" }) return
         val words=workspace.carryNewWords(app)
-        startNew(app,text=words,switching=true)
+        // A folder chosen on purpose stays the one; the other assistant looks for it among its own.
+        val aim=workspace.folderAim
+        startNew(app,text=words,switching=true,projectless=aim?.name?.isEmpty()==true,
+            wish=aim?.takeIf { it.name.isNotEmpty() }?.copy(ask=false,missing=false))
+    }
+
+    /** A project of the list on the left was held: a new conversation in its folder, with the assistant used there last. */
+    internal fun startIn(wish:FolderWish,app:String) {
+        val s=state.value
+        if (s.expired || s.pendingNew!=null || workspace.state.value.pane!=null) return
+        workspace.entry=NewEntry.Write
+        startNew(app,projectless=wish.name.isEmpty(),wish=wish.takeIf { it.name.isNotEmpty() })
+    }
+
+    /**
+     * The draft of the main page goes to [app], with the words typed so far. False when it cannot now: another page, a sheet
+     * or an upload in the way; the caller asks again when that changed.
+     */
+    internal fun aimNew(app:String):Boolean {
+        val s=state.value
+        val ws=workspace.state.value
+        val key=ws.key ?: return false
+        if (s.screen!=Screen.Chats || s.expired || s.pendingNew!=null || s.newableApps()?.contains(app)!=true ||
+            key.chat!="@new" || !ws.ready || ws.pane!=null || ws.busy) return false
+        if (key.app==app) return true
+        if (JSONObject(ws.saved).hasNewExtras() || key in workspace.readingFiles.value) return false
+        startNew(app, text=workspace.carryNewWords(app), open=false)
+        return true
     }
 
     fun consumeNew() { mutable.update { it.copy(pendingNew=null) } }
@@ -1040,14 +1075,8 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         jobs.submit(job)
         openPreview(job)
     }
-    /** A row above the list, or a job's page: the conversation when ready, the sheet for a problem, else its page. */
-    fun openJob(job:NewJob) {
-        when {
-            job.accepted -> finishJob(job)
-            job.problem -> mutable.update { it.copy(jobSheet=job.request) }
-            else -> openPreview(job)
-        }
-    }
+    /** Its row: the conversation when ready, else its page, which also says what is wrong with it. */
+    fun openJob(job:NewJob) { if(job.accepted) finishJob(job) else openPreview(job) }
     private fun openPreview(job:NewJob) = operation { g ->
         pendingNotification=null
         useSource(job.app)
@@ -1062,30 +1091,29 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         composer.moveDraft(ChatKey(s.scope,device.id,job.preview,job.app),ChatKey(s.scope,device.id,id,app))
         jobs.drop(job)
         useSource(app)
-        commit(g) { it.copy(jobSheet=null,handoff=NewHandoff(app,id,job.text)) }
+        commit(g) { it.copy(handoff=NewHandoff(app,id,job.text)) }
         readChat(g,Chat(id,r.string("title").ifBlank { job.text.replace(Regex("\\s+")," ").trim().take(50).ifBlank { "新对话" } },r.string("folder").ifBlank { job.label },"","running",app))
     }
-    fun closeJobSheet() { mutable.update { it.copy(jobSheet=null) } }
     fun checkJob(job:NewJob) { jobs.current(job.request)?.let { jobs.check(it.copy(note="")) } }
-    fun retryJob(job:NewJob) { jobs.current(job.request)?.let(jobs::retry) }
+    /** 新建并发送, 用默认文件夹发送: out it goes, into a new folder of that [name] or the default one (empty). */
+    fun sendJobInto(job:NewJob,name:String) = jobs.into(job,name)
+    fun sendJobAgain(job:NewJob) = jobs.again(job)
     /** 打开对话: the conversation the computer reported, even before it was confirmed (web newOpen). */
     fun openJobChat(job:NewJob) {
         val r=job.pendingJson();if(r.string("id").isBlank()) return
         if(job.accepted) { finishJob(job);return }
-        mutable.update { it.copy(jobSheet=null) }
         open(Chat(r.string("id"),r.string("title").ifBlank { job.text.take(50).ifBlank { "新对话" } },r.string("folder").ifBlank { job.label },"","idle",job.app))
     }
     /** 移除: the phone stops following it; a conversation the computer made still shows in the list. */
     fun removeJob(job:NewJob) {
         jobs.drop(job)
-        mutable.update { it.copy(jobSheet=null) }
         if(state.value.chat?.id==job.preview) back()
     }
-    /** 恢复草稿: a first message that did not go back into the sheet, to change and send again (web restore). */
-    fun restoreJob(job:NewJob) {
+    /** 改一改, 换个文件夹: a first message that did not go out goes back into the panel (web restore), which opens at [entry]. */
+    internal fun restoreJob(job:NewJob,entry:NewEntry=NewEntry.Write) {
         if(job.state!="failed" || jobs.current(job.request)!=job || state.value.newApp(job.app)!=job.app) return
-        mutable.update { it.copy(jobSheet=null) }
         if(state.value.chat?.id==job.preview) back()
+        workspace.entry=entry
         startNew(job.app,restore=job)
     }
 

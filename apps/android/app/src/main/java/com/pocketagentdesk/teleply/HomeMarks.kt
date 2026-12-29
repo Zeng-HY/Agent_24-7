@@ -40,12 +40,11 @@ internal fun HomeDot(modifier: Modifier = Modifier) {
         .semantics { contentDescription = homeText("未读", "Unread") })
 }
 
-
+/** [homeSurface] for a round button over a text that moves: what passes below does not show through. */
 @Composable
 internal fun Modifier.homeGlass(): Modifier {
     val p = LocalTeleply.current
-    return shadow(5.dp, CircleShape).background(if (p.dark) p.control else p.page, CircleShape)
-        .border(.5.dp, p.text.copy(alpha = .12f), CircleShape).clip(CircleShape)
+    return homeSurface(fill = if (p.dark) p.control else p.page).clip(CircleShape)
 }
 
 @Composable
