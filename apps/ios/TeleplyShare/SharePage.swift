@@ -28,6 +28,9 @@ struct SharePage: View {
     private var open: Bool { share.stage == .open }
     private var ready: Bool { workspace.key?.app == share.app && workspace.ready && workspace.pane == "new" }
     private var available: Bool { ready && open && !workspace.busy }
+    /// Everything but the words rests while a question about the permission stands open. A field that is switched off lets go of the
+    /// keyboard, and the place for the second tap would move away with it (NewChatSheet).
+    private var resting: Bool { !open || confirming != nil }
     private var folders: [NewFolder] {
         let chosen = workspace.wish == nil ? workspace.saved["folder"].string() : ""
         return memo.list(workspace.newFolderRows, app: share.app, chosen: chosen) { share.turns(share.app) }
@@ -42,7 +45,7 @@ struct SharePage: View {
         page
             .background { NewPaper.color.ignoresSafeArea() }
             .onChange(of: workspace.key) { confirming = nil; pick.drop() }
-            .onChange(of: workspace.newData) { confirming = nil }
+            .onChange(of: workspace.newData) { recheckPermission() }
             .onChange(of: typing) { if typing { confirming = nil } }
             .onChange(of: precious, initial: true) { guarded(precious) }
             .onChange(of: share.said) { if let said = share.said { AccessibilityNotification.Announcement(said).post() } }
@@ -51,6 +54,11 @@ struct SharePage: View {
             }
             .task(id: confirming) { await forget() }
             .task(id: share.stage) { await ended() }
+    }
+
+    /// What comes from the computer meanwhile takes a question back only together with the permission it is about.
+    private func recheckPermission() {
+        if let choice = confirming, !workspace.newOptions.permissionRows.contains(choice) { confirming = nil }
     }
 
     /// A permission that was only asked about does not stay half chosen.
@@ -65,21 +73,20 @@ struct SharePage: View {
             VStack(alignment: .leading, spacing: 12) {
                 if share.barrier == nil {
                     NewSourceRow(apps: share.apps, app: share.app, catalog: share.catalog) { share.choose($0) }
-                        .disabled(!ready)
+                        .disabled(!ready || resting)
                 }
                 message
-                notices
+                notices.disabled(resting)
                 // The free room lies between the words and what stands near the thumb, as in the app's panel.
                 Color.clear.frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity).contentShape(Rectangle())
                     .onTapGesture { if workspace.ready { typing = true } }
                     .accessibilityHidden(true)
                 if share.barrier == nil {
                     NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
-                        .disabled(!available)
-                    NewModelControl(workspace: workspace, showing: $choosing)
+                        .disabled(!available || resting)
+                    NewModelControl(workspace: workspace, showing: $choosing).disabled(resting)
                 }
             }
-            .disabled(!open || confirming != nil)
             .overlay { cancelSurface }
             if permits {
                 NewPermissionControl(workspace: workspace, confirming: $confirming)
@@ -236,10 +243,11 @@ struct SharePage: View {
     private var message: some View {
         VStack(alignment: .leading, spacing: 4) {
             // Without a sign-in there is no draft to write into, only files to keep.
-            if share.barrier == nil || workspace.ready { field }
-            if !share.items.isEmpty { tiles }
+            if share.barrier == nil || workspace.ready { field.disabled(!open) }
+            if !share.items.isEmpty { tiles.disabled(resting) }
         }
-        .frame(maxWidth: .infinity, minHeight: share.barrier == nil ? 140 : 0, alignment: .topLeading)
+        // No taller than it has to be: with the keyboard up the last row would lie half under the button that sends (12-30).
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(.horizontal, 4)
     }
 

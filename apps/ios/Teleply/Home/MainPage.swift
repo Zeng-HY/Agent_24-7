@@ -77,7 +77,7 @@ struct MainPage: View {
         .onChange(of: draft, initial: true) { _, value in
             if let value { drafts[value.pick.app] = value }
         }
-        .onChange(of: read, initial: true) { _, value in
+        .following(read) { _, value in
             if value.ready && value.online && value.foreground { workspace.prepareNew() }
         }
         .toolbar(.hidden, for: .navigationBar)

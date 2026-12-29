@@ -129,12 +129,25 @@ jobs:
         shell: bash
         run: bash .github/rehearse.sh
       - uses: actions/upload-artifact@v4
+        id: kept
         if: always()
+        continue-on-error: true
         with:
           name: release-rehearsal
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
+      # GitHub did not answer once, and the pictures of a whole walk were gone (12-30).
+      - if: always() && steps.kept.outcome == 'failure'
+        run: sleep 90
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.kept.outcome == 'failure'
+        with:
+          name: release-rehearsal
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+          overwrite: true
   walk:
     name: Walk · ${{ matrix.walk.what }}
     needs: plan
@@ -167,12 +180,25 @@ jobs:
           xcrun simctl list runtimes
           bash .github/walk.sh
       - uses: actions/upload-artifact@v4
+        id: kept
         if: always()
+        continue-on-error: true
         with:
           name: walk-${{ matrix.walk.what }}
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
+      # GitHub did not answer once, and the pictures of a whole walk were gone (12-30).
+      - if: always() && steps.kept.outcome == 'failure'
+        run: sleep 90
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.kept.outcome == 'failure'
+        with:
+          name: walk-${{ matrix.walk.what }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+          overwrite: true
   # The same through the app that was built once.
   later:
     name: Walk · ${{ matrix.walk.what }}
@@ -210,9 +236,22 @@ jobs:
           xcrun simctl list runtimes
           bash .github/walk.sh
       - uses: actions/upload-artifact@v4
+        id: kept
         if: always()
+        continue-on-error: true
         with:
           name: walk-${{ matrix.walk.what }}
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
+      # GitHub did not answer once, and the pictures of a whole walk were gone (12-30).
+      - if: always() && steps.kept.outcome == 'failure'
+        run: sleep 90
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.kept.outcome == 'failure'
+        with:
+          name: walk-${{ matrix.walk.what }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+          overwrite: true

@@ -113,11 +113,11 @@ struct NewChatSheet: View {
         .modifier(SheetLook(sheet: stand == nil, card: pick.shown))
         // Install a presenter on this stable sheet, not the selected model's changing row.
         // Keep the entire batch with this draft, including the interval before its first upload.
-        .modifier(AttachmentPresenter(model: model, session: attachments, menuAtPlus: true))
+        .modifier(AttachmentPresenter(model: model, session: attachments))
         .interactiveDismissDisabled(held)
         .onChange(of: held, initial: true) { stand?.locked = held }
         .onChange(of: workspace.key) { confirming = nil; pick.drop() }
-        .onChange(of: workspace.newData) { confirming = nil }
+        .onChange(of: workspace.newData) { recheckPermission() }
         .onChange(of: ready ? chrome.newEntry : nil, initial: true) { _, entry in
             guard let entry else { return }
             chrome.newEntry = nil
@@ -159,6 +159,11 @@ struct NewChatSheet: View {
         )) {
             if let owner = workspace.newPlan.reviewing { NewPlanSheet(model: model, owner: owner, folders: askFolder) }
         }
+    }
+
+    /// What comes from the computer meanwhile takes a question back only together with the permission it is about.
+    private func recheckPermission() {
+        if let choice = confirming, !options.permissionRows.contains(choice) { confirming = nil }
     }
 
     private func enter() async {

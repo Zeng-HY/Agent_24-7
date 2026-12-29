@@ -544,8 +544,10 @@ struct NewFolderCard: View {
         .padding(.vertical, Self.air)
         .task {
             if name.isEmpty { name = workspace.wish?.name ?? workspace.saved["new_folder"].string() }
-            // A field that has only just come may not take the keyboard at the first asking.
-            for _ in 0..<4 where field != .name {
+            // A field that has only just come may not take the keyboard at the first asking, or lose it again at once (NewChatSheet.write).
+            var kept = 0
+            for _ in 0..<50 where kept < 4 && pick.page == .name {
+                kept = field == .name ? kept + 1 : 0
                 field = .name
                 do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             }

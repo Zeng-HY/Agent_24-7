@@ -260,7 +260,8 @@ struct LeftList: View {
                 .allowsHitTesting(false)
             }
         }
-        .onScrollPhaseChange { _, phase in page.scrolling = phase != .idle }
+        // No finger moves the closed list, only `settle`.
+        .onScrollPhaseChange { _, phase in page.scrolling = open && phase != .idle }
         .onDisappear { page.scrolling = false }
     }
 

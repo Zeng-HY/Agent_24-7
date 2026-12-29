@@ -115,6 +115,23 @@ final class ShareTour: WalkCase {
             for item in 0..<3 { XCTAssertTrue(w.element("share.item.\(item)").exists, "Recording \(item) is gone at " + source) }
             w.snap("share-" + source)
         }
+        // The dangerous permission wants a second tap on the very same place: with the keyboard up, too, nothing moves away under the finger.
+        if let rail = w.ready("new.permission")?.frame {
+            let risky = w.point(rail.maxX - 15, rail.midY)
+            risky.tap()
+            if let sure = w.ready("new.permission.confirm", timeout: 4)?.frame {
+                XCTAssertEqual(sure.midY, rail.midY, accuracy: 9, "The question moved the rail away from the finger")
+                w.snap("share-permission")
+            }
+            Thread.sleep(forTimeInterval: 4)
+            w.gone("new.permission.confirm", "The question stayed")
+            for _ in 0..<3 where !w.labelled("权限：全自动").exists {
+                risky.tap()
+                risky.tap()
+                Thread.sleep(forTimeInterval: 1)
+            }
+            XCTAssertTrue(w.labelled("权限：全自动").exists, "The second tap did not settle it")
+        }
         w.tap("share.close")
         w.gone("share.words", "✕ did not close the page")
     }

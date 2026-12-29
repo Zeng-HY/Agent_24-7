@@ -100,11 +100,15 @@ final class HomeState {
     var sliding = false
     @ObservationIgnored var previous: [String: [String]] = [:]
     @ObservationIgnored var known: [String: Chat]?
-    @ObservationIgnored var needsUpdate = false
+    /// Something came meanwhile. HomeFeed looks at it as soon as everything stands.
+    var needsUpdate = false
 
     func refresh(_ model: AppModel, force: Bool = false) {
-        guard force || (!scrolling && !sliding) else { needsUpdate = true; return }
-        needsUpdate = false
+        guard force || (!scrolling && !sliding) else {
+            if !needsUpdate { needsUpdate = true }
+            return
+        }
+        if needsUpdate { needsUpdate = false }
         binding = model.desk.bindingID
         directory = model.homeDirectory(order: .newest, group: .project, extra: extra, previous: previous, known: known)
         // Session-local history only. Older names beyond this session are searched on the computer too.

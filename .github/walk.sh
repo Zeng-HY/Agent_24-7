@@ -45,6 +45,17 @@ share_log() {
   while [ "$n" -lt 120 ] && { kill -0 "$one" 2>/dev/null || sudo kill -0 "$two" 2>/dev/null; }; do sleep 1; n=$((n + 1)); done
   sudo kill -KILL "$one" "$two" 2>/dev/null || true
 }
+# Which changes SwiftUI did not tell the app of: from one frame to the next it runs each onChange twice at most (12-30). And whatever else
+# it had to complain about. A minute and a half at most.
+left_out() {
+  local one n=0
+  xcrun simctl spawn "$1" log show --last 80m --style compact \
+    --predicate 'process == "Teleply" AND (subsystem == "com.apple.runtime-issues" OR eventMessage CONTAINS "per frame" OR eventMessage CONTAINS "cycling between" OR eventMessage CONTAINS "during view update" OR eventMessage CONTAINS "AttributeGraph: cycle")' \
+    > "$RESULTS/left-out.txt" 2>&1 &
+  one=$!
+  while [ "$n" -lt 90 ] && kill -0 "$one" 2>/dev/null; do sleep 1; n=$((n + 1)); done
+  kill -KILL "$one" 2>/dev/null || true
+}
 # One that must not hold up everything else: it gets a minute and a half.
 soon() {
   "$@" >/dev/null 2>&1 &
@@ -71,7 +82,7 @@ quiet() {
   done
   echo "Quiet after $((n * 5)) s: $sum %"
 }
-export -f film_start film_stop soon share_log quiet
+export -f film_start film_stop soon share_log left_out quiet
 export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
@@ -81,8 +92,10 @@ def change(old, new):
     assert t.count(old) == 1, old
     t = t.replace(old, new)
 # The first round falls into the minutes after the start of the simulated phone, when everything waits.
-if sys.argv[2] == "1":
-    change('"${tests[@]}" -collect-test-diagnostics never', '"${tests[@]}" -test-iterations 2 -collect-test-diagnostics never')
+# Otherwise a test that fails is tried once more: these machines stand still for up to two minutes, and the whole walk would have to be
+# asked for again. The first failure stays in the log and is read.
+change('"${tests[@]}" -collect-test-diagnostics never',
+       '"${tests[@]}" ' + ("" if sys.argv[2] == "1" else "-retry-tests-on-failure ") + '-test-iterations 2 -collect-test-diagnostics never')
 # The app as the phones get it (whole module, optimised), only with the switches of the sample left in.
 if sys.argv[3] == "1":
     old = "xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug "
@@ -108,7 +121,7 @@ change(''' || true  # already booted is fine
 ''')
 change('    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n',
        '    quiet\n    film_start "$udid"\n    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n')
-change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    share_log "$udid"\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
+change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    share_log "$udid"\n    left_out "$udid"\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
 p.write_text(t)
 PY
 # Whenever the walk stands still: what the machine does. Where the app itself stands is in stalls.txt (Platform/Stalls.swift).
@@ -157,7 +170,7 @@ calm &
 calmer=$!
 walk || status=$?
 film_stop
-[ "$status" -eq 0 ] || share_log booted
+[ "$status" -eq 0 ] || { share_log booted; left_out booted; }
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
 if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios/build/shots/walk.log 2>/dev/null; then
   echo "The tester did not come up. Once more."

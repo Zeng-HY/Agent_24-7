@@ -162,9 +162,17 @@ struct NewPermissionControl: View {
     @Binding var confirming: JSONValue?
     @State private var tracking: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private func title(_ row: JSONValue) -> String {
         row["name"].string(or: row["label"].string(or: row["value"].string()))
+    }
+
+    /// What the permission asked about allows.
+    private func warning(_ choice: JSONValue, _ label: String) -> some View {
+        Text(verbatim: choice["description"].string(or: L("确认选择此权限")))
+            .font(.footnote)
+            .onAppear { AccessibilityNotification.Announcement(label + "，" + L("确认选择此权限")).post() }
     }
 
     var body: some View {
@@ -185,7 +193,14 @@ struct NewPermissionControl: View {
                 } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 21)
-                        Text(label).foregroundStyle(confirming == nil ? Color.primary : Color.red)
+                        // The warning stands beside the rail. A line under it would lift the rail away from the finger that has to tap it
+                        // once more; only the largest type has the rail in a line of its own.
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(label)
+                            if let choice = confirming, !typeSize.isAccessibilitySize { warning(choice, label).transition(.opacity) }
+                        }
+                        .foregroundStyle(confirming == nil ? Color.primary : Color.red)
+                        .animation(still ? nil : .easeOut(duration: 0.16), value: confirming == nil)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .multilineTextAlignment(.leading)
@@ -206,13 +221,9 @@ struct NewPermissionControl: View {
                     else { confirming = nil; workspace.setNewPermission(rows[i]) }
                 }
                 .frame(width: typeSize.isAccessibilitySize ? nil : min(164, CGFloat(rows.count) * 26 + 6))
-                .accessibilityIdentifier("new.permission")
             }
-            if let choice = confirming {
-                Text(label + " · " + choice["description"].string(or: L("确认选择此权限")))
-                    .font(.footnote).foregroundStyle(.red)
-                    .onTapGesture { confirming = nil }
-                    .onAppear { AccessibilityNotification.Announcement(label + "，" + L("确认选择此权限")).post() }
+            if let choice = confirming, typeSize.isAccessibilitySize {
+                warning(choice, label).foregroundStyle(.red).onTapGesture { confirming = nil }
             }
         }
     }

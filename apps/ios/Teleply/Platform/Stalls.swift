@@ -1,8 +1,9 @@
 #if DEBUG
 import Foundation
 
-/// For the walks (-TeleplyStalls <file>): where the main thread stands whenever it has not answered for two seconds, and where the app ended
-/// if it did, as lines in that file. The tools of the machine give no stacks of an app in the simulator (12-29).
+/// For the walks (-TeleplyStalls <file>): where the main thread stands whenever it has not answered for two seconds, where the app ended if
+/// it did, and what SwiftUI left out (Following), as lines in that file. The tools of the machine give no stacks of an app in the simulator
+/// (12-29).
 nonisolated enum Stalls {
     private static let depth: Int32 = 96
     nonisolated(unsafe) private static var file: Int32 = -1
@@ -45,7 +46,8 @@ nonisolated enum Stalls {
 
     private static func stand() { backtrace_symbols_fd(frames, backtrace(frames, depth), file) }
 
-    private static func note(_ line: String) {
+    static func note(_ line: String) {
+        guard file >= 0 else { return }
         let bytes = Array((line + "\n").utf8)
         _ = write(file, bytes, bytes.count)
     }

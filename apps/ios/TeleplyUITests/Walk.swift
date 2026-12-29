@@ -121,8 +121,9 @@ class WalkCase: XCTestCase {
     func settle() { Thread.sleep(forTimeInterval: 0.45) }
 
     func wait(_ target: XCUIElement, _ name: String, timeout: TimeInterval = 12) -> Bool {
-        // Looked at first: waiting takes a second even for what is there already.
-        guard target.exists || target.waitForExistence(timeout: timeout) else {
+        // Looked at first: waiting takes a second even for what is there already. And looked at last: a machine that stands still for
+        // many seconds has hardly looked at all in the time it had.
+        guard target.exists || target.waitForExistence(timeout: timeout) || target.exists else {
             XCTFail("Missing \(name)")
             return false
         }
@@ -136,7 +137,9 @@ class WalkCase: XCTestCase {
 
     func gone(_ id: String, _ what: String, timeout: TimeInterval = 12) {
         let target = element(id)
-        if target.exists && !target.waitForNonExistence(timeout: timeout) { XCTFail(what) }
+        if !target.exists || target.waitForNonExistence(timeout: timeout) { return }
+        Thread.sleep(forTimeInterval: 1)
+        if target.exists { XCTFail(what) }
     }
 
     /// Where [target] rests, its middle inside of the window. The tester has a question of its own for what a finger can reach. For
@@ -265,8 +268,14 @@ class WalkCase: XCTestCase {
 
     func slide(_ id: String, from: Int, to: Int, of count: Int) {
         guard let start = stop(id, from, of: count), let end = stop(id, to, of: count) else { return }
-        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        settle()
+        let before = element(id).value as? String
+        for _ in 0..<2 {
+            let begun = Date()
+            start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+            settle()
+            // A machine that takes that long over one finger may lose it on the way (12-30). Only then it is sent once more.
+            guard Date().timeIntervalSince(begun) > 5, element(id).value as? String == before else { return }
+        }
     }
 
     /// The model row and the bar under it say the same.

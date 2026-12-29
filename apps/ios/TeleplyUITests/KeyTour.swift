@@ -268,9 +268,8 @@ final class KeyTour: WalkCase {
         w.key("resume")
         _ = w.wait(w.element("voice.hint"), "why nothing happens", timeout: 12)
         w.snap("key-refused")
-        guard let exit = exits.allElementsBoundByIndex.first(where: { $0.isHittable && w.app.frame.intersects($0.frame) }) else {
-            return XCTFail("No way out of the photos")
-        }
+        let seen = exits.allElementsBoundByIndex.filter { !$0.frame.isEmpty && w.app.frame.intersects($0.frame) }
+        guard let exit = seen.first(where: { $0.isHittable }) ?? seen.first else { return XCTFail("No way out of the photos") }
         exit.tap()
         w.onTheKeyboard("after the photos")
         XCTAssertTrue(w.element("new.source.codex").exists, "The panel went away with the photos")

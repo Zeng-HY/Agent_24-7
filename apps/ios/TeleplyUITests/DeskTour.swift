@@ -282,6 +282,8 @@ final class DeskTour: WalkCase {
         let plus = w.app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "添加附件或引用", "main.add")).firstMatch
         w.pressAndSnap(plus, "the plus of the bar", "plus-held")
         XCTAssertFalse(w.element("say.stop").waitForExistence(timeout: 4), "Held, the plus began to listen")
+        let choice = w.app.buttons["照片和视频"].firstMatch
+        if w.wait(choice, "the menu of the plus") { XCTAssertLessThan(choice.frame.minX, plus.frame.maxX, "Its menu stands away from the plus") }
         w.snap("plus-after")
     }
 

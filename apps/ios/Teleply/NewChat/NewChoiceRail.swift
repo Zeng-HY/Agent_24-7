@@ -76,6 +76,8 @@ struct NewChoiceRail: View {
                 let target = (selected ?? -1) + (direction == .increment ? 1 : -1)
                 if names.indices.contains(target) { choose(target) }
             }
+            // Given from outside it would take the place of the button's own.
+            .accessibilityIdentifier("new.permission")
             .overlay(alignment: .leading) {
                 if pending {
                     Button(action: confirm) { Color.clear.frame(width: 44, height: 44).contentShape(Circle()) }

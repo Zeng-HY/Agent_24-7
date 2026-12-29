@@ -188,7 +188,7 @@ struct RootView: View {
         }
         // A tapped notification waits for the launch or a sign-in (AppModel+Push); signed in, the account gets
         // this phone's 遥应通知 again when it is wanted.
-        .onChange(of: model.busy) { model.resumeNotification() }
+        .following(model.busy) { _, _ in model.resumeNotification() }
         // Three replies or approvals got through (ReviewPrompt): a moment later, so the status line that says so is
         // read first, the App Store is asked once for this version. Never in the demo, the tours or a recording.
         .onChange(of: model.review.due) { _, due in

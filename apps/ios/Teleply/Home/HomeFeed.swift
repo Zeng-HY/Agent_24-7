@@ -77,7 +77,7 @@ struct HomeFeed: ViewModifier {
         content
             .environment(state)
             .onChange(of: still, initial: true) { state.still = still }
-            .onChange(of: HomeInput(model, state), initial: true) { old, new in
+            .following(HomeInput(model, state)) { old, new in
                 let changed = old.place != new.place || old.binding != new.binding || old.book.run != new.book.run
                 if old.place != new.place || state.owner != new.place {
                     chrome.closeDrawer()
@@ -96,10 +96,10 @@ struct HomeFeed: ViewModifier {
                 if stage.busy && !changed && old.down == new.down { state.needsUpdate = true }
                 else { state.refresh(model, force: changed || old.down != new.down) }
             }
-            .onChange(of: state.scrolling || state.sliding || stage.busy) { _, moving in
-                if !moving && state.needsUpdate { state.refresh(model) }
+            .following(state.needsUpdate && !state.scrolling && !state.sliding && !stage.busy) { _, due in
+                if due { state.refresh(model) }
             }
-            .onChange(of: HomeAim(model, state), initial: true) { _, now in aim(now) }
+            .following(HomeAim(model, state)) { _, now in aim(now) }
             .task(id: model.homePlace) {
                 guard model.homePlace != nil else { return }
                 model.loadProjects()

@@ -120,8 +120,10 @@ final class GoldTour: WalkCase {
             if !w.labelled("权限：" + name).waitForExistence(timeout: 6) { XCTFail("\(what): the permission is not “\(name)”") }
         }
         says("运行命令前问你", "At first")
+        guard let rail = w.ready("new.permission")?.frame else { return }
         w.tapStop("new.permission", 1, of: 2)
-        guard w.ready("new.permission.confirm", timeout: 4) != nil else { return }
+        guard let sure = w.ready("new.permission.confirm", timeout: 4)?.frame else { return }
+        XCTAssertEqual(sure.midY, rail.midY, accuracy: 9, "The question moved the rail away from the finger")
         w.snap("permission-pending")
         w.at(0.5, 0.35).tap()
         w.gone("new.permission.confirm", "A tap beside it did not take it back")
