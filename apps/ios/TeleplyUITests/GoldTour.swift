@@ -15,7 +15,10 @@ final class GoldTour: WalkCase {
         XCTAssertFalse(w.element("plan.confirm").isEnabled)
         w.type("核对预算", in: goal)
         w.tap("plan.back")
-        _ = w.wait(w.words("核对预算"), "Goal remains in the draft", timeout: 10)
+        w.gone("plan.goal", "The plan stayed open")
+        let draft = w.labelled("首条消息")
+        guard w.wait(draft, "the panel's box") else { return }
+        XCTAssertEqual(draft.value as? String, "核对预算", "The goal is not in the draft")
     }
 
     // MARK: Models and levels

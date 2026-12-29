@@ -372,19 +372,19 @@ private struct PanelGrowth<Panel: View>: View, nonisolated Animatable {
             .frame(width: window.width, height: window.height, alignment: .topLeading)
     }
 
-    /// The paper is whole from the first moment. Only where the box stands it comes and goes by [paper], over the box's own words.
-    @ViewBuilder private func sheet(_ now: CGRect) -> some View {
-        if let place = box?.offsetBy(dx: -now.minX, dy: -now.minY) {
-            ZStack {
-                // A point under the other one, so that no seam is ever seen.
-                Path(CGRect(origin: .zero, size: now.size))
-                    .subtracting(Path(roundedRect: place.insetBy(dx: 1, dy: 1), cornerRadius: 27, style: .continuous))
-                    .fill(NewPaper.color)
-                Path(roundedRect: place, cornerRadius: 28, style: .continuous).fill(NewPaper.color)
-                    .opacity(paper)
-            }
-        } else {
-            Rectangle().fill(NewPaper.color).opacity(paper)
+    /// The paper is whole from the first moment. Only where the box stands it comes and goes by [paper], over the box's own words. The same
+    /// two shapes with a box and without one: SwiftUI hands what is put on an `if` to each of its sides, and the whole panel would be made
+    /// anew, without what it was opened for, whenever the box comes or goes (12-30).
+    private func sheet(_ now: CGRect) -> some View {
+        let whole = Path(CGRect(origin: .zero, size: now.size))
+        let place = box?.offsetBy(dx: -now.minX, dy: -now.minY)
+        // A point under the other one, so that no seam is ever seen.
+        let hole = place.map { Path(roundedRect: $0.insetBy(dx: 1, dy: 1), cornerRadius: 27, style: .continuous) }
+        return ZStack {
+            (hole.map { whole.subtracting($0) } ?? whole).fill(NewPaper.color)
+                .opacity(hole == nil ? paper : 1)
+            (place.map { Path(roundedRect: $0, cornerRadius: 28, style: .continuous) } ?? Path()).fill(NewPaper.color)
+                .opacity(paper)
         }
     }
 }
