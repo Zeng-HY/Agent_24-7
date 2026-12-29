@@ -94,6 +94,19 @@ final class ShareTour: WalkCase {
         w.snap("share-after")
     }
 
+    @MainActor func testWaysConfig() { ways("config") }
+    @MainActor func testWaysItems() { ways("items") }
+
+    @MainActor private func ways(_ set: String) {
+        let w = launch(share: 8, ways: set)
+        leave(w)
+        guard open(w) else { return }
+        Thread.sleep(forTimeInterval: 40)
+        w.snap("ways-" + set)
+        w.tap("share.close")
+        Thread.sleep(forTimeInterval: 2)
+    }
+
     /// Files come in whatever way the other app hands them over. Words and files go along to another assistant.
     @MainActor func testAnotherAssistant() {
         let w = launch(share: 3, mixed: true)

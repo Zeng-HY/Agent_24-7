@@ -1,11 +1,21 @@
 #if DEBUG
 import AVFoundation
+import CoreTransferable
 import TeleplyModel
 import UIKit
+import UniformTypeIdentifiers
+
+nonisolated private struct Memo: Transferable {
+    let file: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .mpeg4Audio) { SentTransferredFile($0.file) }
+    }
+}
 
 /// -TeleplyShareWalk <n>: the system's share sheet over the app, with n short recordings handed over as files, without a name of their own.
 enum ShareWalk {
     static func begin() {
+        if let set = UserDefaults.standard.string(forKey: "TeleplyShareWays") { return ways(set) }
         let pictures = LaunchOptions.sharePictures
         guard let files = try? (1...max(1, LaunchOptions.shareWalk)).map({ try pictures ? picture($0) : recording($0) }) else { return }
         let sheet: UIActivityViewController
@@ -21,6 +31,83 @@ enum ShareWalk {
         sheet.popoverPresentationController?.sourceView = top.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: 80, width: 1, height: 1)
         top.present(sheet, animated: true)
+    }
+
+    private static func ways(_ set: String) {
+        guard let files = try? (1...8).map({ try recording($0) }) else { return }
+        watch()
+        let kind = "com.apple.m4a-audio"
+        var all: [NSItemProvider] = []
+        if let whole = NSItemProvider(contentsOf: files[0]) { all.append(whole) }
+        func add(_ make: (NSItemProvider) -> Void) {
+            let provider = NSItemProvider()
+            make(provider)
+            all.append(provider)
+        }
+        let f = files
+        add { $0.registerFileRepresentation(forTypeIdentifier: kind, fileOptions: [], visibility: .all) { done in
+            say("asked 1"); done(f[1], false, nil); say("given 1"); return nil } }
+        add { $0.registerFileRepresentation(forTypeIdentifier: kind, fileOptions: [], visibility: .all) { done in
+            say("asked 2"); done(f[2], true, nil); say("given 2"); return nil } }
+        add { $0.registerFileRepresentation(for: .mpeg4Audio, visibility: .all, openInPlace: false) { done in
+            say("asked 3"); done(f[3], false, nil); say("given 3"); return nil } }
+        add { $0.registerFileRepresentation(for: .mpeg4Audio, visibility: .all, openInPlace: true) { done in
+            say("asked 4"); done(f[4], true, nil); say("given 4"); return nil } }
+        add { $0.register(Memo(file: f[5])) }
+        add { $0.registerFileRepresentation(forTypeIdentifier: kind, fileOptions: [], visibility: .all) { done in
+            say("asked 6")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { done(f[6], false, nil); say("given 6") }
+            return nil } }
+        all.append(NSItemProvider(item: f[7] as NSURL, typeIdentifier: UTType.fileURL.identifier))
+        let sheet: UIActivityViewController
+        if set == "config" {
+            sheet = UIActivityViewController(activityItemsConfiguration: UIActivityItemsConfiguration(itemProviders: all))
+        } else {
+            sheet = UIActivityViewController(activityItems: all, applicationActivities: nil)
+        }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard var top = scene?.keyWindow?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        top.present(sheet, animated: true)
+    }
+
+    nonisolated private static func say(_ words: String) {
+        guard let path = UserDefaults.standard.string(forKey: "TeleplyStalls") else { return }
+        let url = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("share-host.txt")
+        let line = Data((DiagnosticsLog.clock.string(from: Date()) + " " + words + "\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+            try? handle.close()
+        } else {
+            try? line.write(to: url)
+        }
+    }
+
+    /// What comes and goes in the folder where the system puts its copies.
+    private static func watch() {
+        let root = FileManager.default.temporaryDirectory
+        Thread.detachNewThread {
+            var before: Set<String> = []
+            let end = Date(timeIntervalSinceNow: 240)
+            while Date() < end {
+                var now: Set<String> = []
+                for top in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where !top.hasPrefix("share-walk") {
+                    now.insert(top)
+                    let one = root.appendingPathComponent(top)
+                    for next in (try? FileManager.default.contentsOfDirectory(atPath: one.path)) ?? [] {
+                        now.insert(top + "/" + next)
+                        for last in (try? FileManager.default.contentsOfDirectory(atPath: one.appendingPathComponent(next).path)) ?? [] {
+                            now.insert(top + "/" + next + "/" + last)
+                        }
+                    }
+                }
+                for new in now.subtracting(before).sorted() { say("+ " + new) }
+                for old in before.subtracting(now).sorted() { say("- " + old) }
+                before = now
+                usleep(2_000)
+            }
+        }
     }
 
     /// The three ways an app may take: the file itself; a file written when somebody asks, whose copy is gone again before the page can look

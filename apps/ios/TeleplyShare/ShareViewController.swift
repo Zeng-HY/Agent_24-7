@@ -62,6 +62,9 @@ final class ShareViewController: UIViewController {
         let kinds = offered.map { ($0, Self.kind($0)) }
         // What they are, not what they are called.
         note("\(offered.count): " + kinds.map { ($1?.identifier ?? "-") + ($0.suggestedName == nil ? "" : "+") }.joined(separator: " "))
+        #if DEBUG
+        for (at, one) in offered.enumerated() { note("offer \(at) \(one.registeredTypeIdentifiers) in place \(one.registeredTypeIdentifiers(fileOptions: .openInPlace)) \(String(describing: one).prefix(200))") }
+        #endif
         let wanted = kinds.compactMap { provider, type in type.map { (provider, $0) } }
         let sources = wanted.enumerated().map { id, pair in
             Source(id: id, provider: pair.0, type: pair.1, name: Self.name(pair.0, pair.1, wanted.count > 1 ? id + 1 : nil))
@@ -125,6 +128,7 @@ final class ShareViewController: UIViewController {
                 note("\(source.id) \(way) \(bridged.domain) \(bridged.code)" + (cause.map { " \($0.domain) \($0.code)" } ?? ""))
                 #if DEBUG
                 if let turned { note(turned.place) }
+                note("\(source.id) \(way) IN FULL " + String(String(describing: bridged).prefix(900)))
                 keepNotes()
                 #endif
                 // It has been read, and asking in another way brings the same file.
@@ -298,6 +302,10 @@ nonisolated private struct ShareLanding: Sendable {
 
     func read(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
         guard let file else { return take(nil, error) }
+        #if DEBUG
+        let there = FileManager.default.fileExists(atPath: file.path)
+        DiagnosticsLog.shared.note("share \(id) at once: there \(there) " + file.path.suffix(90))
+        #endif
         let allowed = file.startAccessingSecurityScopedResource()
         defer { if allowed { file.stopAccessingSecurityScopedResource() } }
         var refused: NSError?
