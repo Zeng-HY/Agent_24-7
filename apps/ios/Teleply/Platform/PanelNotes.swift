@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 enum PanelNotes {
+    static let on = UserDefaults.standard.object(forKey: "TeleplyPanelWay") != nil
     static let way = UserDefaults.standard.integer(forKey: "TeleplyPanelWay")
     static var old: Bool { way == 9 }
     static weak var head: UIView?
@@ -14,6 +15,7 @@ enum PanelNotes {
     private static let watch = PanelWatch()
 
     static func note(_ text: String) {
+        guard on else { return }
         lines.append(String(format: "%.4f ", CACurrentMediaTime()) + text)
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { _ in MainActor.assumeIsolated { flush() } }

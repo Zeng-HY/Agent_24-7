@@ -30,6 +30,53 @@ final class MotionTour: WalkCase {
         w.film("message goes out", 14) { w.onPanel("创建并发送").tap() }
     }
 
+    @MainActor func testEnds0() { ends(nil) }
+    @MainActor func testEnds1() { ends(0) }
+    @MainActor func testHidden0() { hidden(0) }
+    @MainActor func testHidden1() { hidden(1) }
+    @MainActor func testHidden2() { hidden(2) }
+    @MainActor func testHidden3() { hidden(3) }
+    @MainActor func testHidden4() { hidden(4) }
+    @MainActor func testHidden5() { hidden(5) }
+
+    /// Started afresh again and again: does it end when the panel opens?
+    @MainActor private func ends(_ way: Int?) {
+        for round in 1...9 {
+            let w = launch(unhurried: true, folders: true, way: way)
+            print("NOTE round \(round)")
+            w.touch("main.box")
+            Thread.sleep(forTimeInterval: 3)
+            guard w.app.state == .runningForeground else { XCTFail("Ended at the first opening of round \(round)"); continue }
+            w.at(0.5, 0.055).tap()
+            Thread.sleep(forTimeInterval: 2)
+            w.touch("main.box")
+            Thread.sleep(forTimeInterval: 2)
+            if w.app.state != .runningForeground { XCTFail("Ended at the second opening of round \(round)") }
+        }
+    }
+
+    @MainActor private func hidden(_ way: Int) {
+        let w = launch(family: true, list: way)
+        func seen(_ when: String) {
+            Thread.sleep(forTimeInterval: 3)
+            let all = ["drawer", "all.computer", "directory.search", "directory.settings", "directory.recent", "home", "home.directory", "main.box",
+                       "page.directory", "page.title", "page.window", "page.details.open", "page.pin", "page.rename"]
+            print("NOTE list way \(way) \(when): " + all.filter { w.element($0).exists }.joined(separator: " "))
+        }
+        seen("at the start")
+        w.tap("home.directory")
+        seen("list open")
+        w.at(0.97, 0.5).tap()
+        seen("list closed")
+        w.tap("home.directory")
+        w.tap("directory.recent.claude:paper")
+        seen("in a conversation")
+        w.tap("page.window")
+        seen("window open")
+        w.at(0.05, 0.5).tap()
+        seen("window closed")
+    }
+
     @MainActor func testNotes0() { notes(0) }
     @MainActor func testNotes1() { notes(1) }
     @MainActor func testNotes2() { notes(2) }

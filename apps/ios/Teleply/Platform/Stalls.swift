@@ -1,8 +1,8 @@
 #if DEBUG
 import Foundation
 
-/// For the walks (-TeleplyStalls <file>): where the main thread stands whenever it has not answered for two seconds, as lines in that
-/// file. The tools of the machine give no stacks of an app in the simulator (12-29).
+/// For the walks (-TeleplyStalls <file>): where the main thread stands whenever it has not answered for two seconds, and where the app ended
+/// if it did, as lines in that file. The tools of the machine give no stacks of an app in the simulator (12-29).
 nonisolated enum Stalls {
     private static let depth: Int32 = 96
     nonisolated(unsafe) private static var file: Int32 = -1
@@ -18,6 +18,15 @@ nonisolated enum Stalls {
         main = pthread_self()
         _ = frames
         signal(SIGUSR1) { _ in Stalls.stand() }
+        NSSetUncaughtExceptionHandler { Stalls.note("END \($0.name.rawValue): \($0.reason ?? "")") }
+        for one in [SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGSEGV, SIGFPE] {
+            signal(one) { which in
+                // Once only: whatever comes back to it then ends the app as it would have without this.
+                signal(which, SIG_DFL)
+                Stalls.note("END signal \(which)")
+                Stalls.stand()
+            }
+        }
         Thread.detachNewThread {
             while true {
                 let answered = DispatchSemaphore(value: 0)

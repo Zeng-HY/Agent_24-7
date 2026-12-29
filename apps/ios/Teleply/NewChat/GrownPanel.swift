@@ -40,7 +40,7 @@ struct NewPanelHost: ViewModifier {
                     if !covered, shown { shown = false }
                 }) {
                     GrownPanel(model: model, shown: $shown) { cover(false) }
-                        .background { PanelProbe() }
+                        .background { if PanelNotes.on { PanelProbe() } }
                         .presentationBackground(.clear)
                 }
                 .onChange(of: shown, initial: true) { if shown { cover(true) } }
@@ -421,7 +421,7 @@ private struct PanelGrowth<Panel: View>: View, nonisolated Animatable {
                                        now.minX, now.minY))
         sheet(now)
             .frame(width: now.width, height: now.height)
-            .overlay(alignment: .topLeading) { PanelHead().frame(width: 1, height: 1) }
+            .overlay(alignment: .topLeading) { if PanelNotes.on { PanelHead().frame(width: 1, height: 1) } }
             .overlay(alignment: .top) {
                 panel
                     .safeAreaPadding(.bottom, place.inset)

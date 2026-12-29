@@ -119,10 +119,15 @@ private struct NewModelTable: View {
                     }
                 }
                 if workspace.newOptions.changedEffort {
-                    Button(L("默认") + " · " + L("推理强度")) {
+                    Button {
                         workspace.resetNewEffort()
                         showing = false
-                    }.frame(minHeight: 44)
+                    } label: {
+                        Text(verbatim: L("默认") + " · " + L("推理强度")).foregroundStyle(.secondary)
+                            .padding(.horizontal, 8).frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(12)

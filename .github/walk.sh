@@ -173,4 +173,11 @@ cp apps/ios/build/shots/*.png "$results/" 2>/dev/null || true
 cp apps/ios/build/shots/stalls*.txt "$results/" 2>/dev/null || true
 # Every step of the finger, with its time: xcbeautify leaves them out of the log above, and a crash of the compiler or the app too.
 cp apps/ios/build/shots/walk.log "$results/$WHAT.steps.log" 2>/dev/null || true
+# Why the app ended, if it did: the machine writes that down, but takes its time.
+if grep -q "is not running\|unexpected termination\|crashed" "$results/$WHAT.steps.log" 2>/dev/null; then
+  for _ in $(seq 20); do ls "$HOME"/Library/Logs/DiagnosticReports/Teleply* >/dev/null 2>&1 && break; sleep 3; done
+fi
+for report in "$HOME"/Library/Logs/DiagnosticReports/Teleply* "$HOME"/Library/Logs/DiagnosticReports/Retired/Teleply*; do
+  if [ -f "$report" ]; then cp "$report" "$results/end-$(basename "$report" | tr ' ' '_').txt" || true; fi
+done
 exit "$status"

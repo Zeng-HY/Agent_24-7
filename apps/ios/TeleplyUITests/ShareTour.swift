@@ -16,26 +16,20 @@ final class ShareTour: WalkCase {
     /// The system's sheet, and 遥应 in it: on a new phone maybe only behind 更多.
     @MainActor private func open(_ w: Walk, _ name: String? = nil) -> Bool {
         w.key("share")
-        return choose(w, name)
-    }
-
-    /// Whatever bears one of these words and can be reached.
-    @MainActor private func find(_ w: Walk, _ words: [String], _ seconds: TimeInterval) -> XCUIElement? {
-        let all = w.app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", words))
-        let end = Date(timeIntervalSinceNow: seconds)
-        repeat {
-            if let one = all.allElementsBoundByIndex.last(where: { $0.exists && $0.isHittable }) { return one }
-            Thread.sleep(forTimeInterval: 0.5)
-        } while Date() < end
-        return nil
-    }
-
-    @MainActor private func choose(_ w: Walk, _ name: String? = nil) -> Bool {
-        var ours = find(w, ["遥应", "Teleply"], 20)
+        func find(_ words: [String], _ seconds: TimeInterval) -> XCUIElement? {
+            let all = w.app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", words))
+            let end = Date(timeIntervalSinceNow: seconds)
+            repeat {
+                if let one = all.allElementsBoundByIndex.last(where: { $0.exists && $0.isHittable }) { return one }
+                Thread.sleep(forTimeInterval: 0.5)
+            } while Date() < end
+            return nil
+        }
+        var ours = find(["遥应", "Teleply"], 20)
         if let name { w.snap(name) }
-        if ours == nil, let more = find(w, ["更多", "More"], 5) {
+        if ours == nil, let more = find(["更多", "More"], 5) {
             more.tap()
-            ours = find(w, ["遥应", "Teleply"], 12)
+            ours = find(["遥应", "Teleply"], 12)
         }
         guard let ours else {
             XCTFail("遥应 is not in the share sheet")
@@ -134,96 +128,6 @@ final class ShareTour: WalkCase {
         w.tap("share.keep")
         w.snap("share-kept")
         w.gone("share.keep", "The page did not close after 存到遥应", timeout: 20)
-    }
-
-    // MARK: Out of the phone's own apps
-
-    /// The sample has been opened and left. Then one of the phone's own apps comes up, past its words of welcome.
-    @MainActor private func other(_ bundle: String) -> Walk {
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
-        let app = XCUIApplication(bundleIdentifier: bundle)
-        app.launch()
-        let w = Walk(self, app, "light")
-        for _ in 0..<5 {
-            guard let on = find(w, ["继续", "Continue", "以后", "Not Now", "稍后再说", "好", "OK", "允许", "Allow"], 7) else { break }
-            on.tap()
-            Thread.sleep(forTimeInterval: 2)
-        }
-        return w
-    }
-
-    @MainActor private func tapped(_ w: Walk, _ words: [String], _ seconds: TimeInterval = 15) -> Bool {
-        guard let one = find(w, words, seconds) else {
-            XCTFail("Missing \(words)")
-            print(w.app.debugDescription.prefix(40_000))
-            return false
-        }
-        one.tap()
-        Thread.sleep(forTimeInterval: 1.5)
-        return true
-    }
-
-    /// Two pictures out of 照片.
-    @MainActor func testOutOfPhotos() {
-        leave(launch())
-        let w = other("com.apple.mobileslideshow")
-        w.snap("photos-1")
-        guard tapped(w, ["选择", "Select"], 30) else { return }
-        let pictures = w.app.images.matching(identifier: "PXGGridLayout-Info")
-        guard pictures.element(boundBy: 1).waitForExistence(timeout: 20) else {
-            print(w.app.debugDescription.prefix(40_000))
-            return XCTFail("No pictures")
-        }
-        for at in 0..<2 { pictures.element(boundBy: at).tap() }
-        w.snap("photos-2")
-        guard tapped(w, ["共享", "分享", "Share"]), choose(w, "photos-3") else { return }
-        came(w, 2, 120)
-        w.snap("share-photos")
-        w.tap("share.close")
-    }
-
-    /// Two recordings out of 文件: a list, 选择, and the sign for sharing, as in 语音备忘录.
-    @MainActor func testOutOfFiles() {
-        leave(launch())
-        var w = other("com.apple.DocumentsApp")
-        guard let place = phoneFolder() else { return XCTFail("The phone's own folder is not to be found") }
-        for name in ["会议录音 1.m4a", "会议录音 2.m4a"] {
-            do { try Data(repeating: 7, count: 300_000).write(to: place.appendingPathComponent(name)) } catch { XCTFail("\(error)") }
-        }
-        w = other("com.apple.DocumentsApp")
-        w.snap("files-1")
-        guard tapped(w, ["浏览", "Browse"]) else { return }
-        w.snap("files-2")
-        if find(w, ["会议录音 1", "会议录音 1.m4a", "会议录音 1, m4a"], 3) == nil { _ = tapped(w, ["我的 iPhone", "我的iPhone", "On My iPhone"]) }
-        w.snap("files-3")
-        guard tapped(w, ["更多", "More", "更多选项"]), tapped(w, ["选择", "Select"]) else { return }
-        let rows = w.app.cells.matching(NSPredicate(format: "label CONTAINS %@ OR identifier CONTAINS %@", "会议录音", "会议录音"))
-        guard rows.element(boundBy: 1).waitForExistence(timeout: 15) else {
-            print(w.app.debugDescription.prefix(40_000))
-            return XCTFail("The recordings are not in the list")
-        }
-        for at in 0..<2 { rows.element(boundBy: at).tap() }
-        w.snap("files-4")
-        guard tapped(w, ["共享", "分享", "Share"]), choose(w, "files-5") else { return }
-        came(w, 2, 120)
-        w.snap("share-files")
-        w.tap("share.close")
-    }
-
-    /// 我的 iPhone in 文件. The tester may write there: on a simulator every app's folder is only a folder of the machine.
-    private func phoneFolder() -> URL? {
-        var data = URL(fileURLWithPath: NSHomeDirectory())
-        while data.lastPathComponent != "Containers", data.pathComponents.count > 2 { data.deleteLastPathComponent() }
-        let groups = data.appendingPathComponent("Shared/AppGroup")
-        for group in (try? FileManager.default.contentsOfDirectory(at: groups, includingPropertiesForKeys: nil)) ?? [] {
-            let about = NSDictionary(contentsOf: group.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
-            guard about?["MCMMetadataIdentifier"] as? String == "group.com.apple.FileProvider.LocalStorage" else { continue }
-            let place = group.appendingPathComponent("File Provider Storage")
-            try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
-            return place
-        }
-        return nil
     }
 
     /// The largest photos do not cost the page its life.

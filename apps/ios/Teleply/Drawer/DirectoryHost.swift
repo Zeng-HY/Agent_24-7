@@ -29,6 +29,7 @@ struct DirectoryHost<Content: View>: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.slideInsets) private var edges
     @State private var travel: CGFloat?
+    @State private var once = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -40,7 +41,19 @@ struct DirectoryHost<Content: View>: View {
                     .environment(\.homeAnimating, chrome.drawer)
                     .frame(width: width)
                     .allowsHitTesting(chrome.drawer && travel == nil)
-                    .accessibilityHidden(!chrome.drawer)
+                    .accessibilityHidden(ListTry.way == 4 ? once && !chrome.drawer : !chrome.drawer)
+                    .task {
+                        guard ListTry.on else { return }
+                        try? await Task.sleep(for: .seconds(1.5))
+                        once = true
+                        try? await Task.sleep(for: .seconds(2.5))
+                        ListTry.look("start")
+                    }
+                    .task(id: chrome.drawer) {
+                        guard ListTry.on, once else { return }
+                        try? await Task.sleep(for: .seconds(1.5))
+                        ListTry.look("list open \(chrome.drawer)")
+                    }
                 content
                     .allowsHitTesting(!chrome.drawer)
                     .accessibilityHidden(chrome.drawer)
