@@ -27,6 +27,9 @@ final class Chrome {
     /// The gold bar of the main page: the haze and the glow follow it, and a finger on it does not pull the list out.
     let pull = GoldPull()
     private(set) var drawer = false
+    /// The list lies over the page, or is just on its way off it.
+    var overPage: Bool { drawer || Date().timeIntervalSince(drawerWent) < 0.45 }
+    @ObservationIgnored private var drawerWent = Date.distantPast
     /// A rightward pan first closes the current conversation's inspector.
     var conversationDetails = false
     /// Goes up each time the sidebar opens, so its sources arrive again (web lbrRowIn).
@@ -57,6 +60,7 @@ final class Chrome {
     }
 
     func closeDrawer() {
+        if drawer { drawerWent = Date() }
         drawer = false
     }
 }

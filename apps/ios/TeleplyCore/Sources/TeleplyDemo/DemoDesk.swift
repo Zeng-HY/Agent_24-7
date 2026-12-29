@@ -773,7 +773,8 @@ private extension ComputerState {
         let app = route == "/api/agents/antigravity/create" ? "antigravity" : requested.isEmpty ? "codex" : requested
         let id = (side ? "side-" : "new-") + String(chats.count + 1)
         let text = body["text"].string()
-        let words = String(DeskWords.oneLine(text).prefix(12))
+        let line = DeskWords.oneLine(text)
+        let words = line.count > 26 ? line.prefix(25) + "…" : line
         let title = words.isEmpty ? story.word("新的一件", "Something new") : words
         let path = body["folder"].string().replacingOccurrences(of: "\\", with: "/")
         let name = body["new_folder"].string()

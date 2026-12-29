@@ -126,6 +126,7 @@ private struct NewModelTable: View {
                 }
             }
             .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: 300, height: min(380, CGFloat(lines) * 46 + 22))

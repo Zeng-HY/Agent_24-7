@@ -158,8 +158,10 @@ extension AppModel {
         var chat = chat
         if chat.app.isEmpty { chat.app = app }
         let same = self.chat?.id == chat.id
-        screen = .reading
-        self.chat = chat
+        turnPage {
+            self.screen = .reading
+            self.chat = chat
+        }
         if let handoff, handoff.id != chat.id || handoff.app != app { self.handoff = nil }
         if !same {
             forkPromptNote = forkNote

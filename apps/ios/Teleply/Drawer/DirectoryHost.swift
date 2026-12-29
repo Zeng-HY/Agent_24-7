@@ -92,11 +92,22 @@ struct DirectoryHost<Content: View>: View {
             .onChange(of: model.conversation.key) { old, next in
                 if chrome.drawer, !model.grew(from: old, to: next) { chrome.closeDrawer() }
             }
+            .onAppear {
+                // The page that was chosen is there at once: only the list itself is seen to go. Two motions, the page's own under the
+                // list's, left a strip of the page before between them (12-30).
+                model.turnPage = { [chrome] change in
+                    guard chrome.overPage else { return change() }
+                    var quiet = Transaction()
+                    quiet.disablesAnimations = true
+                    withTransaction(quiet, change)
+                }
+            }
             .onDisappear {
                 travel = nil
                 page.sliding = false
                 stage.covered = false
                 chrome.closeDrawer()
+                model.turnPage = { $0() }
             }
         }
     }

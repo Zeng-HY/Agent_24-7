@@ -104,6 +104,8 @@ public final class AppModel {
     @ObservationIgnored public var voiceIdentityChanged: @MainActor () -> Void = {}
     /// Changes the page without the motion of a page that comes: it happens under the panel of a new conversation.
     @ObservationIgnored public var underPanel: @MainActor (() -> Void) -> Void = { $0() }
+    /// The page is about to be another conversation's. The phone's list, which lies over the page, does not want that seen as a motion.
+    @ObservationIgnored public var turnPage: @MainActor (() -> Void) -> Void = { $0() }
     public internal(set) var scope = "" {
         didSet { if !oldValue.isEmpty && oldValue != scope { voiceIdentityChanged() } }
     }

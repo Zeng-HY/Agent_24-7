@@ -208,6 +208,8 @@ struct NewFolderCard: View {
                     Color.black.opacity(scheme == .dark ? 0.27 : 0.12).opacity(veil).contentShape(Rectangle())
                 }
                 .buttonStyle(FolderPress(shade: 0))
+                // With the keyboard the paper is as wide as the screen, eight more on each side than what stands on it (GrownPanel).
+                .padding(.horizontal, -8)
                 .ignoresSafeArea()
                 .accessibilityLabel(Text("收起"))
                 .accessibilityIdentifier("folder.veil")

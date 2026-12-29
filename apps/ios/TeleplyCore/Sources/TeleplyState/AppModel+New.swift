@@ -160,7 +160,7 @@ extension AppModel {
                 self.chat = chat
                 self.screen = .reading
             }
-            if covered { self.underPanel(turn) } else { turn() }
+            if covered { self.underPanel(turn) } else { self.turnPage(turn) }
         }
     }
 

@@ -16,6 +16,9 @@ struct DetailDrawer: ViewModifier {
     @State private var travel: CGFloat?
     @State private var rails = RailPlaces()
     @State private var closing = false
+    @State private var place = WindowPlace()
+    /// What the window showed when another conversation was chosen in it.
+    @State private var picture: UIView?
 
     private var span: CGFloat { min(440, max(0, width - 64)) }
     private var shift: CGFloat { still ? (open ? span : 0) : travel ?? (open ? span : 0) }
@@ -35,8 +38,15 @@ struct DetailDrawer: ViewModifier {
             .offset(x: -shift)
             .background(alignment: .trailing) {
                 if shift > 0 || open || closing {
-                    ReadingWindow(model: model, rails: rails, close: { settle(false) })
+                    ReadingWindow(model: model, rails: rails, close: { settle(false) }, leave: {
+                        if !still { picture = place.picture() }
+                        settle(false)
+                    })
                         .equatable()
+                        .background { WindowPlaceView(place: place).ignoresSafeArea() }
+                        .overlay {
+                            if let picture { WindowPicture(picture: picture).ignoresSafeArea().transition(.identity) }
+                        }
                         .frame(width: span)
                         .transition(.asymmetric(insertion: .offset(x: span * 0.32), removal: .identity))
                         .offset(x: (span - shift) * 0.32)
@@ -80,19 +90,56 @@ struct DetailDrawer: ViewModifier {
                 travel = nil
                 if open { open = false; closing = false }
             }
-            .onDisappear { travel = nil; closing = false }
+            .onDisappear { travel = nil; closing = false; picture = nil }
     }
 
     private func settle(_ next: Bool) {
         // Leave the inspector mounted until the reader covers it, including a cancelled pan.
         closing = !still && !next && shift > 0
+        if next { picture = nil }
         withAnimation(still ? nil : Gilt.motion, completionCriteria: .removed) {
             open = next
             travel = nil
         } completion: {
-            if !open && travel == nil { closing = false }
+            if !open && travel == nil { closing = false; picture = nil }
         }
     }
+}
+
+/// Where the window stands on the screen, for a picture of it. On its way out it keeps showing that: the next conversation's name, slider and
+/// rows fell into place in it while it went (12-30).
+@MainActor private final class WindowPlace {
+    weak var view: UIView?
+
+    func picture() -> UIView? {
+        // A page over the window would be in the picture too.
+        guard let view, let window = view.window, window.rootViewController?.presentedViewController == nil else { return nil }
+        return window.resizableSnapshotView(from: view.convert(view.bounds, to: window), afterScreenUpdates: false, withCapInsets: .zero)
+    }
+}
+
+private struct WindowPlaceView: UIViewRepresentable {
+    let place: WindowPlace
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        place.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+private struct WindowPicture: UIViewRepresentable {
+    let picture: UIView
+
+    func makeUIView(context: Context) -> UIView {
+        picture.isUserInteractionEnabled = false
+        return picture
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// Yield before recognizing, so the directory, vertical scrolling, text selection and horizontal strips still work.

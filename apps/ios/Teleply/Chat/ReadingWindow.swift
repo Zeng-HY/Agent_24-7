@@ -18,6 +18,8 @@ struct ReadingWindow: View, Equatable {
     let model: AppModel
     let rails: RailPlaces
     let close: () -> Void
+    /// Closes it too, on the way to another conversation.
+    let leave: () -> Void
 
     @Environment(HomeState.self) private var page: HomeState?
     @Environment(\.slideInsets) private var edges
@@ -123,7 +125,7 @@ struct ReadingWindow: View, Equatable {
     @ViewBuilder private func place(_ item: DeskItem) -> some View {
         if let above = model.openedUnder {
             let title = above.title.isEmpty ? L("返回主对话") : above.title
-            Button { close(); model.openParent() } label: {
+            Button { leave(); model.openParent() } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
                     Text(verbatim: title).lineLimit(1)
@@ -208,7 +210,7 @@ struct ReadingWindow: View, Equatable {
             let rec = model.desk.record(entry.id)
             WindowConversation(assistant: model.catalog.name(entry.app), app: entry.app, name: entry.name(rec),
                                mark: entry.mark(rec, down: model.desk.down), part: rec?.part) {
-                close()
+                leave()
                 model.open(entry, of: family)
             }
             .accessibilityIdentifier("page.child." + entry.id)
@@ -237,7 +239,7 @@ struct ReadingWindow: View, Equatable {
         ForEach(others) { topic in
             WindowConversation(assistant: model.catalog.name(topic.item.app), app: topic.item.app, name: topic.title,
                                mark: topic.mark ?? .unread, part: topic.record?.part) {
-                close()
+                leave()
                 model.open(topic.item)
             }
             .accessibilityIdentifier("page.other." + topic.id)
