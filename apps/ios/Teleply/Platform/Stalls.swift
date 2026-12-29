@@ -1,0 +1,44 @@
+#if DEBUG
+import Foundation
+
+/// For the walks (-TeleplyStalls <file>): where the main thread stands whenever it has not answered for two seconds, as lines in that
+/// file. The tools of the machine give no stacks of an app in the simulator (12-29).
+nonisolated enum Stalls {
+    private static let depth: Int32 = 96
+    nonisolated(unsafe) private static var file: Int32 = -1
+    nonisolated(unsafe) private static var main = pthread_self()
+    /// Taken beforehand: the handler may come in the middle of taking memory.
+    nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 96)
+
+    /// From the main thread, as the app starts.
+    static func watch() {
+        guard let path = UserDefaults.standard.string(forKey: "TeleplyStalls"), !path.isEmpty else { return }
+        file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        guard file >= 0 else { return }
+        main = pthread_self()
+        _ = frames
+        signal(SIGUSR1) { _ in Stalls.stand() }
+        Thread.detachNewThread {
+            while true {
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                var waited = 0
+                while answered.wait(timeout: .now() + 2) == .timedOut {
+                    waited += 2
+                    note("STALL \(Date().timeIntervalSince1970) no answer for \(waited) s")
+                    if waited <= 40 { pthread_kill(main, SIGUSR1) }
+                }
+                if waited > 0 { note("STALL \(Date().timeIntervalSince1970) it answers again") }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+        }
+    }
+
+    private static func stand() { backtrace_symbols_fd(frames, backtrace(frames, depth), file) }
+
+    private static func note(_ line: String) {
+        let bytes = Array((line + "\n").utf8)
+        _ = write(file, bytes, bytes.count)
+    }
+}
+#endif

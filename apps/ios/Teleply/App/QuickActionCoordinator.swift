@@ -73,7 +73,7 @@ final class QuickActionCoordinator {
         var stage = ControlStage()
         stage.active = UIApplication.shared.applicationState == .active
         stage.entrance = model.entrance
-        stage.moving = covers.moving
+        stage.moving = covers.moving || chrome?.newMoves == true
         // 语音提问 listens from the press on, a moment before it has the microphone.
         stage.recording = VoiceCapture.taken || KeyVoice.shared.ask?.phase.listening == true
         stage.asking = covers.asks(from: over)
@@ -133,6 +133,7 @@ final class QuickActionCoordinator {
         default:
             chrome?.newEntry = request.action == "camera" ? .camera : request.action == "photos" ? .photos : .write
             if model.workspace.pane != "new" {
+                chrome?.newFromBox = model.screen == .chats && chrome?.drawer == false
                 model.startNew(app: target)
             } else if let target {
                 model.switchNewSource(to: target)

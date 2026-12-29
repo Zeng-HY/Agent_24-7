@@ -19,6 +19,8 @@ struct SharePage: View {
     @State private var memo = FolderMemo()
     @State private var choosing = false
     @State private var confirming: JSONValue?
+    /// How high the page is between its head and its foot.
+    @State private var room: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.plainPaper) private var plain
 
@@ -67,6 +69,10 @@ struct SharePage: View {
                 }
                 message
                 notices
+                // The free room lies between the words and what stands near the thumb, as in the app's panel.
+                Color.clear.frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity).contentShape(Rectangle())
+                    .onTapGesture { if workspace.ready { typing = true } }
+                    .accessibilityHidden(true)
                 if share.barrier == nil {
                     NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
                         .disabled(!available)
@@ -87,9 +93,10 @@ struct SharePage: View {
     private var permits: Bool { share.barrier == nil && ready && !(share.app == "claude" && workspace.newOptions.mode == "plan") }
 
     private var page: some View {
-        ScrollView { rows }
+        ScrollView { rows.frame(minHeight: room, alignment: .top) }
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             .safeAreaInset(edge: .top, spacing: 0) {
                 head.overlay { cancelSurface }
             }

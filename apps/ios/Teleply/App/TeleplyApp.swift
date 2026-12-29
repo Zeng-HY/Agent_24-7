@@ -66,6 +66,7 @@ struct TeleplyApp: App {
         model.unsentPlaced = { KeyVoice.shared.placed($0) }
         VoiceCards.clearLeftovers()
         #if DEBUG
+        Stalls.watch()
         if LaunchOptions.usesDemo { QuickActionCoordinator.shared.hearWalks() }
         if LaunchOptions.unhurried { KeyVoice.shared.countdown = LaunchOptions.countdown }
         #endif

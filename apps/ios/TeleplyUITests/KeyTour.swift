@@ -70,7 +70,8 @@ final class KeyTour: WalkCase {
         _ = w.ready("voice.words", timeout: 20)
         let sent = w.element("voice.sent")
         guard w.wait(sent, "voice.sent", timeout: 30) else { return }
-        sent.tap()
+        // By its place: before the tester has looked at it a second time it has gone.
+        w.point(w.app.frame.midX, 84).tap()
         guard let head = w.ready("page.title", timeout: 20) else { return }
         w.settle()
         XCTAssertTrue(w.words("苏州").exists || head.label.contains("苏州"), head.label)

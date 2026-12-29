@@ -24,7 +24,6 @@ private struct MainRead: Equatable {
 
 /// The page the app opens on: a greeting, three conversations to go on with, and the box for a new one.
 struct MainPage: View {
-    @Namespace private var boxTransition
     let model: AppModel
     var inset: CGFloat = 0
     /// The list stands beside it (iPad): no button for it.
@@ -153,7 +152,7 @@ struct MainPage: View {
     private func open(_ entry: NewEntry) {
         let workspace = model.workspace
         guard !chrome.drawer, model.screen == .chats, !model.expired, model.pendingNew == nil, workspace.pane == nil else { return }
-        chrome.newBoxSource = still ? nil : boxTransition
+        chrome.newFromBox = true
         chrome.newEntry = entry
         model.startNew(app: model.app)
     }
@@ -259,8 +258,8 @@ struct MainPage: View {
             if opaque { Capsule().fill(Color(uiColor: .secondarySystemBackground)) }
             else { Color.clear.glassEffect(.regular, in: .capsule) }
         }
-        .matchedTransitionSource(id: "home.new.box", in: boxTransition)
         .mainMark($marks.box)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chrome.box = $0 }
     }
 }
 

@@ -19,7 +19,7 @@ film_start() {
     xcrun simctl io "$1" recordVideo --codec=h264 --force "$RESULTS/film.mp4" > "$RESULTS/film.log" 2>&1 &
   echo $! > "$RESULTS/film.pid"
   for _ in $(seq 40); do grep -iq 'recording started' "$RESULTS/film.log" && break; sleep 0.5; done
-  python3 -c 'import time; print("FILM begins %.3f" % time.time())' >> "$RESULTS/film.log"
+  python3 -c 'import time; print("FILM begins %.3f" % time.time())' > "$RESULTS/film.begin.txt"
 }
 film_stop() {
   [ -f "$RESULTS/film.pid" ] || return 0
@@ -32,6 +32,19 @@ film_stop() {
   done
   ls -lh "$RESULTS"/film.* || true
 }
+# What the system says about the page in the share sheet. Two minutes at most.
+share_log() {
+  case "$WHAT" in share*) ;; *) return 0 ;; esac
+  local one two n=0
+  xcrun simctl spawn "$1" log show --last 25m --style compact \
+    --predicate 'process == "TeleplyShare" AND (messageType == error OR messageType == fault)' > "$RESULTS/share-log.txt" 2>&1 &
+  one=$!
+  sudo log show --last 25m --style compact --predicate 'eventMessage CONTAINS "TeleplyShare" AND eventMessage CONTAINS "deny"' \
+    > "$RESULTS/share-sandbox.txt" 2>&1 &
+  two=$!
+  while [ "$n" -lt 120 ] && { kill -0 "$one" 2>/dev/null || sudo kill -0 "$two" 2>/dev/null; }; do sleep 1; n=$((n + 1)); done
+  sudo kill -KILL "$one" "$two" 2>/dev/null || true
+}
 # One that must not hold up everything else: it gets a minute and a half.
 soon() {
   "$@" >/dev/null 2>&1 &
@@ -40,7 +53,7 @@ soon() {
   if kill -0 "$pid" 2>/dev/null; then echo "Given up after 90 s: $*"; kill -KILL "$pid" 2>/dev/null || true; fi
   wait "$pid" 2>/dev/null || true
 }
-export -f film_start film_stop soon
+export -f film_start film_stop soon share_log
 export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
@@ -77,12 +90,12 @@ change(''' || true  # already booted is fine
 ''')
 change('    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n',
        '    film_start "$udid"\n    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n')
-change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
+change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    share_log "$udid"\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
 p.write_text(t)
 PY
-# Whenever the walk stands still: what the app is busy with, and what else the machine does.
+# Whenever the walk stands still: what the machine does. Where the app itself stands is in stalls.txt (Platform/Stalls.swift).
 watch_walk() {
-  local log=apps/ios/build/shots/walk.log n=0 old=0 size=0 quiet=0 pid=""
+  local log=apps/ios/build/shots/walk.log n=0 old=0 size=0 quiet=0
   while sleep 3; do
     [ -f "$log" ] || continue
     size=$(stat -f %z "$log" 2>/dev/null) || continue
@@ -91,15 +104,19 @@ watch_walk() {
     if [ "$quiet" -ge 9 ] && [ "$n" -lt 12 ]; then
       n=$((n + 1)); quiet=0
       { date -u; tail -n 1 "$log"; ps -Ao pid,pcpu,etime,comm -r | head -n 14; } > "$results/still-$n.txt" 2>&1 || true
-      pid=$(pgrep -x Teleply | head -n 1 || true)
-      if [ -n "$pid" ]; then sudo sample "$pid" 2 -mayDie -file "$results/still-$n-app.txt" >/dev/null 2>&1 || true; fi
     fi
   done
 }
-# The page in the share sheet may use about 120 MB on a phone: what it uses here, whenever that has changed.
+# The page in the share sheet may use about 120 MB on a phone: what it uses here, whenever that has changed. And what it notes down
+# for 诊断记录, whenever there is more of it.
 watch_share() {
-  local pid now old=""
+  local pid now old="" said="" file
   while sleep 2; do
+    for file in "$HOME"/Library/Developer/CoreSimulator/Devices/*/data/Containers/Shared/AppGroup/*/Share/notes.txt; do
+      [ -f "$file" ] || continue
+      now=$(md5 -q "$file" 2>/dev/null || true)
+      case "$said" in *"$now"*) ;; *) said="$said $now"; { echo "== $(date -u +%H:%M:%S)"; cat "$file"; echo; } >> "$results/share-notes.txt" ;; esac
+    done
     pid=$(pgrep -x TeleplyShare | head -n 1 || true)
     [ -n "$pid" ] || continue
     now=$(sudo footprint -p "$pid" 2>/dev/null | grep -m 1 -oE 'Footprint: [0-9.]+ [KMG]B' || true)
@@ -114,6 +131,7 @@ watch_share &
 sharer=$!
 walk || status=$?
 film_stop
+[ "$status" -eq 0 ] || share_log booted
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
 if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios/build/shots/walk.log 2>/dev/null; then
   echo "The tester did not come up. Once more."
@@ -126,6 +144,7 @@ film_stop
 kill "$watcher" "$sharer" 2>/dev/null || true
 sudo chown -R "$(id -un)" "$results" 2>/dev/null || true
 cp apps/ios/build/shots/*.png "$results/" 2>/dev/null || true
+cp apps/ios/build/shots/stalls*.txt "$results/" 2>/dev/null || true
 # Every step of the finger, with its time: xcbeautify leaves them out of the log above, and a crash of the compiler or the app too.
 cp apps/ios/build/shots/walk.log "$results/$WHAT.steps.log" 2>/dev/null || true
 exit "$status"

@@ -21,7 +21,9 @@ enum RecentFolders {
 struct NewChatSheet: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
-    @State private var presentedVisit: UUID?
+    /// The phone's own panel round it (GrownPanel); none in the system's sheet.
+    @Environment(PanelStand.self) private var stand: PanelStand?
+    @State private var appeared = false
     @State private var sense = PanelSense()
     @State private var choosing = false
     @State private var speaking = false
@@ -35,9 +37,13 @@ struct NewChatSheet: View {
     @State private var confirming: JSONValue?
     @State private var retainedBy = ""
     @FocusState private var typing: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var workspace: WorkspaceModel { model.workspace }
+    /// The panel has come to rest: a page or a menu can open over it.
+    private var stands: Bool { stand?.stands ?? appeared }
+    /// What it was asked for by, as soon as that can begin.
+    private var due: NewEntry? { entering.flatMap { stands || !$0.waits(inSheet: stand == nil) ? $0 : nil } }
+    private var held: Bool { attachments.busy || pick.shown }
     private var app: String { model.pendingNew?.app ?? workspace.key?.app ?? model.app }
     private var ready: Bool {
         workspace.key?.app == app && workspace.key?.chat == "@new" && workspace.ready && workspace.pane == "new"
@@ -86,27 +92,25 @@ struct NewChatSheet: View {
             .padding(.horizontal, 20)
             .padding(.top, 24)
             .padding(.bottom, 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.rows = $0 }
         }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             actions.overlay { cancelSurface }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.foot = $0 }
         }
         .accessibilityHidden(pick.shown)
         .overlay {
             if pick.shown { NewFolderCard(workspace: workspace, pick: pick, folders: folders) { typing = true } }
         }
-        // The card's list scrolls; without the card a drag upwards still makes the panel larger.
-        .presentationContentInteraction(pick.shown ? .scrolls : .automatic)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(46)
-        .presentationBackground { NewPaper() }
+        .modifier(SheetLook(sheet: stand == nil, card: pick.shown))
         // Install a presenter on this stable sheet, not the selected model's changing row.
         // Keep the entire batch with this draft, including the interval before its first upload.
         .modifier(AttachmentPresenter(model: model, session: attachments, menuAtPlus: true))
-        .interactiveDismissDisabled(attachments.busy || pick.shown)
+        .interactiveDismissDisabled(held)
+        .onChange(of: held, initial: true) { stand?.locked = held }
         .onChange(of: workspace.key) { confirming = nil; pick.drop() }
         .onChange(of: workspace.newData) { confirming = nil }
         .onChange(of: ready ? chrome.newEntry : nil, initial: true) { _, entry in
@@ -119,7 +123,7 @@ struct NewChatSheet: View {
             speaking = false
             entering = entry
         }
-        .task(id: presentedVisit == nil && entering?.waits == true ? nil : entering) { await enter() }
+        .task(id: due) { await enter() }
         // Once by itself, and only while nobody writes; the keyboard comes after the answer.
         .onChange(of: asks, initial: true) {
             guard asks else { return }
@@ -127,12 +131,10 @@ struct NewChatSheet: View {
             openFolders(.ask, returns: true)
         }
         .background {
-            NewSheetAppearance(sense: sense) {
-                if presentedVisit == nil { presentedVisit = UUID() }
-            }
+            NewSheetAppearance(sense: sense) { appeared = true }
         }
         .onDisappear {
-            presentedVisit = nil
+            appeared = false
             touched = false
             confirming = nil
             chrome.newEntry = nil
@@ -155,7 +157,7 @@ struct NewChatSheet: View {
     }
 
     private func enter() async {
-        guard let entry = entering, presentedVisit != nil || !entry.waits, !Task.isCancelled else { return }
+        guard let entry = due, !Task.isCancelled else { return }
         do {
             switch entry {
             case .write:
@@ -221,7 +223,7 @@ struct NewChatSheet: View {
 
     /// It is not among the computer's folders, and nobody was asked yet.
     private var asks: Bool {
-        guard let wish, wish.missing, wish.ask, presentedVisit != nil, entering == nil, !touched, !workspace.busy else { return false }
+        guard let wish, wish.missing, wish.ask, stands, entering == nil, !touched, !workspace.busy else { return false }
         return !pick.shown && !voice.active && !voice.pending && !speaking && !choosing && confirming == nil
             && !attachments.busy && attachments.menu == nil && workspace.picker == nil && workspace.newPlan.reviewing == nil
     }
@@ -333,6 +335,27 @@ struct NewChatSheet: View {
             workspace.reviewPlan()
         }, send: send)
             .disabled(confirming != nil)
+    }
+}
+
+/// What only the system's sheet is told.
+private struct SheetLook: ViewModifier {
+    let sheet: Bool
+    let card: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        if sheet {
+            content
+                // The card's list scrolls; without the card a drag upwards still makes the panel larger.
+                .presentationContentInteraction(card ? .scrolls : .automatic)
+                .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(46)
+                .presentationBackground { NewPaper() }
+        } else {
+            content
+        }
     }
 }
 

@@ -65,9 +65,7 @@ public struct MediaInbox: Sendable {
         guard let folder = folder(batch), source.isFileURL else { throw Failure.unreadable }
         guard (0..<Self.fileLimit).contains(index) else { throw Failure.tooMany }
         let fm = FileManager.default
-        // The attributes are the file's own, not those of what a link points to.
-        guard let info = try? fm.attributesOfItem(atPath: source.path), info[.type] as? FileAttributeType == .typeRegular,
-              let size = (info[.size] as? NSNumber)?.int64Value else { throw Failure.unreadable }
+        let size = try Self.size(source)
         guard size > 0 else { throw Failure.empty }
         guard size <= RelayClient.fileLimit else { throw Failure.tooLarge }
         let place = folder.appendingPathComponent(Self.slot(index), isDirectory: true)
@@ -75,9 +73,14 @@ public struct MediaInbox: Sendable {
         try fm.createDirectory(at: place, withIntermediateDirectories: false)
         let target = place.appendingPathComponent(Self.name(source.lastPathComponent, suggested: suggested, type: type))
         do {
-            try fm.copyItem(at: source, to: target)
-            let copied = try fm.attributesOfItem(atPath: target.path)[.size] as? NSNumber
-            guard copied?.int64Value == size else { throw Failure.unreadable }
+            do {
+                try fm.copyItem(at: source, to: target)
+            } catch {
+                // It may be read, but not with everything that hangs on it.
+                try? fm.removeItem(at: target)
+                try Self.pour(source, into: target)
+            }
+            guard try Self.size(target) == size else { throw Failure.unreadable }
         } catch {
             try? fm.removeItem(at: place)
             throw error
@@ -145,6 +148,41 @@ public struct MediaInbox: Sendable {
     }
 
     // MARK: Inside
+
+    /// Only a file has one: no folder, and no link to something elsewhere.
+    private static func size(_ file: URL) throws -> Int64 {
+        do {
+            let info = try FileManager.default.attributesOfItem(atPath: file.path)
+            guard info[.type] as? FileAttributeType == .typeRegular, let size = info[.size] as? NSNumber else { throw Failure.unreadable }
+            return size.int64Value
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            // Some apps let theirs be read, but not be asked about.
+            guard let handle = try? FileHandle(forReadingFrom: file) else { throw error }
+            defer { try? handle.close() }
+            return Int64(try handle.seekToEnd())
+        }
+    }
+
+    /// Nothing but its bytes, a little at a time: the page in the share sheet has not much memory.
+    private static func pour(_ source: URL, into target: URL) throws {
+        let from = try FileHandle(forReadingFrom: source)
+        defer { try? from.close() }
+        try Data().write(to: target)
+        let to = try FileHandle(forWritingTo: target)
+        defer { try? to.close() }
+        func more() throws -> Bool {
+            guard let part = try from.read(upToCount: 1 << 18), !part.isEmpty else { return false }
+            try to.write(contentsOf: part)
+            return true
+        }
+        #if canImport(ObjectiveC)
+        while try autoreleasepool(invoking: more) {}
+        #else
+        while try more() {}
+        #endif
+    }
 
     private static func slot(_ index: Int) -> String { index < 10 ? "0\(index)" : String(index) }
 

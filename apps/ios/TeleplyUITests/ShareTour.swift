@@ -1,8 +1,8 @@
 import XCTest
 
 /// The page in the system's share sheet (12-29): files handed over the way 语音备忘录 does it, and a conversation begun about them without
-/// leaving the other app. The app itself stands in for that one (ShareWalk). The page speaks the phone's language and has the phone's
-/// look, whatever the app was told, so nothing here is looked for by its words.
+/// leaving the other app. The app itself stands in for that one (ShareWalk): the page speaks its language and has its look. The system's own
+/// sheet speaks the phone's, so nothing here is looked for by its words.
 final class ShareTour: WalkCase {
     /// To the home screen and back: only what the app leaves behind then is known to the page.
     @MainActor private func leave(_ w: Walk) {
@@ -45,9 +45,13 @@ final class ShareTour: WalkCase {
         return true
     }
 
+    @MainActor func testRecordingsBecomeAConversation() { recordings("light") }
+    @MainActor func testDark() { recordings("dark") }
+    @MainActor func testEnglish() { recordings("en") }
+
     /// Three recordings: one is taken out again, the rest go with words, another folder and another level.
-    @MainActor func testRecordingsBecomeAConversation() {
-        let w = launch(share: 3)
+    @MainActor private func recordings(_ look: String) {
+        let w = launch(look, share: 3)
         leave(w)
         guard open(w, "share-sheet") else { return }
         _ = w.ready("new.effort", timeout: 20)

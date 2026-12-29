@@ -48,6 +48,9 @@ class WalkCase: XCTestCase {
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
+        if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
+            arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
+        }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
         if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
@@ -286,6 +289,15 @@ class WalkCase: XCTestCase {
         settle()
     }
 
+    /// The panel stands at the foot of the screen, without a keyboard.
+    func onTheGround(_ what: String) {
+        noKeyboard(what)
+        guard let foot = ready("new.send")?.frame, let head = ready("new.source.codex")?.frame else { return }
+        let below = app.frame.maxY - foot.maxY
+        if below < 14 || below > 60 { XCTFail("\(what): the panel's foot ends \(Int(below)) points over the edge of the screen") }
+        if head.minY < app.frame.height * 0.3 { XCTFail("\(what): the panel reaches up to \(Int(head.minY))") }
+    }
+
     /// The keyboard is there and the panel's foot stands on it: not under it, and not so high that it covers the lines above.
     func onTheKeyboard(_ what: String) {
         let keys = app.keyboards.firstMatch, send = element("new.send")
@@ -350,7 +362,9 @@ class WalkCase: XCTestCase {
             XCTFail("\(what) also opened a conversation")
             backToMain()
         }
-        if app.sheets.firstMatch.exists || app.alerts.firstMatch.exists { XCTFail("\(what) also opened a panel") }
+        if app.sheets.firstMatch.exists || app.alerts.firstMatch.exists || element("new.send").exists {
+            XCTFail("\(what) also opened a panel")
+        }
     }
 
     func noKeyboard(_ what: String) {

@@ -47,9 +47,9 @@ for place in (app, app / "PlugIns" / "TeleplyIslandWidget.appex"):
     if data.is_file():
         made = json.loads(data.read_text())
         need(KEYS <= set(made["actions"]), place.name + " has all ten: " + " ".join(sorted(made["actions"])))
-        for name in sorted(KEYS & set(made["actions"])):
-            one = made["actions"][name]
-            print("     ", name, json.dumps({k: v for k, v in one.items() if "ode" in k or "uthentication" in k or "Discover" in k or "ystemProtocol" in k or k == "openAppWhenRun"}, ensure_ascii=False)[:700])
+        for key in sorted(KEYS & set(made["actions"])):
+            one = made["actions"][key]
+            print("     ", key, json.dumps({k: v for k, v in one.items() if "ode" in k or "uthentication" in k or "Discover" in k or "ystemProtocol" in k or k == "openAppWhenRun"}, ensure_ascii=False)[:700])
         if place == app:
             shortcuts = made.get("autoShortcuts") or []
             need(len(shortcuts) == 8, "eight shortcuts")
@@ -59,7 +59,7 @@ for place in (app, app / "PlugIns" / "TeleplyIslandWidget.appex"):
             print("  ", file.relative_to(app), subprocess.run(["plutil", "-p", str(file)], capture_output=True, text=True).stdout[:2500])
 need(any((app / "en.lproj").glob("AppShortcuts.strings*")), "what Siri understands, in English")
 code = b"".join(f.read_bytes() for f in app.rglob("*") if f.is_file() and f.suffix in ("", ".dylib"))
-for word in (b"TeleplyFakeVoice", b"com.pocketagentdesk.teleply.key.", b"TeleplyDemoFolders", b"TeleplyUnhurried", b"TeleplyShareWalk", b"TeleplySharePictures"): need(word not in code, "no " + word.decode() + " in the release")
+for word in (b"TeleplyFakeVoice", b"com.pocketagentdesk.teleply.key.", b"TeleplyDemoFolders", b"TeleplyUnhurried", b"TeleplyShareWalk", b"TeleplySharePictures", b"TeleplyStalls"): need(word not in code, "no " + word.decode() + " in the release")
 for lang in ("zh-Hans", "en"): need((app / (lang + ".lproj")).is_dir(), lang)
 for ext, tail, point in (("TeleplyIslandWidget", "island", "com.apple.widgetkit-extension"), ("TeleplyShare", "share", "com.apple.share-services")):
     e = info(app / "PlugIns" / (ext + ".appex"))

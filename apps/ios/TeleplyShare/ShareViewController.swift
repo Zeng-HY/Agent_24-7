@@ -119,8 +119,12 @@ final class ShareViewController: UIViewController {
                 let turned = error as? ShareLanding.TurnedAway
                 reason = turned?.reason ?? error
                 called = turned?.name ?? called
-                let bridged = reason as NSError
-                note("\(source.id) \(way) \(bridged.domain) \(bridged.code)")
+                let bridged = reason as NSError, cause = bridged.userInfo[NSUnderlyingErrorKey] as? NSError
+                note("\(source.id) \(way) \(bridged.domain) \(bridged.code)" + (cause.map { " \($0.domain) \($0.code)" } ?? ""))
+                #if DEBUG
+                if let turned { note(turned.place) }
+                keepNotes()
+                #endif
                 if closed { return }
                 // It has been read, and asking in another way brings the same file.
                 switch reason {
@@ -224,6 +228,7 @@ nonisolated private struct ShareLanding: Sendable {
     /// It was there, but it does not come along; now it is known at least what it is called.
     struct TurnedAway: Error {
         let name: String
+        let place: String
         let reason: any Error
     }
 
@@ -240,7 +245,7 @@ nonisolated private struct ShareLanding: Sendable {
         do {
             return .success(try inbox.copy(file, name: suggested, type: ending, to: batch, at: id))
         } catch {
-            return .failure(TurnedAway(name: suggested ?? file.deletingPathExtension().lastPathComponent, reason: error))
+            return .failure(TurnedAway(name: suggested ?? file.deletingPathExtension().lastPathComponent, place: file.path, reason: error))
         }
     }
 

@@ -10,6 +10,8 @@ import TeleplyState
 extension EnvironmentValues {
     /// Plain colours instead of what shines through: the person asked the system for them.
     nonisolated var plainPaper: Bool { accessibilityReduceTransparency || colorSchemeContrast == .increased }
+    /// How much of the panel's foot lies under the keyboard, where the panel reaches below it. The system's sheet sees to that itself.
+    @Entry var panelKeyboard: CGFloat = 0
 }
 
 /// Behind the whole panel, the keyboard and every height it takes. The system's sheet owns the backdrop, the shadow and the corners.
@@ -149,6 +151,8 @@ struct NewFoot: View {
                     }
                 }
                 .buttonStyle(.plain)
+                // The discs keep their size, so the marks in them may not grow for ever.
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .padding(3)
                 .background {
                     if plain {

@@ -102,7 +102,7 @@ struct MediaInboxTests {
         let id = try inbox.begin()
         #expect(throws: MediaInbox.Failure.empty) { try inbox.copy(try file("a.m4a", ""), to: id, at: 0) }
         #expect(throws: MediaInbox.Failure.unreadable) { try inbox.copy(place, to: id, at: 0) }
-        #expect(throws: MediaInbox.Failure.unreadable) { try inbox.copy(place.appendingPathComponent("gone.m4a"), to: id, at: 0) }
+        #expect(throws: CocoaError.self) { try inbox.copy(place.appendingPathComponent("gone.m4a"), to: id, at: 0) }
         #expect(throws: MediaInbox.Failure.unreadable) { try inbox.copy(try file("a.m4a"), to: "../elsewhere", at: 0) }
         #expect(throws: MediaInbox.Failure.tooMany) { try inbox.copy(try file("a.m4a"), to: id, at: MediaInbox.fileLimit) }
         let long = try file("long.m4a")

@@ -153,7 +153,7 @@ struct NewTroubleCard: View {
 
     /// Back into the panel, which opens where the message has to be changed.
     private func restore(_ entry: NewEntry) {
-        chrome.newBoxSource = nil
+        chrome.newFromBox = false
         chrome.newEntry = entry
         Task { if !(await model.restoreJob(job)) { chrome.newEntry = nil } }
     }

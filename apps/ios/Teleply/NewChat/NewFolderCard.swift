@@ -173,6 +173,7 @@ struct NewFolderCard: View {
     private static let gap: CGFloat = 4
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelKeyboard) private var keyboard
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = 44
@@ -210,8 +211,10 @@ struct NewFolderCard: View {
                 .ignoresSafeArea()
                 .accessibilityLabel(Text("收起"))
                 .accessibilityIdentifier("folder.veil")
-                card(space.size.height - top - Self.edge)
+                card(space.size.height - keyboard - top - Self.edge)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    // What stands in a line moves as one: the marks used to trail behind their words.
+                    .geometryGroup()
                     .background(fill)
                     .clipShape(FolderOutline(shape: shape, line: spot.line, tall: spot.tall))
                     .offset(y: (pick.row.midY - frame.minY - spot.line - spot.tall / 2) * (1 - move))
@@ -219,6 +222,7 @@ struct NewFolderCard: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                     .allowsHitTesting(open)
                     .padding(Self.edge)
+                    .padding(.bottom, keyboard)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("folder.card")
             }

@@ -287,6 +287,7 @@ final class GoldTour: WalkCase {
         w.noKeyboard("Closing the panel")
         w.snap("main-draft")
         w.tap("main.box")
+        w.onTheKeyboard("opened again, with words in it")
         XCTAssertTrue((field.value as? String)?.contains("帮我列一份搬家清单") == true, "The draft is gone")
     }
 
@@ -605,6 +606,16 @@ final class GoldTour: WalkCase {
         w.snap("main")
         _ = w.hittable(w.element("main.box"), "the box, lying down")
         _ = w.hittable(w.element("main.effort"), "the bar, lying down")
+        w.tap("main.box")
+        w.onTheKeyboard("lying down")
+        w.snap("panel-keyboard")
+        w.closePanel()
+        w.tap("main.model")
+        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 15)
+        w.pickModel("Standard", open: true)
+        w.snap("panel")
+        w.closePanel()
+        _ = w.hittable(w.element("main.box"), "the box after the panel, lying down")
     }
 
     @MainActor func testPad() throws {

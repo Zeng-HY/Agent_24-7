@@ -299,7 +299,7 @@ struct LeftList: View {
         }
         let known = own + own.flatMap { page.directory.children[$0.id] ?? [] }
         let places = known.compactMap { $0.record?.cwd }.filter { !$0.isEmpty }
-        chrome.newBoxSource = nil
+        chrome.newFromBox = false
         chrome.newEntry = .write
         chrome.closeDrawer()
         if !behind({ model.startIn(.project(project, places: places), app: app ?? model.app) }) { chrome.newEntry = nil }

@@ -250,7 +250,6 @@ private struct WorkspaceView: View {
     let windowControlsInset: CGFloat
     /// 对话列表收起 (11-27), kept by the window (RootView); only a wide window with a conversation open applies it.
     @Binding var listCollapsed: Bool
-    @Environment(Chrome.self) private var chrome
     @Environment(\.newLook) private var newLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -273,15 +272,7 @@ private struct WorkspaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if !newShown.wrappedValue { IncomingStrip(model: model, newChat: false) }
         }
-        .sheet(isPresented: newShown, onDismiss: { chrome.newBoxSource = nil }) {
-            let panel = NewChatSheet(model: model)
-                .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
-            if let source = chrome.newBoxSource {
-                panel.navigationTransition(.zoom(sourceID: "home.new.box", in: source))
-            } else {
-                panel
-            }
-        }
+        .modifier(NewPanelHost(model: model, shown: newShown))
     }
 
     /// One page at a time: exactly the way a phone shows the list and the conversation pushed on it.
@@ -384,7 +375,7 @@ private struct WorkspaceView: View {
         })
     }
 
-    /// Up while the workspace holds the sheet open, and while a source switch inside it binds another source.
+    /// Up while the workspace holds the panel open, and while a source switch inside it binds another source.
     private var newShown: Binding<Bool> {
         Binding(get: { model.workspace.pane == "new" || model.pendingNew?.switching == true },
                 set: { shown in

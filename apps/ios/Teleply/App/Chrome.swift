@@ -5,9 +5,10 @@ import SwiftUI
 enum NewEntry {
     case write, choose, add, speak, folders, rename, camera, photos
 
-    /// Only the microphone listens while the panel is still on its way. A page over it cannot open yet, and a keyboard that comes then
-    /// is measured against the wrong edge: the foot stayed a whole keyboard too high (12-29).
-    var waits: Bool { self != .speak }
+    /// Whether the panel has to stand first. The microphone listens at once, and the keyboard comes up together with the phone's own panel.
+    /// [inSheet]: the system's sheet measures a keyboard that comes on its way against the wrong edge; its foot stayed a whole keyboard too
+    /// high (12-29). A page or a menu cannot open over a panel that is still moving.
+    func waits(inSheet: Bool) -> Bool { self != .speak && (inSheet || self != .write) }
 }
 
 /// What the window shows on top of the pages: 设置 and the sidebar. Kept apart from the app's state because only
@@ -17,8 +18,12 @@ final class Chrome {
     var settings = false
     /// Set right before the panel opens; the panel takes it once it stands.
     var newEntry: NewEntry?
-    // Keep the source through dismissal even after the panel consumes newEntry.
-    var newBoxSource: Namespace.ID?
+    /// Where the main page's input box stands in the window: the panel of a new conversation grows out of it and goes back into it.
+    @ObservationIgnored var box: CGRect?
+    /// The next panel comes out of that box, which lies there in sight and at rest.
+    @ObservationIgnored var newFromBox = false
+    /// The panel is just coming up or going away.
+    @ObservationIgnored var newMoves = false
     /// The gold bar of the main page: the haze and the glow follow it, and a finger on it does not pull the list out.
     let pull = GoldPull()
     private(set) var drawer = false
