@@ -77,6 +77,15 @@ enum LaunchOptions {
     /// taken back for twelve seconds, and what the sample's computer is doing at the start takes four times as long.
     nonisolated static var unhurried: Bool { flag("-TeleplyUnhurried") }
 
+    /// -TeleplyCountdown <seconds>: how long the words of 语音提问 stand on the capsule before they go out, for a walk that taps them.
+    static var countdown: Double {
+        let seconds = UserDefaults.standard.double(forKey: "TeleplyCountdown")
+        return seconds > 0 ? seconds : 12
+    }
+
+    /// -TeleplyPanelWay <n>: how the panel of a new conversation and its keyboard come up, for a comparison (PanelTrial).
+    static var panelWay: Int { UserDefaults.standard.integer(forKey: "TeleplyPanelWay") }
+
     /// -TeleplyStillDust: the gold bar and its dust draw one frame and rest, as with 减弱动态效果, for the simulated finger.
     nonisolated static var stillDust: Bool { flag("-TeleplyStillDust") }
 

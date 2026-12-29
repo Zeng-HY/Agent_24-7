@@ -4,9 +4,9 @@ import XCTest
 /// The window at the right of a conversation, the folders of a new one, and what happens when a folder is not there (12-29). Compared
 /// with the draft by eye; what must hold whatever it looks like is checked here.
 final class WindowTour: WalkCase {
-    /// Opens a conversation from the list, and then its window.
-    @MainActor private func window(_ key: String, _ title: String, in w: Walk) {
-        w.tapElement(w.row(key), key)
+    /// Opens a conversation from the list, and then its window. [project]: it stands there, not among the recent ones.
+    @MainActor private func window(_ key: String, _ title: String, project: String? = nil, in w: Walk) {
+        w.tapElement(project.map { w.row(key, in: $0) } ?? w.row(key), key)
         guard let head = w.ready("page.title", timeout: 15) else { return }
         there(head, title, "Another conversation opened")
         Thread.sleep(forTimeInterval: 0.6)
@@ -52,7 +52,7 @@ final class WindowTour: WalkCase {
     /// More than fit: the whole list, a search in it, and a conversation from there. The window goes away with the sheet.
     @MainActor func testAllSubtasks() {
         let w = launch(unhurried: true, family: true)
-        window("codex:list", "搬家", in: w)
+        window("codex:list", "搬家", project: "家里", in: w)
         w.snap("window-many")
         w.tap("page.children")
         guard w.ready("related.claude:keys") != nil else { return }

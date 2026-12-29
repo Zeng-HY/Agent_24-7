@@ -62,6 +62,41 @@ struct MediaInboxTests {
         #expect(inbox.next()?.files.first?.lastPathComponent == "b.m4a")
     }
 
+    @Test func whatThePageSendsIsNotOffered() throws {
+        let later = Mutex<TimeInterval>(0)
+        let inbox = try inbox { Date(timeIntervalSinceNow: later.withLock { $0 }) }
+        let id = try inbox.begin()
+        try inbox.copy(try file("a.m4a"), to: id, at: 0)
+        inbox.hold(id)
+        #expect(!inbox.sending)
+        try inbox.finish(id, words: "写个纪要")
+        #expect(inbox.sending && inbox.has(id) && inbox.next() == nil)
+        inbox.release(id)
+        #expect(!inbox.sending && inbox.next()?.id == id && inbox.next(except: [id]) == nil)
+        // Nobody says so any more: the page was ended.
+        inbox.hold(id)
+        later.withLock { $0 = MediaInbox.beatLife + 5 }
+        #expect(!inbox.sending && inbox.next()?.words == "写个纪要")
+        inbox.discard(id)
+        #expect(!inbox.has(id))
+        // It is not there any more, and saying so does not bring it back.
+        inbox.hold(id)
+        #expect(!inbox.has(id) && !inbox.sending)
+    }
+
+    @Test func aPartOfThemIsTaken() throws {
+        let inbox = try inbox()
+        let id = try inbox.begin()
+        for index in 0..<3 { try inbox.copy(try file("\(index).jpg"), to: id, at: index) }
+        try inbox.finish(id, words: "哪张好")
+        let batch = try #require(inbox.next())
+        try inbox.finish(id)
+        inbox.take(Array(batch.files.prefix(2)), from: id)
+        #expect(inbox.next()?.files.map(\.lastPathComponent) == ["2.jpg"] && inbox.next()?.words == "")
+        inbox.take([batch.files[2]], from: id)
+        #expect(inbox.next() == nil && !inbox.has(id))
+    }
+
     @Test func whatCannotGoAlongSaysWhy() throws {
         let inbox = try inbox()
         let id = try inbox.begin()

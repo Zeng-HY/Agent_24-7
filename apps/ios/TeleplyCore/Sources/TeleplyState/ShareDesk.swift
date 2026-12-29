@@ -52,11 +52,14 @@ nonisolated public struct SharedJob: Codable, Sendable, Equatable {
     public var scope: String
     public var device: String
     public var job: NewJob
+    /// The selection its files came from (MediaInbox). They are on the computer now and wait for nobody any more.
+    public var batch: String?
 
-    public init(scope: String, device: String, job: NewJob) {
+    public init(scope: String, device: String, job: NewJob, batch: String? = nil) {
         self.scope = scope
         self.device = device
         self.job = job
+        self.batch = batch
     }
 }
 
@@ -65,7 +68,10 @@ nonisolated public struct ShareFolder: Sendable {
     static let life: TimeInterval = 7 * 86_400
     private let root: URL
 
+    private let container: URL
+
     public init(container: URL) {
+        self.container = container
         root = container.appendingPathComponent("Share", isDirectory: true)
     }
 
@@ -79,8 +85,14 @@ nonisolated public struct ShareFolder: Sendable {
 
     public func keep(_ desk: ShareDesk) { write(desk, place) }
 
-    /// Signed out: nothing of it stays.
+    /// Nothing of it stays.
     public func clear() { try? FileManager.default.removeItem(at: root) }
+
+    /// Signed out: what was left for the app goes too.
+    public func forget() {
+        clear()
+        MediaInbox.clear(container: container)
+    }
 
     public func add(_ shared: SharedJob) {
         guard let slip = slip(shared.job.request) else { return }
@@ -96,6 +108,20 @@ nonisolated public struct ShareFolder: Sendable {
     public func remove(_ request: String) {
         if let slip = slip(request) { try? FileManager.default.removeItem(at: slip) }
     }
+
+    /// Nobody has taken it over yet.
+    public func has(_ request: String) -> Bool {
+        slip(request).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
+
+    /// The app looks after it from now on: neither the slip is needed any more nor the files.
+    func close(_ shared: SharedJob) {
+        if let batch = shared.batch { (try? MediaInbox(container: container))?.discard(batch) }
+        remove(shared.job.request)
+    }
+
+    /// The selections whose message has gone out.
+    public var posted: Set<String> { Set(jobs().compactMap(\.batch)) }
 
     /// Those nobody has taken over yet, the oldest first.
     public func jobs(now: Date = Date()) -> [SharedJob] {
@@ -138,7 +164,7 @@ nonisolated public struct ShareFolder: Sendable {
 
 extension AppModel {
     /// Written as the app is left. Without a computer the one of the last time stays, as long as it is the same sign-in.
-    func leaveDesk() async {
+    public func leaveDesk() async {
         guard let share = services.share, !fixture || services.shareDemo, !expired else { return }
         guard hasComputer, let device else {
             let mine = scope
@@ -165,8 +191,9 @@ extension AppModel {
     func adoptShared() {
         guard sharedWaiting, let share = services.share, foreground, hasComputer, !fixture || services.shareDemo, let device else { return }
         sharedWaiting = false
-        let place = scope
+        let place = scope, before = adopting
         adopting = Task {
+            await before?.value
             let found = await Task.detached { share.jobs() }.value.filter { $0.scope == place && $0.device == device.id }
             guard !found.isEmpty else { return }
             await jobs.loading?.value
@@ -180,8 +207,14 @@ extension AppModel {
                 rememberFresh(app: job.app, folder: job.folder, projectless: job.projectless)
                 // Only what is written down here may go there.
                 await jobs.writing?.value
-                share.remove(job.request)
+                share.close(shared)
             }
         }
+    }
+
+    /// The page in the share sheet was still at work when the app came to the front, and may have sent something since.
+    public func lookForShared() {
+        sharedWaiting = true
+        adoptShared()
     }
 }

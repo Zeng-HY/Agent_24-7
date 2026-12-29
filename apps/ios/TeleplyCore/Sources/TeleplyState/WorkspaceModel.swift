@@ -116,6 +116,9 @@ public final class WorkspaceModel {
     @ObservationIgnored var listing: (key: ChatKey, items: [JSONValue])?
     /// Uploads under way by their row's local id; removing the row stops its upload.
     @ObservationIgnored var uploadTasks: [String: Task<Void, Never>] = [:]
+    /// The last of the large ones, and the last few of the others: whoever comes next goes up behind them.
+    @ObservationIgnored var heavyLine: Task<Void, Never>?
+    @ObservationIgnored var lightLine: [Task<Void, Never>] = []
     // A selection may still be copying from Photos when its page has disappeared.
     var attachmentImports: [ChatKey: UUID] = [:]
     @ObservationIgnored var importFailures: [ChatKey: String] = [:]

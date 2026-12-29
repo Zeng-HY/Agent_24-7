@@ -1,51 +1,13 @@
 import UIKit
 import XCTest
-#if canImport(AppIntentsTesting)
-import AppIntentsTesting
-#endif
 
 /// Here the system itself runs the keys, not the walk (12-29): whether it finds them, whether they run while another app is in front, and
-/// whether 语音提问 may show its card from there. A real microphone behind another app can only be tried on a phone.
+/// whether 语音提问 may show its card from there. A real microphone behind another app can only be tried on a phone. AppIntentsTesting
+/// would do it on iOS 27, but the one in Xcode 27.1 does not load in its own simulator, and then no walk of this bundle runs there.
 final class KeyIntents: WalkCase {
     private let spoken = "查一下周六上午去苏州的高铁"
 
     @MainActor private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
-
-    /// iOS 27 runs an app's intents for a test.
-    @MainActor func testSystemRunsTheKeys() async throws {
-        #if canImport(AppIntentsTesting)
-        guard #available(iOS 27.0, *) else { throw XCTSkip("Needs iOS 27") }
-        let w = launch(voice: spoken, unhurried: true)
-        let keys = IntentDefinitions(bundleIdentifier: "com.pocketagentdesk.teleply").intents
-        func run(_ name: String) async {
-            do { _ = try await keys[name].makeIntent().run() } catch { XCTFail("The system did not run \(name): \(error)") }
-        }
-        await run("PendingChatsIntent")
-        _ = w.ready("quickTask.claude:trip", timeout: 20)
-        w.snap("intent-pending")
-        await run("NewChatIntent")
-        _ = w.ready("new.source.codex", timeout: 20)
-        w.snap("intent-new")
-        w.closePanel()
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
-        await run("VoiceAskIntent")
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertNotEqual(w.app.state, .runningForeground, "语音提问 brought the app to the front")
-        w.snap("intent-voice")
-        await run("VoiceAskIntent")
-        Thread.sleep(forTimeInterval: 1.5)
-        w.snap("intent-voice-sending")
-        Thread.sleep(forTimeInterval: 5)
-        await run("OpenTeleplyIntent")
-        XCTAssertTrue(w.app.wait(for: .runningForeground, timeout: 15), "打开遥应 did not open it")
-        w.tap("home.directory")
-        _ = w.wait(w.words("苏州"), "the conversation begun behind", timeout: 15)
-        w.snap("intent-list")
-        #else
-        throw XCTSkip("Needs Xcode 27")
-        #endif
-    }
 
     /// The Shortcuts app shows every key and runs 语音提问 while it is in front itself. Simulators from iOS 26.4 on refuse to run them.
     @MainActor func testShortcutsApp() throws {

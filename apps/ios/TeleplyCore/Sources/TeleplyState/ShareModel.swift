@@ -39,6 +39,8 @@ public final class ShareModel {
         var row: String?
         /// Why it does not go along, in a few words.
         public internal(set) var problem: String?
+        /// The same in a sentence that names it: its tile may be out of sight.
+        var reason: String?
         /// Trying again would not help: it has to be taken out.
         var stuck = false
     }
@@ -52,7 +54,9 @@ public final class ShareModel {
     public private(set) var items: [Item] = []
     public private(set) var app = ""
     /// What is wrong, in one sentence.
-    public private(set) var said: String?
+    public var said: String? { items.first { $0.reason != nil }?.reason ?? note }
+    /// What is wrong with the whole of it.
+    private var note: String?
 
     @ObservationIgnored let jobs: NewChatJobs
     @ObservationIgnored private let inbox: MediaInbox?
@@ -63,6 +67,8 @@ public final class ShareModel {
     /// How long an answer is waited for, and how long the word that the conversation stands.
     @ObservationIgnored private let patience: Duration
     @ObservationIgnored private let grace: Duration
+    /// How long the other app may bring nothing at all before that is said.
+    @ObservationIgnored private let quiet: Duration
     @ObservationIgnored private var client: RelayClient?
     @ObservationIgnored private var batch: String?
     /// Goes up with every other assistant: what still runs for the one before counts no longer.
@@ -72,6 +78,13 @@ public final class ShareModel {
     @ObservationIgnored private let reader = ShareReader()
     /// Sending or 存到遥应, from the tap to its end.
     @ObservationIgnored public private(set) var working: Task<Void, Never>?
+    /// The words as they were at that tap.
+    @ObservationIgnored private var outgoing = ""
+    /// While it sends, the app leaves the files alone (MediaInbox.hold).
+    @ObservationIgnored private var beating: Task<Void, Never>?
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    /// The message is with the computer, and the app will look after it.
+    @ObservationIgnored private var posted = false
     @ObservationIgnored private var made: NewJob?
     /// The draft the message was made of.
     @ObservationIgnored private var before: JSONValue = [:]
@@ -80,13 +93,14 @@ public final class ShareModel {
 
     /// [container]: the folder both can reach.
     public init(container: URL?, vault: any CookieVault, pacer: any Pacer = RealPacer(), patience: Duration = .seconds(25),
-                grace: Duration = .seconds(3), transport: @escaping (ShareDesk) -> any RelayTransport) {
+                grace: Duration = .seconds(3), quiet: Duration = .seconds(30), transport: @escaping (ShareDesk) -> any RelayTransport) {
         inbox = container.flatMap { try? MediaInbox(container: $0) }
         folder = container.map(ShareFolder.init)
         self.vault = vault
         self.pacer = pacer
         self.patience = patience
         self.grace = grace
+        self.quiet = quiet
         self.transport = transport
         workspace = WorkspaceModel()
         jobs = NewChatJobs(pacer: pacer)
@@ -110,7 +124,7 @@ public final class ShareModel {
         desk = next
         self.client = client
         barrier = nil
-        said = nil
+        note = nil
         let catalog = next.catalog
         AgentCatalogSnapshot.current = catalog
         workspace.catalog = catalog
@@ -160,7 +174,7 @@ public final class ShareModel {
         halt()
         if !words.isEmpty { workspace.edit("first_message", "") }
         carried = words
-        said = nil
+        note = nil
         enter(next, wish: wish)
     }
 
@@ -179,13 +193,14 @@ public final class ShareModel {
     /// folder that is returned.
     public func expect(_ names: [String]) -> (inbox: MediaInbox, batch: String)? {
         guard batch == nil, !names.isEmpty, let inbox, let id = try? inbox.begin() else {
-            said = Labels.pick("这些文件读不出来", english: "These files can’t be read.")
+            note = Labels.pick("这些文件读不出来", english: "These files can’t be read.")
             return nil
         }
+        AttachmentCopy.sweep()
         batch = id
         items = names.prefix(MediaInbox.fileLimit).enumerated().map { Item(id: $0, name: $1) }
         if names.count > MediaInbox.fileLimit {
-            said = Labels.pick("一次最多 20 个，后面的没有带上", english: "Up to 20 files at a time. The rest were left out.")
+            note = Labels.pick("一次最多 20 个，后面的没有带上", english: "Up to 20 files at a time. The rest were left out.")
         }
         return (inbox, id)
     }
@@ -201,13 +216,22 @@ public final class ShareModel {
         lift(id)
     }
 
-    public func lost(_ id: Int, _ error: any Error) {
+    /// [called]: what it turned out to be called; 语音备忘录 does not say before.
+    public func lost(_ id: Int, _ error: any Error, called: String? = nil) {
         guard let at = items.firstIndex(where: { $0.id == id }) else { return }
+        if let called, !called.isEmpty { items[at].name = called }
+        let name = items[at].name
         items[at].stuck = true
         switch error {
-        case MediaInbox.Failure.tooLarge: items[at].problem = Labels.pick("超过 64 MB，传不了", english: "Over 64 MB")
-        case MediaInbox.Failure.empty: items[at].problem = Labels.pick("是空的", english: "Empty")
-        default: items[at].problem = Labels.pick("读不出来", english: "Can’t be read")
+        case MediaInbox.Failure.tooLarge:
+            items[at].problem = Labels.pick("超过 64 MB", english: "Over 64 MB")
+            items[at].reason = Labels.pick("「\(name)」超过 64 MB，带不上", english: "“\(name)” is over 64 MB and can’t come along.")
+        case MediaInbox.Failure.empty:
+            items[at].problem = Labels.pick("是空的", english: "Empty")
+            items[at].reason = Labels.pick("「\(name)」是空的，带不上", english: "“\(name)” is empty and can’t come along.")
+        default:
+            items[at].problem = Labels.pick("读不出来", english: "Can’t be read")
+            items[at].reason = Labels.pick("「\(name)」读不出来，带不上", english: "“\(name)” can’t be read and can’t come along.")
         }
     }
 
@@ -217,7 +241,7 @@ public final class ShareModel {
         if let row = items[at].row { workspace.removeUpload(row) }
         items.remove(at: at)
         if let batch { inbox?.remove(at: id, from: batch) }
-        if !items.contains(where: { $0.problem != nil }) { said = nil }
+        note = nil
     }
 
     public func state(_ item: Item) -> ItemState {
@@ -239,6 +263,7 @@ public final class ShareModel {
         guard barrier == nil, stage == .open || stage == .sending, lifts[id] == nil, let client, let key = workspace.key, workspace.ready,
               let at = items.firstIndex(where: { $0.id == id }), let file = items[at].file, items[at].row == nil, !items[at].stuck else { return }
         items[at].problem = nil
+        items[at].reason = nil
         let turn = turn
         lifts[id] = Task {
             defer { if self.turn == turn { lifts[id] = nil } }
@@ -287,8 +312,8 @@ public final class ShareModel {
         guard let at = current(id, turn) else { return }
         workspace.error = nil
         items[at].problem = words
+        items[at].reason = reason.isEmpty ? nil : reason
         items[at].stuck = stuck
-        said = reason.isEmpty ? nil : reason
     }
 
     /// Nothing goes up any more, and what did counts no longer. The files stay.
@@ -299,7 +324,10 @@ public final class ShareModel {
         for at in items.indices {
             if let row = items[at].row { workspace.removeUpload(row) }
             items[at].row = nil
-            if !items[at].stuck { items[at].problem = nil }
+            if !items[at].stuck {
+                items[at].problem = nil
+                items[at].reason = nil
+            }
         }
     }
 
@@ -329,11 +357,16 @@ public final class ShareModel {
     public func send() {
         guard canSend, workspace.wish == nil else { return }
         stage = .sending
-        said = nil
+        note = nil
+        outgoing = words
         working = Task {
+            defer { calm() }
             guard await gather() else { return }
             // From here on nothing is lost, whatever becomes of this page.
-            if let batch, !items.isEmpty { try? inbox?.finish(batch, words: words) }
+            if let batch, !items.isEmpty {
+                beat(batch)
+                try? inbox?.finish(batch, words: outgoing)
+            }
             for item in items { lift(item.id) }
             while let lift = lifts.values.first { await lift.value }
             guard stage == .sending, !Task.isCancelled else { return }
@@ -345,10 +378,38 @@ public final class ShareModel {
         }
     }
 
-    /// Waits for what the other app still brings.
+    /// As long as this page works the app offers nobody what goes out from here.
+    private func beat(_ batch: String) {
+        inbox?.hold(batch)
+        beating = Task {
+            while true {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                inbox?.hold(batch)
+            }
+        }
+    }
+
+    private func calm() {
+        beating?.cancel()
+        beating = nil
+        if let batch { inbox?.release(batch) }
+    }
+
+    /// Waits for what the other app still brings, as long as it brings something.
     private func gather() async -> Bool {
-        while items.contains(where: { $0.file == nil && $0.problem == nil }) {
-            do { try await Task.sleep(for: .milliseconds(60)) } catch { return false }
+        let pause = Duration.milliseconds(60)
+        var missing = items.count + 1, still = Duration.zero
+        while let late = items.first(where: { $0.file == nil && $0.problem == nil }) {
+            let left = items.filter { $0.file == nil && $0.problem == nil }.count
+            still = left < missing ? .zero : still + pause
+            missing = left
+            guard still < quiet else {
+                note = Labels.pick("「\(late.name)」还没拿到，再等等，或者先拿掉它", english: "“\(late.name)” hasn’t arrived. Wait a little, or take it out.")
+                stage = .open
+                return false
+            }
+            do { try await Task.sleep(for: pause) } catch { return false }
         }
         guard !Task.isCancelled else { return false }
         guard !items.contains(where: \.stuck) || stage != .sending else {
@@ -359,6 +420,12 @@ public final class ShareModel {
     }
 
     private func hand() async {
+        if let batch, !items.isEmpty, inbox?.has(batch) != true {
+            // The app was opened meanwhile, and there they went into a message already.
+            stage = .kept
+            return
+        }
+        order()
         made = nil
         before = workspace.saved
         workspace.create()
@@ -366,15 +433,31 @@ public final class ShareModel {
         guard !Task.isCancelled else { return }
         guard let desk, let job = made else {
             guard signedIn() else { return }
-            said = workspace.error ?? Labels.pick("没发出去", english: "Not sent")
+            note = workspace.error ?? Labels.pick("没发出去", english: "Not sent")
             workspace.error = nil
             stage = .open
             return
         }
-        folder?.add(SharedJob(scope: desk.scope, device: desk.device, job: job))
+        posted = true
+        folder?.add(slip(job, desk))
         jobs.onScreen = job.preview
         jobs.submit(job)
         await follow(job.request)
+    }
+
+    private func slip(_ job: NewJob, _ desk: ShareDesk) -> SharedJob {
+        SharedJob(scope: desk.scope, device: desk.device, job: job, batch: items.isEmpty ? nil : batch)
+    }
+
+    /// The message names the files as the tiles stand here, whichever of them was up first.
+    private func order() {
+        guard let key = workspace.key else { return }
+        let uploads = workspace.saved["uploads"].array
+        let sorted = items.compactMap { item in uploads.first { $0["local"].string() == item.row } }
+        guard sorted.count == uploads.count, sorted != uploads else { return }
+        var draft = workspace.saved.object
+        draft["uploads"] = .array(sorted)
+        workspace.keep(key, .object(draft))
     }
 
     /// The draft went into [job]. The page goes on showing it, and has it again should the computer say no.
@@ -386,52 +469,65 @@ public final class ShareModel {
         made = job
     }
 
+    /// Until it is known what became of it. Only the time this page is at work counts: the system may hold it up for minutes.
     private func follow(_ request: String) async {
-        let start = ContinuousClock.now
-        var answered: ContinuousClock.Instant?
-        var again = false
+        let pause = Duration.milliseconds(80)
+        var waited = Duration.zero, answered: Duration?, again = false
         while true {
             guard let job = jobs.current(request), !Task.isCancelled else { return }
             if !jobs.sending.contains(request) {
                 switch job.state {
-                case "accepted": return gone(.sent, job)
+                case "accepted": return gone(job)
                 case "failed": return refused(job)
                 case "unconfirmed":
                     // Turned away at the door: it never came to the computer.
                     guard signedIn() else {
+                        posted = false
                         folder?.remove(request)
                         return jobs.drop(job)
                     }
                     // It has the message and only cannot say what became of a setting: the app shows that.
-                    if job.pending["needs_settings_check"].bool() { return gone(.sent, job) }
+                    if job.pending["needs_settings_check"].bool() { return gone(job) }
                     // The computer says itself that nothing came, and the number stays the same.
                     if job.pending["can_submit"].bool(), !again {
                         again = true
                         jobs.retry(job)
                     }
                 default:
-                    if answered == nil { answered = .now }
+                    if answered == nil { answered = waited }
                 }
             }
-            if let answered, .now - answered > grace { return gone(.sent, job) }
-            if .now - start > patience { return gone(answered == nil ? .unsure : .sent, job) }
-            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            if let answered, waited - answered > grace { return gone(job) }
+            if stage == .sending, waited > patience {
+                if answered != nil { return gone(job) }
+                // The page may go now. As long as it stays it goes on looking.
+                if let desk { folder?.update(slip(job, desk)) }
+                stage = .unsure
+            }
+            do { try await Task.sleep(for: pause) } catch { return }
+            waited += pause
         }
     }
 
-    private func gone(_ stage: Stage, _ job: NewJob) {
-        if let desk { folder?.update(SharedJob(scope: desk.scope, device: desk.device, job: job)) }
+    private func gone(_ job: NewJob) {
+        if let desk { folder?.update(slip(job, desk)) }
         if let batch { inbox?.discard(batch) }
         for row in workspace.saved["uploads"].array { workspace.dropPreview(row["preview"].string()) }
-        self.stage = stage
+        stage = .sent
     }
 
     /// The computer would not take it: everything stands here again. Its number may have been used up, and with it what went up.
     private func refused(_ job: NewJob) {
+        guard folder?.has(job.request) != false else {
+            // The app was opened meanwhile and shows it there.
+            stage = .unsure
+            return
+        }
+        posted = false
         folder?.remove(job.request)
         jobs.drop(job)
         guard signedIn() else { return }
-        said = job.trouble(plain: workspace.newOptions.offersDefault, catalog: catalog)?.title ?? Labels.pick("没发出去", english: "Not sent")
+        note = job.trouble(plain: workspace.newOptions.offersDefault, catalog: catalog)?.title ?? Labels.pick("没发出去", english: "Not sent")
         stage = .open
         guard !job.refused, let key = workspace.key else { return }
         halt()
@@ -445,27 +541,39 @@ public final class ShareModel {
     public func keep() {
         guard stage == .open, !items.isEmpty, let batch, let inbox else { return }
         stage = .keeping
-        said = nil
-        let words = words
+        note = nil
+        outgoing = words
         halt()
         working = Task {
+            // Not kept after all: the page goes on where it was.
+            defer { if stage == .open { for item in items { lift(item.id) } } }
             guard await gather() else { return }
             do {
-                try inbox.finish(batch, words: words)
+                try inbox.finish(batch, words: outgoing)
                 stage = .kept
             } catch {
-                said = Labels.pick("这些文件读不出来", english: "These files can’t be read.")
+                note = Labels.pick("这些文件读不出来", english: "These files can’t be read.")
                 stage = .open
             }
         }
     }
 
-    /// ✕, or the other app went away with the page. What the computer has already stays there, and the app looks after it.
+    /// The page goes: with ✕, by itself, or with the other app. What was on its way out waits in the app then, words and all; what the
+    /// computer has already the app looks after.
     public func cancel() {
+        let last = stage
         working?.cancel()
+        looking?.cancel()
         halt()
         jobs.setForeground(false)
-        if stage != .kept, let batch { inbox?.discard(batch) }
+        guard let batch, let inbox else { return }
+        calm()
+        switch last {
+        case .kept: break
+        case .sending where !posted, .keeping:
+            do { try inbox.finish(batch, words: outgoing) } catch { inbox.discard(batch) }
+        case .open, .sending, .sent, .unsure: inbox.discard(batch)
+        }
     }
 
     /// Back in front after a while elsewhere: connections and what they carried may be gone.
@@ -475,9 +583,22 @@ public final class ShareModel {
         }
         jobs.setForeground(false)
         jobs.setForeground(true)
-        if barrier != nil { return begin() }
+        if barrier != nil { return look() }
         guard stage == .open else { return }
         if workspace.newNote != nil { workspace.panel("new") }
         for item in items where item.problem != nil { lift(item.id) }
+    }
+
+    /// The app writes what this page needs while it leaves the screen, and that may take a moment longer than the way back here.
+    private func look() {
+        begin()
+        looking?.cancel()
+        looking = Task {
+            for _ in 0..<12 where barrier != nil {
+                do { try await pacer.wait(.milliseconds(500)) } catch { return }
+                guard !Task.isCancelled else { return }
+                begin()
+            }
+        }
     }
 }

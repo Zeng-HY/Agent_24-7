@@ -33,6 +33,7 @@ struct NewChatSheet: View {
     @State private var touched = false
     @State private var confirming: JSONValue?
     @State private var retainedBy = ""
+    @State private var height = PresentationDetent.height(510)
     @FocusState private var typing: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -98,7 +99,7 @@ struct NewChatSheet: View {
         }
         // The card's list scrolls; without the card a drag upwards still makes the panel larger.
         .presentationContentInteraction(pick.shown ? .scrolls : .automatic)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large], selection: $height)
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(46)
         .presentationBackground { NewPaper() }
@@ -117,8 +118,9 @@ struct NewChatSheet: View {
             choosing = false
             speaking = false
             entering = entry
+            if entry == .write, LaunchOptions.panelWay == 2 || LaunchOptions.panelWay == 4 { height = .large }
         }
-        .task(id: presentedVisit == nil && entering?.waits == true ? nil : entering) { await enter() }
+        .task(id: presentedVisit == nil && (entering?.waits == true || LaunchOptions.panelWay == 1) ? nil : entering) { await enter() }
         // Once by itself, and only while nobody writes; the keyboard comes after the answer.
         .onChange(of: asks, initial: true) {
             guard asks else { return }

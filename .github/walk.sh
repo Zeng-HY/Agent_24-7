@@ -7,6 +7,33 @@ mkdir -p "$results"
 defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
 # The phone of the walk before this one, when a failed test left it running, would take half of the machine's memory.
 xcrun simctl shutdown all 2>/dev/null || true
+if [ -f "$RUNNER_TEMP/products/products.tar" ]; then
+  mkdir -p apps/ios/build/dd/Build
+  tar -xf "$RUNNER_TEMP/products/products.tar" -C apps/ios/build/dd/Build
+fi
+# A film of the walk (FILM=1): begun when the phone stands ready, ended before it is shut down.
+film_start() {
+  [ "${FILM:-0}" = 1 ] || return 0
+  # Bash starts background commands with SIGINT ignored. Restore it before exec.
+  python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("xcrun", sys.argv[1:])' \
+    xcrun simctl io "$1" recordVideo --codec=h264 --force "$RESULTS/film.mp4" > "$RESULTS/film.log" 2>&1 &
+  echo $! > "$RESULTS/film.pid"
+  for _ in $(seq 40); do grep -iq 'recording started' "$RESULTS/film.log" && break; sleep 0.5; done
+  python3 -c 'import time; print("FILM begins %.3f" % time.time())' >> "$RESULTS/film.log"
+}
+film_stop() {
+  [ -f "$RESULTS/film.pid" ] || return 0
+  local pid state; pid=$(cat "$RESULTS/film.pid"); rm -f "$RESULTS/film.pid"
+  kill -INT "$pid" 2>/dev/null || true
+  for _ in $(seq 60); do
+    state=$(ps -o stat= -p "$pid" 2>/dev/null || true)
+    case "$state" in ""|Z*) break ;; esac
+    sleep 0.5
+  done
+  ls -lh "$RESULTS"/film.* || true
+}
+export -f film_start film_stop
+export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); t = p.read_text()
@@ -21,6 +48,8 @@ if sys.argv[2] == "1":
 if sys.argv[3] == "1":
     old = "xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug "
     change(old, old.replace("Debug", "Release") + "'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' ")
+# Built already, once for all walks on such a machine.
+change("\nxcodebuild build-for-testing -project", "\nls build/dd/Build/Products/*.xctestrun 2>/dev/null || xcodebuild build-for-testing -project")
 # The phone's own language, look and type size. Its language counts only after it was started once more.
 change(''' || true  # already booted is fine
     xcrun simctl bootstatus "$udid" -b
@@ -35,11 +64,33 @@ change(''' || true  # already booted is fine
     case " ${SYSTEM:-} " in *" dark "*) xcrun simctl ui "$udid" appearance dark ;; esac
     case " ${SYSTEM:-} " in *" large "*) xcrun simctl ui "$udid" content_size accessibility-large ;; esac
 ''')
+change('    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n',
+       '    film_start "$udid"\n    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n')
+change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
 p.write_text(t)
 PY
+# Whenever the walk stands still: what the app is busy with, and what else the machine does.
+watch_walk() {
+  local log=apps/ios/build/shots/walk.log n=0 old=0 size=0 quiet=0 pid=""
+  while sleep 3; do
+    [ -f "$log" ] || continue
+    size=$(stat -f %z "$log" 2>/dev/null) || continue
+    if [ "$size" != "$old" ]; then old=$size; quiet=0; continue; fi
+    quiet=$((quiet + 3))
+    if [ "$quiet" -ge 9 ] && [ "$n" -lt 12 ]; then
+      n=$((n + 1)); quiet=0
+      { date -u; tail -n 1 "$log"; ps -Ao pid,pcpu,etime,comm -r | head -n 14; } > "$results/still-$n.txt" 2>&1 || true
+      pid=$(pgrep -x Teleply | head -n 1 || true)
+      if [ -n "$pid" ]; then sudo sample "$pid" 2 -mayDie -file "$results/still-$n-app.txt" >/dev/null 2>&1 || true; fi
+    fi
+  done
+}
 walk() { CHECKED_ELSEWHERE=1 bash apps/ios/scripts/ci-check.sh shots 2>&1 | tee "$results/$WHAT.log"; }
 status=0
+watch_walk &
+watcher=$!
 walk || status=$?
+film_stop
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
 if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios/build/shots/walk.log 2>/dev/null; then
   echo "The tester did not come up. Once more."
@@ -48,6 +99,9 @@ if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios
   status=0
   walk || status=$?
 fi
+film_stop
+kill "$watcher" 2>/dev/null || true
+sudo chown -R "$(id -un)" "$results" 2>/dev/null || true
 cp apps/ios/build/shots/*.png "$results/" 2>/dev/null || true
 # Every step of the finger, with its time: xcbeautify leaves them out of the log above, and a crash of the compiler or the app too.
 cp apps/ios/build/shots/walk.log "$results/$WHAT.steps.log" 2>/dev/null || true

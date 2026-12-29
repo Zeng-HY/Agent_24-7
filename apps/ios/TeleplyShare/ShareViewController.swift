@@ -62,8 +62,9 @@ final class ShareViewController: UIViewController {
         let kinds = offered.map { ($0, Self.kind($0)) }
         // What they are, not what they are called.
         note("\(offered.count): " + kinds.map { ($1?.identifier ?? "-") + ($0.suggestedName == nil ? "" : "+") }.joined(separator: " "))
-        let sources = kinds.compactMap { provider, type in type.map { (provider, $0) } }.enumerated().map { id, pair in
-            Source(id: id, provider: pair.0, type: pair.1, name: Self.name(pair.0, pair.1))
+        let wanted = kinds.compactMap { provider, type in type.map { (provider, $0) } }
+        let sources = wanted.enumerated().map { id, pair in
+            Source(id: id, provider: pair.0, type: pair.1, name: Self.name(pair.0, pair.1, wanted.count > 1 ? id + 1 : nil))
         }
         guard let (inbox, batch) = share.expect(sources.map(\.name)) else { return }
         waiting = Array(sources.prefix(share.items.count))
@@ -84,23 +85,27 @@ final class ShareViewController: UIViewController {
                 && (!$0.conforms(to: .plainText) || provider.suggestedName != nil)
         }
         if types.contains(.livePhoto), let still = files.first(where: { $0 != .livePhoto && $0.conforms(to: .image) }) { return still }
-        return files.first { $0.conforms(to: .audiovisualContent) } ?? files.first { $0.preferredFilenameExtension != nil } ?? files.first
+        // A recording in layers comes in a format of Apple's own too, which little else can open.
+        return files.first { $0.preferredFilenameExtension == "m4a" } ?? files.first { $0.conforms(to: .audiovisualContent) }
+            ?? files.first { $0.preferredFilenameExtension != nil } ?? files.first
             ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? .fileURL : nil)
     }
 
-    /// What it is called until it is here. 语音备忘录 does not say before.
-    private static func name(_ provider: NSItemProvider, _ type: UTType) -> String {
+    /// What it is called until it is here: 语音备忘录 does not say before. [number]: which of several it is.
+    private static func name(_ provider: NSItemProvider, _ type: UTType, _ number: Int?) -> String {
         if let name = provider.suggestedName, !name.isEmpty { return name }
-        if type.conforms(to: .audio) { return Labels.pick("录音", english: "Recording") }
-        if type.conforms(to: .audiovisualContent) { return Labels.pick("视频", english: "Video") }
-        if type.conforms(to: .image) { return Labels.pick("图片", english: "Image") }
-        return Labels.pick("文件", english: "File")
+        let kind: String
+        if type.conforms(to: .audio) { kind = Labels.pick("录音", english: "Recording") }
+        else if type.conforms(to: .audiovisualContent) { kind = Labels.pick("视频", english: "Video") }
+        else if type.conforms(to: .image) { kind = Labels.pick("图片", english: "Image") }
+        else { kind = Labels.pick("文件", english: "File") }
+        return number.map { kind + " " + String($0) } ?? kind
     }
 
     private func load(_ source: Source, _ inbox: MediaInbox, _ batch: String) async {
         let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName, name: source.name,
                                    ending: source.type == .fileURL ? nil : source.type.preferredFilenameExtension)
-        var reason: any Error = MediaInbox.Failure.unreadable
+        var reason: any Error = MediaInbox.Failure.unreadable, called: String?
         ways: for way in ShareLanding.Way.allCases {
             do {
                 let file = try await fetch(source, way, landing)
@@ -111,18 +116,20 @@ final class ShareViewController: UIViewController {
                 return share.arrived(source.id, file)
             } catch {
                 loads[source.id] = nil
-                reason = error
-                let bridged = error as NSError
+                let turned = error as? ShareLanding.TurnedAway
+                reason = turned?.reason ?? error
+                called = turned?.name ?? called
+                let bridged = reason as NSError
                 note("\(source.id) \(way) \(bridged.domain) \(bridged.code)")
                 if closed { return }
                 // It has been read, and asking in another way brings the same file.
-                switch error {
+                switch reason {
                 case MediaInbox.Failure.tooLarge, MediaInbox.Failure.empty: break ways
                 default: continue
                 }
             }
         }
-        share.lost(source.id, reason)
+        share.lost(source.id, reason, called: called)
         keepNotes()
     }
 
@@ -171,8 +178,7 @@ final class ShareViewController: UIViewController {
 
     private func close() {
         guard !closed else { return }
-        let finished = finish()
-        if finished {
+        if finish() {
             extensionContext?.completeRequest(returningItems: nil)
         } else {
             extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
@@ -182,7 +188,7 @@ final class ShareViewController: UIViewController {
     /// Pulled down: the system ends the request itself.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if !closed { _ = finish() }
+        if !closed { finish() }
     }
 
     override func didReceiveMemoryWarning() {
@@ -192,19 +198,15 @@ final class ShareViewController: UIViewController {
     }
 
     /// True: what was shared is on the computer or in the app.
-    private func finish() -> Bool {
+    @discardableResult private func finish() -> Bool {
         closed = true
         waiting = []
         for load in loads.values { load.cancel() }
-        let finished: Bool
-        switch share.stage {
-        case .sent, .unsure, .kept: finished = true
-        case .open, .sending, .keeping: finished = false
-        }
-        if !finished { share.cancel() }
-        note("closed \(share.stage)")
+        let last = share.stage
+        share.cancel()
+        note("closed \(last)")
         keepNotes()
-        return finished
+        return last != .open
     }
 
     // MARK: 诊断记录
@@ -219,6 +221,12 @@ nonisolated private struct ShareLanding: Sendable {
     /// The ways to a file, tried one after the other: a copy made for us, the file where it lies, and whatever else the other app gives.
     enum Way: CaseIterable, Sendable { case copy, place, item }
 
+    /// It was there, but it does not come along; now it is known at least what it is called.
+    struct TurnedAway: Error {
+        let name: String
+        let reason: any Error
+    }
+
     let inbox: MediaInbox
     let batch: String
     let id: Int
@@ -232,7 +240,7 @@ nonisolated private struct ShareLanding: Sendable {
         do {
             return .success(try inbox.copy(file, name: suggested, type: ending, to: batch, at: id))
         } catch {
-            return .failure(error)
+            return .failure(TurnedAway(name: suggested ?? file.deletingPathExtension().lastPathComponent, reason: error))
         }
     }
 

@@ -93,6 +93,31 @@ struct QuickTaskTests {
         #expect(!model.resumeLast() && model.screen == .chats)
     }
 
+    /// The sample does as a real computer does, and saves nothing.
+    @Test func theSampleKnowsItsLastConversationToo() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let model = AppModel(services: AppServices(store: LocalStore(folder: temporaryFolder()), vault: MemoryCookieVault(),
+                                                  transport: DemoTransport(), demo: { DemoTransport() }, pacer: IdlePacer(),
+                                                  newScope: { "sample" }),
+                             groupingDefaults: defaults)
+        model.openDemo()
+        model.login(name: "x", password: "y")
+        await model.settle()
+        model.select(try #require(model.account?.devices.first))
+        await model.settle()
+        #expect(!model.resumeLast())
+        let row = try #require(model.chats.first { $0.parent.isEmpty && $0.kind.isEmpty && !$0.group && $0.readable != false })
+        model.open(row)
+        await model.settle()
+        #expect(model.screen == .reading)
+        model.back()
+        await model.settle()
+        #expect(model.resumeLast())
+        await model.settle()
+        #expect(model.screen == .reading && model.chat?.id == row.id)
+        #expect(!defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("teleply.lastMain") })
+    }
+
     @Test func onlyAnExplicitSuccessfulMainReadReplacesTheBookmark() async throws {
         let model = await phone(CutMessageTransport())
         var main = Chat(id: "read", title: "Main")

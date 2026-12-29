@@ -28,9 +28,10 @@ class WalkCase: XCTestCase {
     /// [folders]: one project of the sample has lost its folder, and another folder goes away when a message comes for it.
     /// [living]: the dust of the gold bar moves. It rests otherwise, so that the finger need not wait and pictures can be compared.
     /// [share]: so many files are at hand for the system's share sheet; [pictures]: photos instead of recordings.
+    /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false) -> Walk {
+                           share: Int = 0, pictures: Bool = false, countdown: Int = 0, way: Int = 0) -> Walk {
         continueAfterFailure = !failFast
         let app = XCUIApplication()
         let english = variant == "en"
@@ -46,6 +47,8 @@ class WalkCase: XCTestCase {
         if !living { arguments.append("-TeleplyStillDust") }
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
+        if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
+        if way > 0 { arguments += ["-TeleplyPanelWay", String(way)] }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
         if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
@@ -85,6 +88,7 @@ class WalkCase: XCTestCase {
     let test: XCTestCase
     let app: XCUIApplication
     let variant: String
+    private var described = false
 
     init(_ test: XCTestCase, _ app: XCUIApplication, _ variant: String) {
         self.test = test
@@ -134,9 +138,22 @@ class WalkCase: XCTestCase {
         return true
     }
 
+    /// The tester sometimes calls covered what a finger reaches at once. Then it goes by its place, and the log says so: what really
+    /// lies under something else shows in the next step.
     func tapElement(_ target: XCUIElement, _ name: String) {
-        guard hittable(target, name) else { return }
-        target.tap()
+        guard wait(target, name) else { return }
+        if target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 12) {
+            target.tap()
+        } else {
+            let frame = target.frame, middle = CGPoint(x: frame.midX, y: frame.midY)
+            print("BY ITS PLACE: \(name) \(frame)")
+            if !described {
+                described = true
+                print(app.debugDescription.prefix(40_000))
+            }
+            guard !frame.isEmpty, app.frame.contains(middle) else { return XCTFail("Cannot tap \(name)") }
+            point(middle.x, middle.y).tap()
+        }
         settle()
     }
 
@@ -144,8 +161,7 @@ class WalkCase: XCTestCase {
     func tapLabel(_ label: String) { tapElement(app.buttons[label].firstMatch, label) }
 
     func type(_ text: String, in box: XCUIElement) {
-        guard hittable(box, "text field") else { return }
-        box.tap()
+        tapElement(box, "text field")
         let tip = app.buttons["Continue"].firstMatch
         if tip.exists && tip.isHittable { tip.tap() }
         box.typeText(text)
@@ -176,6 +192,38 @@ class WalkCase: XCTestCase {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName(("com.pocketagentdesk.teleply.key." + action) as CFString), nil, nil, true)
         settle()
+    }
+
+    /// The simulator's own slow animations, ten times as slow. The clocks of the app go on as ever.
+    func slow(_ on: Bool) {
+        typealias Register = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<Int32>) -> UInt32
+        typealias SetState = @convention(c) (Int32, UInt64) -> UInt32
+        typealias Post = @convention(c) (UnsafePointer<CChar>) -> UInt32
+        let here = UnsafeMutableRawPointer(bitPattern: -2), name = "com.apple.UIKit.SimulatorSlowMotionAnimationState"
+        guard let register = dlsym(here, "notify_register_check"), let state = dlsym(here, "notify_set_state"),
+              let post = dlsym(here, "notify_post") else { return XCTFail("No notifications") }
+        var token: Int32 = 0
+        guard unsafeBitCast(register, to: Register.self)(name, &token) == 0 else { return XCTFail("No slow animations") }
+        _ = unsafeBitCast(state, to: SetState.self)(token, on ? 1 : 0)
+        _ = unsafeBitCast(post, to: Post.self)(name)
+        Thread.sleep(forTimeInterval: 0.5)
+        if let drag = dlsym(here, "UIAnimationDragCoefficient") {
+            print("Animations take \(unsafeBitCast(drag, to: (@convention(c) () -> Float).self)()) times as long")
+        }
+    }
+
+    /// One movement of the film: its name and its time stand in the log, and it has [seconds] to come to rest.
+    func film(_ name: String, _ seconds: TimeInterval = 7, _ action: () -> Void) {
+        print(String(format: "FILM %.3f %@", Date().timeIntervalSince1970, name))
+        action()
+        Thread.sleep(forTimeInterval: seconds)
+        print(String(format: "FILM %.3f -", Date().timeIntervalSince1970))
+    }
+
+    /// A finger on [id], by its place and at once.
+    func touch(_ id: String) {
+        guard let frame = ready(id)?.frame else { return }
+        point(frame.midX, frame.midY).tap()
     }
 
     // MARK: The gold bar
@@ -261,6 +309,24 @@ class WalkCase: XCTestCase {
             tap(element("page.directory").exists ? "page.directory" : "home.directory")
         }
         let row = element("directory.recent." + key)
+        _ = hittable(row, key)
+        return row
+    }
+
+    /// The row of [key] under its [project] in the list on the left, for one that is not among the recent ones.
+    func row(_ key: String, in project: String) -> XCUIElement {
+        if !element("directory.recent").exists || !element("directory.recent").isHittable {
+            tap(element("page.directory").exists ? "page.directory" : "home.directory")
+        }
+        let row = element("directory.chat." + key), folder = app.buttons[project].firstMatch
+        func reach(_ target: XCUIElement) {
+            for _ in 0..<4 where !(target.exists && target.isHittable) { drag(from: at(0.4, 0.7), dy: -220) }
+        }
+        if !row.exists {
+            reach(folder)
+            tapElement(folder, project)
+        }
+        reach(row)
         _ = hittable(row, key)
         return row
     }

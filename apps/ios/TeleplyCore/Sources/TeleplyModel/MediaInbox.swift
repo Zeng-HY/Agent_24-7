@@ -10,6 +10,11 @@ public struct MediaInbox: Sendable {
     static let brokenLife: TimeInterval = 86_400
     /// Its presence says that the selection is complete; it holds the words.
     private static let mark = "words.txt"
+    /// Its date says when the page that sends the selection was last at work.
+    private static let beat = "sending"
+    /// A page that was not heard of for this long has gone.
+    static let beatLife: TimeInterval = 45
+    private static let place = "MediaInbox"
 
     public struct Batch: Sendable, Equatable {
         public let id: String
@@ -28,7 +33,7 @@ public struct MediaInbox: Sendable {
 
     public init(container: URL, now: @escaping @Sendable () -> Date = { Date() }) throws {
         self.now = now
-        var folder = container.appendingPathComponent("MediaInbox", isDirectory: true)
+        var folder = container.appendingPathComponent(Self.place, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         #if canImport(Darwin)
         var flags = URLResourceValues()
@@ -36,6 +41,11 @@ public struct MediaInbox: Sendable {
         try? folder.setResourceValues(flags)
         #endif
         root = folder
+    }
+
+    /// Signed out: nothing waits for the next one who signs in.
+    public static func clear(container: URL) {
+        try? FileManager.default.removeItem(at: container.appendingPathComponent(place, isDirectory: true))
     }
 
     // MARK: Coming in
@@ -86,12 +96,30 @@ public struct MediaInbox: Sendable {
         try Data(words.utf8).write(to: folder.appendingPathComponent(Self.mark), options: .atomic)
     }
 
+    /// The page sends this selection now, and the app leaves it alone. Said again every few seconds: should the page be ended, the app
+    /// has it after all.
+    public func hold(_ batch: String) {
+        guard let folder = folder(batch) else { return }
+        try? Data().write(to: folder.appendingPathComponent(Self.beat), options: .atomic)
+    }
+
+    public func release(_ batch: String) {
+        guard let folder = folder(batch) else { return }
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.beat))
+    }
+
+    /// Something of it is still there: nobody took it over or threw it away.
+    public func has(_ batch: String) -> Bool { folder(batch).map { !files(in: $0).isEmpty } ?? false }
+
     // MARK: Going out
 
-    /// The oldest selection that waits for the app.
-    public func next() -> Batch? {
+    /// A page is sending one right now. What becomes of it is known in a moment.
+    public var sending: Bool { ids().contains { finished($0) && held($0) } }
+
+    /// The oldest selection that waits for the app. [posted]: those whose message has gone out already.
+    public func next(except posted: Set<String> = []) -> Batch? {
         sweep()
-        let waiting = ids().filter(finished).map { ($0, born($0)) }.sorted { $0.1 < $1.1 }
+        let waiting = ids().filter { finished($0) && !held($0) && !posted.contains($0) }.map { ($0, born($0)) }.sorted { $0.1 < $1.1 }
         for (id, _) in waiting {
             guard let folder = folder(id) else { continue }
             let files = files(in: folder)
@@ -100,6 +128,15 @@ public struct MediaInbox: Sendable {
             return Batch(id: id, files: files, words: words)
         }
         return nil
+    }
+
+    /// These have gone into a message. What is left goes on waiting.
+    public func take(_ files: [URL], from batch: String) {
+        guard let folder = folder(batch) else { return }
+        for file in files {
+            if let index = Int(file.deletingLastPathComponent().lastPathComponent) { remove(at: index, from: batch) }
+        }
+        if self.files(in: folder).isEmpty { discard(batch) }
     }
 
     public func discard(_ batch: String) {
@@ -121,6 +158,12 @@ public struct MediaInbox: Sendable {
     private func finished(_ id: String) -> Bool {
         guard let folder = folder(id) else { return false }
         return FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.mark).path)
+    }
+
+    private func held(_ id: String) -> Bool {
+        guard let mark = folder(id)?.appendingPathComponent(Self.beat),
+              let last = (try? FileManager.default.attributesOfItem(atPath: mark.path))?[.modificationDate] as? Date else { return false }
+        return abs(now().timeIntervalSince(last)) < Self.beatLife
     }
 
     private func born(_ name: String) -> Date {

@@ -32,24 +32,29 @@ struct ShareTests {
         return model
     }
 
-    /// The page after the app was left, with [names] handed over.
+    /// The page after the app was left, with [names] handed over; they come in the order [turns].
     private func page(_ names: [String] = ["新录音 12.m4a", "会议.m4a"], _ transport: (any RelayTransport)? = nil,
-                      patience: Duration = .seconds(20)) async throws -> ShareModel {
+                      patience: Duration = .seconds(20), turns: [Int]? = nil) async throws -> ShareModel {
         try vault.write(ServiceOrigin.default.key, SessionCookie(value: "signed-in", expires: nil))
         let transport = transport ?? DemoTransport(world: world)
         let share = ShareModel(container: place, vault: vault, pacer: BriskPacer(), patience: patience, grace: .milliseconds(50)) { _ in transport }
         share.begin()
-        try hand(names, to: share)
+        try hand(names, to: share, turns: turns)
         return share
     }
 
-    private func hand(_ names: [String], to share: ShareModel) throws {
+    private func hand(_ names: [String], to share: ShareModel, turns: [Int]? = nil) throws {
         let (inbox, batch) = try #require(share.expect(names))
-        for (id, name) in names.enumerated() {
+        for id in turns ?? Array(names.indices) {
             let source = place.appendingPathComponent("other-\(id)-" + UUID().uuidString)
-            try Data(name.utf8).write(to: source)
-            share.arrived(id, try inbox.copy(source, name: name, to: batch, at: id))
+            try Data(names[id].utf8).write(to: source)
+            share.arrived(id, try inbox.copy(source, name: names[id], to: batch, at: id))
         }
+    }
+
+    /// The selections that lie in the folder, whoever may see them.
+    private var batches: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: place.appendingPathComponent("MediaInbox").path)) ?? []).filter { UUID(uuidString: $0) != nil }
     }
 
     private func until(_ what: String, _ done: () -> Bool) async throws {
@@ -78,10 +83,15 @@ struct ShareTests {
         #expect(!draft.has("first_message") && !draft.has("new_mode") && !draft.has("new_permission") && !draft.has("permission_confirmed"))
         #expect(desk.catalog.agents == model.catalog.agents)
         #expect(!String(decoding: try JSONEncoder().encode(desk), as: UTF8.self).contains("nobody else"))
-        // Signed out, nothing of it stays.
+        // Signed out, nothing of it stays, nor what waited for the app.
+        let id = try inbox.begin(), source = place.appendingPathComponent("a.m4a")
+        try Data("sound".utf8).write(to: source)
+        try inbox.copy(source, to: id, at: 0)
+        try inbox.finish(id, words: "nobody else reads this")
+        #expect(try inbox.next()?.id == id)
         model.logout()
         await model.settle()
-        #expect(folder.desk() == nil)
+        #expect(folder.desk() == nil && batches.isEmpty)
     }
 
     @Test func recordingsAndWordsBecomeOneConversation() async throws {
@@ -107,11 +117,20 @@ struct ShareTests {
         #expect(sent.job.text == "写个纪要" && sent.job.folder == "D:/fixture")
         #expect(sent.job.body["references"].array.map { $0["name"].string() } == ["新录音 12.m4a", "会议.m4a"])
 
+        // Had the page been ended right after it went out, the files would still lie there. The app offers them to nobody.
+        let id = try inbox.begin(), source = place.appendingPathComponent("a.m4a")
+        try Data("sound".utf8).write(to: source)
+        try inbox.copy(source, to: id, at: 0)
+        try inbox.finish(id)
+        folder.update(SharedJob(scope: sent.scope, device: sent.device, job: sent.job, batch: id))
+        #expect(folder.posted == [id])
+        #expect(try inbox.next(except: folder.posted) == nil)
+
         // In front again, the app looks after it, and begins the next one there too.
         model.setForeground(false)
         model.setForeground(true)
         await model.adopting?.value
-        #expect(folder.jobs().isEmpty)
+        #expect(folder.jobs().isEmpty && batches.isEmpty)
         #expect(model.jobs.current(sent.job.request) != nil || sent.job.accepted)
         #expect(model.freshFolders(sent.job.app).first?.path == "D:/fixture")
     }
@@ -139,6 +158,94 @@ struct ShareTests {
         await slow.working?.value
         #expect(slow.stage == .sent)
         #expect(folder.jobs().first?.job.body["references"].array.count == 1)
+    }
+
+    @Test func theMessageNamesThemAsTheyStand() async throws {
+        await phone().leaveDesk()
+        let names = ["第一段.m4a", "第二段.m4a", "第三段.m4a"]
+        let share = try await page(names, turns: [2, 0, 1])
+        try await ready(share)
+        #expect(share.items.map(\.name) == names)
+        share.write("分别写个纪要")
+        share.send()
+        await share.working?.value
+        #expect(share.stage == .sent)
+        #expect(folder.jobs().first?.job.body["references"].array.map { $0["name"].string() } == names)
+    }
+
+    @Test func whatIsOnItsWayOutIsOfferedToNobody() async throws {
+        await phone().leaveDesk()
+        let transport = FirstMessageTransport(world: world), gate = Gate()
+        transport.answer("/api/files/upload") { _ in
+            await gate.wait()
+            return nil
+        }
+        // ✕ on the way: words and files wait in the app.
+        let share = try await page(["a.m4a"], transport)
+        try await until("the draft is there") { share.workspace.pane == "new" }
+        share.write("写个纪要")
+        share.send()
+        try await until("it goes out") { (try? inbox.sending) == true }
+        #expect(try inbox.next() == nil)
+        share.cancel()
+        let left = try #require(try inbox.next())
+        #expect(left.words == "写个纪要" && left.files.count == 1 && folder.jobs().isEmpty)
+        try inbox.discard(left.id)
+
+        // The app was opened meanwhile, and there they went into a message: nothing goes out from here as well.
+        let other = try await page(["b.m4a"], transport)
+        try await until("the draft is there") { other.workspace.pane == "new" }
+        other.write("写个纪要")
+        other.send()
+        try await until("it goes out") { (try? inbox.sending) == true }
+        for id in batches { try inbox.discard(id) }
+        await gate.open()
+        await other.working?.value
+        #expect(other.stage == .kept && folder.jobs().isEmpty && transport.times("/api/chat/new") == 0)
+    }
+
+    @Test func whatNeverArrivesDoesNotHoldThePage() async throws {
+        await phone().leaveDesk()
+        try vault.write(ServiceOrigin.default.key, SessionCookie(value: "signed-in", expires: nil))
+        let share = ShareModel(container: place, vault: vault, pacer: BriskPacer(), grace: .milliseconds(50), quiet: .milliseconds(200)) { _ in
+            DemoTransport(world: world)
+        }
+        share.begin()
+        let (box, id) = try #require(share.expect(["会议.m4a", "录音 2"]))
+        let source = place.appendingPathComponent("one")
+        try Data("sound".utf8).write(to: source)
+        share.arrived(0, try box.copy(source, name: "会议.m4a", to: id, at: 0))
+        try await until("it may go") { share.canSend }
+        share.send()
+        await share.working?.value
+        #expect(share.stage == .open && share.said?.contains("录音 2") == true)
+        share.keep()
+        await share.working?.value
+        #expect(share.stage == .open && share.said?.contains("录音 2") == true)
+        // The page is as it was: the first one goes up again, and without the other all of it goes out.
+        share.remove(1)
+        #expect(share.said == nil)
+        try await ready(share)
+        share.write("听一下")
+        share.send()
+        await share.working?.value
+        #expect(share.stage == .sent)
+    }
+
+    @Test func theWayBackFromTheAppIsEnough() async throws {
+        struct Calm: Pacer { func wait(_ duration: Duration) async throws { try await Task.sleep(for: .milliseconds(60)) } }
+        await phone().leaveDesk()
+        let desk = try #require(folder.desk())
+        folder.clear()
+        try vault.write(ServiceOrigin.default.key, SessionCookie(value: "signed-in", expires: nil))
+        let share = ShareModel(container: place, vault: vault, pacer: Calm()) { _ in DemoTransport(world: world) }
+        share.begin()
+        share.resume()
+        #expect(share.barrier == .unknown)
+        // The app writes it a moment after it has left the screen.
+        folder.keep(desk)
+        try await until("it is noticed") { share.barrier == nil }
+        #expect(share.app == desk.app)
     }
 
     @Test func aFailedUploadIsTriedAgain() async throws {
@@ -242,9 +349,27 @@ struct ShareTests {
         let share = try await page(["a.m4a"], transport, patience: .milliseconds(400))
         try await ready(share)
         share.send()
-        await share.working?.value
-        #expect(share.stage == .unsure && folder.jobs().count == 1)
+        try await until("it no longer waits") { share.stage == .unsure }
+        #expect(folder.jobs().count == 1)
         #expect(try inbox.next() == nil)
+        // The page goes: the message is the app's, and the files are nobody's.
+        share.cancel()
+        #expect(folder.jobs().count == 1 && batches.isEmpty)
+    }
+
+    @Test func aLateAnswerCountsToo() async throws {
+        await phone().leaveDesk()
+        let transport = FirstMessageTransport(world: world)
+        transport.answer("/api/chat/new") { _ in throw URLError(.networkConnectionLost) }
+        transport.answer("/api/chat/new/state") { _ in throw URLError(.networkConnectionLost) }
+        let share = try await page(["a.m4a"], transport, patience: .milliseconds(400))
+        try await ready(share)
+        share.send()
+        try await until("it no longer waits") { share.stage == .unsure }
+        transport.answer("/api/chat/new") { _ in nil }
+        transport.answer("/api/chat/new/state") { _ in nil }
+        try await until("the answer is there") { share.stage == .sent }
+        #expect(folder.jobs().count == 1 && batches.isEmpty)
     }
 
     @Test func whereNobodyIsSignedInTheFilesAreKept() async throws {
@@ -300,7 +425,9 @@ struct ShareTests {
         _ = try #require(share.expect((0..<23).map { "\($0).m4a" }))
         #expect(share.items.count == 20 && share.said != nil)
         for id in 1..<20 { share.remove(id) }
-        share.lost(0, MediaInbox.Failure.tooLarge)
+        // Its tile may be out of sight, so the sentence names it.
+        share.lost(0, MediaInbox.Failure.tooLarge, called: "三小时的会")
+        #expect(share.items[0].name == "三小时的会" && share.said?.contains("三小时的会") == true)
         try await until("the draft is there") { share.workspace.pane == "new" }
         share.write("听一下")
         #expect(share.state(share.items[0]) == .failed && !share.canSend)

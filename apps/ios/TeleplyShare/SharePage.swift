@@ -88,16 +88,19 @@ struct SharePage: View {
             confirming = nil
         }
         .sensoryFeedback(.success, trigger: share.stage) { $1 == .sent || $1 == .kept }
+        .onChange(of: share.said) { if let said = share.said { AccessibilityNotification.Announcement(said).post() } }
         .task(id: share.stage) { await ended() }
     }
 
-    /// The tick stands for a moment, then the other app has the screen again.
+    /// The tick stands for a moment, then the other app has the screen again. Only what had to stay behind is left to be read first.
     private func ended() async {
         switch share.stage {
         case .sent: AccessibilityNotification.Announcement(Labels.pick("已发送", english: "Sent")).post()
         case .kept: AccessibilityNotification.Announcement(Labels.pick("已存到遥应", english: "Saved to Teleply")).post()
+        case .unsure: return AccessibilityNotification.Announcement(line ?? "").post()
         default: return
         }
+        guard share.said == nil else { return }
         do { try await Task.sleep(for: .milliseconds(share.stage == .sent ? 900 : 1200)) } catch { return }
         close()
     }
@@ -223,19 +226,27 @@ struct SharePage: View {
                     .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
             }
             if !share.items.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(share.items) { tile($0) }
+                ScrollViewReader { row in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(share.items) { tile($0) }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.top, 4)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.top, 4)
+                    .scrollIndicators(.hidden)
+                    // What does not come along may lie beyond the edge.
+                    .onChange(of: failing) { _, next in
+                        if let next { withAnimation(Gilt.motion) { row.scrollTo(next, anchor: .center) } }
+                    }
                 }
-                .scrollIndicators(.hidden)
             }
         }
         .frame(maxWidth: .infinity, minHeight: share.barrier == nil ? 140 : 0, alignment: .topLeading)
         .padding(.horizontal, 4)
     }
+
+    private var failing: Int? { share.items.first { $0.problem != nil }?.id }
 
     private func tile(_ item: ShareModel.Item) -> some View {
         let state = share.state(item)

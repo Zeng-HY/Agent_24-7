@@ -45,7 +45,7 @@ final class KeyTour: WalkCase {
     /// One press to speak, the next to stop; the words stand there and then go out. The page that is read does not change.
     @MainActor func testVoiceLeavesThePageAlone() {
         let w = launch(voice: spoken, unhurried: true)
-        let title = page("claude:trip", w)
+        let title = page("claude:paper", w)
         guard speak(w) else { return }
         w.snap("voice-page")
         // The page is as much at hand as before, and the capsule never takes the keyboard.
@@ -83,7 +83,7 @@ final class KeyTour: WalkCase {
 
     /// A tap on the words stops the ring: they go into the draft of a new conversation. ✕ throws them away.
     @MainActor func testWordsCanBeChanged() {
-        let w = launch(voice: spoken, unhurried: true)
+        let w = launch(voice: spoken, unhurried: true, countdown: 60)
         guard speak(w) else { return }
         w.key("voice")
         w.tap("voice.words")
@@ -137,13 +137,14 @@ final class KeyTour: WalkCase {
         let w = launch(voice: spoken, unhurried: true)
         guard speak(w) else { return }
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
+        Thread.sleep(forTimeInterval: 5)
         w.snap("voice-island")
         let island = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 33))
         island.press(forDuration: 1.3)
         Thread.sleep(forTimeInterval: 1)
         w.snap("voice-island-open")
-        let send = springboard.buttons["说完了，发送"].firstMatch
+        // The card speaks the phone's language, whatever the app was told.
+        let send = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["说完了，发送", "Send"])).firstMatch
         if w.wait(send, "the gold button of the card") { send.tap() }
         Thread.sleep(forTimeInterval: 1.2)
         w.snap("voice-island-sending")
@@ -156,21 +157,21 @@ final class KeyTour: WalkCase {
         w.snap("voice-island-list")
     }
 
-    /// The card on the lock screen, with the question the system asks there the first time.
-    @MainActor func testVoiceLockScreen() {
+    /// The card as the lock screen has it, with the question the system asks the first time: it comes down with the notifications, and
+    /// no picture can be taken of a phone that is locked.
+    @MainActor func testVoiceCard() {
         let w = launch(voice: spoken, unhurried: true)
         guard speak(w) else { return }
-        let lock = NSSelectorFromString("pressLockButton")
-        guard XCUIDevice.shared.responds(to: lock) else { return XCTFail("No lock button") }
-        _ = XCUIDevice.shared.perform(lock)
-        Thread.sleep(forTimeInterval: 1.5)
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 1.5)
-        w.snap("voice-lock-question")
-        let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["始终允许", "总是允许", "允许"])).firstMatch
+        Thread.sleep(forTimeInterval: 4)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.002))
+        top.press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        Thread.sleep(forTimeInterval: 2)
+        w.snap("voice-card-question")
+        let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["始终允许", "总是允许", "允许", "Always Allow", "Allow"])).firstMatch
         if allow.waitForExistence(timeout: 4) { allow.tap() }
-        Thread.sleep(forTimeInterval: 1)
-        w.snap("voice-lock")
+        Thread.sleep(forTimeInterval: 1.5)
+        w.snap("voice-card")
         w.app.activate()
         _ = w.ready("voice.capsule", timeout: 15)
         w.snap("voice-back")
@@ -201,10 +202,16 @@ final class KeyTour: WalkCase {
         w.key("running")
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertFalse(w.element("quickTask.codex:cust").exists, "A key cut off the recording")
+        XCTAssertTrue(w.element("voice.listening").exists, "A key ended the recording")
         w.tap("voice.cancel")
         w.closePanel()
+        w.stillMain("A key pressed during the recording")
+    }
+
+    /// 待处理 and 进行中, from the settings, one after the other, and a conversation out of them.
+    @MainActor func testListKeys() {
+        let w = launch(voice: spoken, unhurried: true)
         settings(w)
-        w.snap("key-settings-again")
         w.key("pending")
         _ = w.ready("quickTask.claude:trip", timeout: 20)
         _ = w.ready("quickTask.deepseek:gift")

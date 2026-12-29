@@ -14,7 +14,11 @@ build() {
     COMPILER_INDEX_STORE_ENABLE=NO ARCHS="$(uname -m)" 2>&1 | tee "$out/$1.log" | grep -E "error:|\*\* |^Testing" || true
   grep -q "TEST BUILD SUCCEEDED" "$out/$1.log"
 }
-if build "$WHAT"; then exit 0; fi
+if build "$WHAT"; then
+  # For the walks on other machines of this kind (KEEP=1). What only a compiler needs stays behind.
+  if [ "${KEEP:-0}" = 1 ]; then tar -cf "$RUNNER_TEMP/products.tar" --exclude '*.swiftmodule' --exclude '*.o' -C build/dd/Build Products; ls -lh "$RUNNER_TEMP/products.tar"; fi
+  exit 0
+fi
 # A failure without a reason: the same pieces one by one, in a file that is no part of the app.
 if ls "$GITHUB_WORKSPACE"/.github/pieces/*.swift >/dev/null 2>&1; then
   cp "$GITHUB_WORKSPACE"/.github/pieces/*.swift Teleply/Files/

@@ -165,6 +165,8 @@ public final class AppModel {
     /// The local demo: nothing is saved and no real service is asked.
     public internal(set) var recording: RecordingDemo?
     public internal(set) var fixture = false
+    /// The conversation of the sample read last, for 继续对话; a real computer's is kept on the phone.
+    @ObservationIgnored var sampleLast: String?
 
     // The list (AppModel+List)
     public internal(set) var chats: [Chat] = []
@@ -987,7 +989,7 @@ public final class AppModel {
         await pushSignOut()
         try? await client.logout()
         forgetUnsent()
-        if !fixture { services.share?.clear() }
+        if !fixture { services.share?.forget() }
         // 退出登录 leaves nothing of the answer caches on this phone (§7).
         AnswerCaches.clearAll(caches: WorkspaceModel.cachesRoot)
         await persistSelection(scope: scope, device: "")
@@ -1312,6 +1314,7 @@ public final class AppModel {
         cancelWork()
         clearAll()
         fixture = true
+        sampleLast = nil
         scope = "fixture"
         serverVersion = "fixture"
         forgetSignup()

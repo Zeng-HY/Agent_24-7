@@ -67,7 +67,7 @@ struct TeleplyApp: App {
         VoiceCards.clearLeftovers()
         #if DEBUG
         if LaunchOptions.usesDemo { QuickActionCoordinator.shared.hearWalks() }
-        if LaunchOptions.unhurried { KeyVoice.shared.countdown = 12 }
+        if LaunchOptions.unhurried { KeyVoice.shared.countdown = LaunchOptions.countdown }
         #endif
         _model = State(initialValue: model)
     }

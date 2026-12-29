@@ -5,6 +5,12 @@ import TeleplyModel
 /// tile at once, goes up to the computer with its length, and the send waits until every one is there. A failure
 /// stays beside its tile with why; nothing is left out quietly (B10).
 extension WorkspaceModel {
+    /// Files of this size go up one after the other. Side by side they share the line, and the service gives up on each that is not
+    /// through after two minutes.
+    nonisolated static let heavy: Int64 = 4 * 1024 * 1024
+    /// So many smaller ones at a time: a computer takes sixteen requests at once, whatever they are for.
+    nonisolated static let abreast = 4
+
     /// Uploads [file], a copy this model now owns (it is deleted once sent or dropped), as [name]. A new
     /// conversation's files go up under its draft's request id.
     /// Where a picture's preview waits while it goes with a message (its tile, and tapped, Quick Look; user 10-27): the
@@ -66,12 +72,16 @@ extension WorkspaceModel {
         next["uploads"] = .array(uploads + [.object(row)])
         keep(key, .object(next))
         if self.key == key { error = nil }
-        uploadTasks[local] = Task { [weak self] in
+        let ahead = size >= Self.heavy ? heavyLine : lightLine.count < Self.abreast ? nil : lightLine[0]
+        let task = Task { [weak self] in
             defer { AttachmentCopy.discard(file) }
+            await ahead?.value
             let started = ContinuousClock.now
             let label = image ? "图片上传" : "文件上传"
             do {
                 guard let self else { return }
+                // Taken out while it waited for its turn.
+                try Task.checkCancellation()
                 let target = key.chat == "@new" ? try await self.ensureNewID(key, client) : key.chat
                 try Task.checkCancellation()
                 let meta = try await client.upload(device: key.device, app: key.app, chat: target, draft: key.chat == "@new", name: name,
@@ -99,6 +109,8 @@ extension WorkspaceModel {
             }
             self?.uploadTasks[local] = nil
         }
+        uploadTasks[local] = task
+        if size >= Self.heavy { heavyLine = task } else { lightLine = (lightLine + [task]).suffix(Self.abreast) }
         return local
     }
 

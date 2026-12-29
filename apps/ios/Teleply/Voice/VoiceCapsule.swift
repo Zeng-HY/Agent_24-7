@@ -138,9 +138,11 @@ private struct AskCapsule: View {
         .modifier(CapsuleBlack(id: ask.id, place: place))
         .contentShape(Rectangle())
         .onTapGesture { if ask.phase.over { QuickActionCoordinator.shared.follow(ask.id) } }
-        .animation(still ? .easeOut(duration: 0.2) : Look.grow, value: ask.phase)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voice.capsule")
+        // It is centred in here and not by the stage: only what the animation encloses moves with it, or the left edge would jump.
+        .frame(maxWidth: .infinity, alignment: .top)
+        .animation(still ? .easeOut(duration: 0.2) : Look.grow, value: ask.phase)
         .onChange(of: ask.phase) { speak() }
     }
 
@@ -295,6 +297,8 @@ private struct CapsuleBlack: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // What fades away or in while it changes its width stays inside the black.
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .background {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(place.dark ? Look.buttonHeld : Look.black)

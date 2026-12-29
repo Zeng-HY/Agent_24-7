@@ -17,6 +17,7 @@ jobs:
       compile: ${{ steps.read.outputs.compile }}
       release: ${{ steps.read.outputs.release }}
       walks: ${{ steps.read.outputs.walks }}
+      once: ${{ steps.read.outputs.once }}
     steps:
       - id: read
         shell: python
@@ -37,10 +38,14 @@ jobs:
                             "runtime": walk.get("runtime", "iOS-27-2" if new else "iOS-26-5"),
                             "media": "1" if "GiltPhotoTests" in walk["tests"] else "0",
                             "twice": "1" if walk.get("twice") else "0", "optimised": "1" if walk.get("optimised") else "0",
+                            # It walks through the app that was built once for all of them.
+                            "built": "1" if m == "macos-26-intel" and not walk.get("optimised") else "0",
+                            "film": "1" if walk.get("film") else "0",
                             # What the phone itself is set to, for the page in the share sheet: any of "zh dark large".
                             "system": walk.get("system", "")})
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              for name, value in (("compile", compile), ("release", ["xcode-27"] if plan.get("release") else []), ("walks", walks)):
+              for name, value in (("compile", compile), ("release", ["xcode-27"] if plan.get("release") else []), ("walks", walks),
+                                  ("once", sum(w["built"] == "1" for w in walks) > 1)):
                   print(name + "=" + json.dumps(value), file=out)
                   print(name, json.dumps(value, indent=1))
   compile:
@@ -71,6 +76,39 @@ jobs:
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
+  # The app for all walks on the same kind of machine: building it takes longer than most of them.
+  built:
+    name: Build once
+    needs: plan
+    if: needs.plan.outputs.once == 'true'
+    runs-on: macos-26-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: The app, its extensions and the walks
+        shell: bash
+        env:
+          WHAT: built
+          KEEP: "1"
+        run: bash .github/compile.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: products
+          path: ${{ runner.temp }}/products.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: built
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
   release:
     name: Rehearse the release archive
     needs: plan
@@ -95,8 +133,8 @@ jobs:
           if-no-files-found: warn
   walk:
     name: Walk · ${{ matrix.walk.what }}
-    needs: plan
-    if: needs.plan.outputs.walks != '[]'
+    needs: [plan, built]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.walks != '[]' && contains(fromJson('["success", "skipped"]'), needs.built.result) }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +147,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: matrix.walk.built == '1' && needs.built.result == 'success'
+        with:
+          name: products
+          path: ${{ runner.temp }}/products
       - name: Walk through the sample computer
         shell: bash
         env:
@@ -116,6 +159,7 @@ jobs:
           TWICE: ${{ matrix.walk.twice }}
           OPTIMISED: ${{ matrix.walk.optimised }}
           SYSTEM: ${{ matrix.walk.system }}
+          FILM: ${{ matrix.walk.film }}
           SHOT_DEVICES: ${{ matrix.walk.device }}
           SHOT_RUNTIMES: ${{ matrix.walk.runtime }}
           SHOT_ONLY: ${{ matrix.walk.tests }}

@@ -74,7 +74,8 @@ final class QuickActionCoordinator {
         stage.active = UIApplication.shared.applicationState == .active
         stage.entrance = model.entrance
         stage.moving = covers.moving
-        stage.recording = VoiceCapture.taken
+        // 语音提问 listens from the press on, a moment before it has the microphone.
+        stage.recording = VoiceCapture.taken || KeyVoice.shared.ask?.phase.listening == true
         stage.asking = covers.asks(from: over)
         stage.sending = workspace.busy || workspace.importingAttachments || incoming?.busy == true || model.pendingNew != nil
         // 我的电脑 lies over the list as long as a computer is in use.

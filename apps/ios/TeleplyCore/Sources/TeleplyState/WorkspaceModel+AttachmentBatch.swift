@@ -49,15 +49,27 @@ public nonisolated struct AttachmentCopy: Sendable {
         }
     }
 
+    static func isPicture(_ file: URL) -> Bool {
+        ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(file.pathExtension.lowercased())
+    }
+
+    /// What was left behind when the system ended the app in the middle of an upload.
+    static func sweep(now: Date = Date()) {
+        let fm = FileManager.default, place = fm.temporaryDirectory
+        for name in (try? fm.contentsOfDirectory(atPath: place.path)) ?? [] where name.hasPrefix("teleply-upload-") {
+            let folder = place.appendingPathComponent(name)
+            guard let last = (try? fm.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date,
+                  now.timeIntervalSince(last) > 86_400 else { continue }
+            try? fm.removeItem(at: folder)
+        }
+    }
+
     /// Only supported still-image formats take the photo route. In particular an audio or video
     /// track with cover artwork must remain the original file, with its original name and bytes.
     /// [shrink]: a photo goes along the size the app's own photos have.
     static func localFile(_ source: URL, shrink: Bool = false) throws -> AttachmentCopy {
         let file = try stage(source)
-        let ext = file.pathExtension.lowercased()
-        guard ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(ext) else {
-            return AttachmentCopy(file: file, image: false)
-        }
+        guard isPicture(file) else { return AttachmentCopy(file: file, image: false) }
         #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
         guard let input = CGImageSourceCreateWithURL(file as CFURL, nil),
               CGImageSourceGetCount(input) > 0, let identifier = CGImageSourceGetType(input),
@@ -220,6 +232,21 @@ extension AppModel {
               offersSend(owner.app), offersAttachments(owner.app) else { return false }
         let caps = conversation.control.capabilitiesNow
         return !caps.has("attachments") || caps["attachments"].bool()
+    }
+
+    /// Those of [files], in their order, that the next message of [owner] still takes.
+    public func fitting(_ files: [URL], for owner: ChatKey) -> [URL] {
+        let draft = workspace.current(owner)
+        var places = WorkspaceModel.attachmentLimit - WorkspaceModel.attachmentCount(draft)
+        var pictures = (catalog.isLegacy(owner.app) ? 5 : catalog.info(owner.app).params.maxImages)
+            - draft["uploads"].array.filter { $0["image"].bool() }.count
+        return files.filter { file in
+            let picture = AttachmentCopy.isPicture(file)
+            guard places > 0, !picture || pictures > 0 else { return false }
+            places -= 1
+            if picture { pictures -= 1 }
+            return true
+        }
     }
 
     public func beginAttachmentImport(for owner: ChatKey, count: Int) throws -> AttachmentBatch {

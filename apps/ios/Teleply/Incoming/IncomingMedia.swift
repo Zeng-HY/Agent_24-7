@@ -13,6 +13,9 @@ final class IncomingMedia {
     var first: MediaInbox.Batch?
     var issue: String?
     private(set) var busy = false
+    /// The page in the share sheet was still sending: something may have come of it.
+    @ObservationIgnored var news: () -> Void = {}
+    @ObservationIgnored private var waiting: Task<Void, Never>?
 
     #if DEBUG
     private var preview: MediaInbox?
@@ -51,8 +54,17 @@ final class IncomingMedia {
     }
 
     func scan() {
+        waiting?.cancel()
         guard !busy else { return }
-        first = try? store().next()
+        let store = try? store()
+        first = store?.next(except: isDemo ? [] : MediaGroup.folder.map { ShareFolder(container: $0).posted } ?? [])
+        // The page behind works on for a while. What it cannot finish waits here afterwards.
+        guard let store, store.sending else { return }
+        waiting = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.news()
+            self?.scan()
+        }
     }
 
     func receive(_ url: URL) {
@@ -94,15 +106,23 @@ final class IncomingMedia {
 
     func attach(_ batch: MediaInbox.Batch, to owner: ChatKey, model: AppModel) {
         guard !busy, first == batch, model.workspace.ready, isDemo == model.fixture, !model.expired,
-              owner == model.workspace.key, owner.device == model.device?.id, owner.scope == model.scope else { return }
+              owner == model.workspace.key, owner.device == model.device?.id, owner.scope == model.scope, let store = try? store() else { return }
         busy = true
+        issue = nil
+        // At once: when the files are copied another conversation may be open.
+        write(batch.words, to: owner, model)
+        try? store.finish(batch.id)
+        let files = model.fitting(batch.files, for: owner)
         Task {
             defer { busy = false; scan() }
             do {
-                try await model.importLocalAttachments(batch.files, for: owner)
-                write(batch.words, to: owner, model)
-                try store().discard(batch.id)
+                // Without room for any of them it says why.
+                try await model.importLocalAttachments(files.isEmpty ? batch.files : files, for: owner)
+                store.take(files, from: batch.id)
                 first = nil
+                if files.count < batch.files.count {
+                    issue = Labels.pick("一条消息放不下这么多，剩下的还在这里", english: "One message does not take that many. The rest are still here.")
+                }
             } catch { issue = describe(error) }
         }
     }

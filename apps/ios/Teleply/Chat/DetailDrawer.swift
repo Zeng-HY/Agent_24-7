@@ -23,7 +23,11 @@ struct DetailDrawer: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                HomeInk.paper.opacity(0.55 * shift / max(1, span)).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+                // Only while the window is out. Clear or not, a veil over the page is what VoiceOver finds there instead of the page.
+                if shift > 0 || open || closing {
+                    HomeInk.paper.opacity(0.55 * shift / max(1, span)).ignoresSafeArea().allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
             .slideSurface(edges, radius: 46 * shift / max(1, span), fill: HomeInk.paper)
             .accessibilityHidden(open)
@@ -34,7 +38,7 @@ struct DetailDrawer: ViewModifier {
                     ReadingWindow(model: model, rails: rails, close: { settle(false) })
                         .equatable()
                         .frame(width: span)
-                        .transition(.identity)
+                        .transition(.asymmetric(insertion: .offset(x: span * 0.32), removal: .identity))
                         .offset(x: (span - shift) * 0.32)
                         .allowsHitTesting(open && travel == nil)
                         .accessibilityHidden(!open)

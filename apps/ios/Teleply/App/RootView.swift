@@ -148,6 +148,7 @@ struct RootView: View {
                 guard incoming.isDemo else { return }
             }
             #endif
+            incoming.news = { [weak model] in model?.lookForShared() }
             incoming.scan()
         }
         .dynamicTypeSize(adjustedType)
@@ -161,8 +162,9 @@ struct RootView: View {
                 incoming.scan()
                 model.retryPushOnForeground()
                 Task { await launchIsland() }
+            case .inactive: leaveForShare()
             case .background:
-                Task.detached { KeychainVault().share() }
+                leaveForShare()
                 model.setForeground(false)
             default: break
             }
@@ -198,10 +200,23 @@ struct RootView: View {
                 model.review.shown()
             }
         }
-        .onChange(of: model.screen) { before, _ in
+        .onChange(of: model.screen) { before, now in
             model.resumeNotification()
             if before == .launch || before == .login { model.pushSync() }
+            // 退出登录 took what waited with it.
+            if now == .login { incoming.scan() }
             Task { await launchIsland() }
+        }
+    }
+
+    /// What the page in the system's share sheet begins with, written before another app is in front. It is there at once then, also after
+    /// a short visit here to sign in.
+    private func leaveForShare() {
+        let done = BackgroundTime.begin {}
+        Task {
+            await Task.detached { KeychainVault().share() }.value
+            await model.leaveDesk()
+            done()
         }
     }
 
@@ -261,7 +276,7 @@ private struct WorkspaceView: View {
         .sheet(isPresented: newShown, onDismiss: { chrome.newBoxSource = nil }) {
             let panel = NewChatSheet(model: model)
                 .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
-            if let source = chrome.newBoxSource {
+            if let source = chrome.newBoxSource, LaunchOptions.panelWay < 3 {
                 panel.navigationTransition(.zoom(sourceID: "home.new.box", in: source))
             } else {
                 panel

@@ -37,13 +37,20 @@ nonisolated struct KeychainItems: Sendable {
     }
 
     func write(_ key: String, _ cookie: SessionCookie?) throws {
-        SecItemDelete(base(key) as CFDictionary)
-        guard let cookie else { return }
-        var item = base(key)
-        item[kSecValueData as String] = try JSONEncoder().encode(cookie)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        item[kSecAttrSynchronizable as String] = false
-        let status = SecItemAdd(item as CFDictionary, nil)
+        guard let cookie else {
+            SecItemDelete(base(key) as CFDictionary)
+            return
+        }
+        // Written over, not away first: whoever reads at that very moment would find nobody signed in.
+        let value = try JSONEncoder().encode(cookie)
+        var status = SecItemUpdate(base(key) as CFDictionary, [kSecValueData as String: value] as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = base(key)
+            item[kSecValueData as String] = value
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            item[kSecAttrSynchronizable as String] = false
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
         if status == errSecInteractionNotAllowed { throw Locked() }
         if status != errSecSuccess { DiagnosticsLog.shared.note("keychain \(group == nil ? "own" : "shared") \(status)") }
     }

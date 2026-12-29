@@ -4,18 +4,20 @@ import TeleplyModel
 extension AppModel {
     // The sign-in scope is also the namespace used for drafts. Keep only the row key.
     private var quickReadingKey: String? {
-        guard !fixture, !expired, !scope.isEmpty, let device else { return nil }
+        guard !expired, !scope.isEmpty, let device else { return nil }
         return "teleply.lastMain.\(scope.utf8.count).\(scope).\(device.id)"
     }
 
     var lastMainRow: String? {
+        if fixture { return sampleLast }
         guard let key = quickReadingKey else { return nil }
         return groupingDefaults.string(forKey: key)
     }
 
     func rememberMainReading(_ row: Chat) {
         guard let key = quickReadingKey, quickMain(row) else { return }
-        groupingDefaults.set(rowKey(row), forKey: key)
+        // The sample saves nothing.
+        if fixture { sampleLast = rowKey(row) } else { groupingDefaults.set(rowKey(row), forKey: key) }
     }
 
     /// 继续对话: true when the conversation read last is on the page or opens now, false when it has to be looked for. A row this
