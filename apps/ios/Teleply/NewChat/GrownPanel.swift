@@ -15,6 +15,8 @@ import UIKit
 final class PanelStand {
     /// It has come to rest. A page or a menu over it cannot open before.
     fileprivate(set) var stands = false
+    /// It is on its way out: nothing in it asks for the keyboard any more.
+    fileprivate(set) var leaves = false
     /// Something in it is not to be pulled away: an open card, files on their way.
     var locked = false
     /// How tall its three parts are: files that have arrived, the rows, the foot.
@@ -32,7 +34,10 @@ struct NewPanelHost: ViewModifier {
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
             content
-                .fullScreenCover(isPresented: $covered) {
+                .fullScreenCover(isPresented: $covered, onDismiss: {
+                    // Not put away by this app: then the draft must not count as open, or no tap would open it again.
+                    if !covered, shown { shown = false }
+                }) {
                     GrownPanel(model: model, shown: $shown) { cover(false) }
                         .presentationBackground(.clear)
                 }
@@ -74,7 +79,6 @@ private struct GrownPanel: View {
     @State private var dim = 0.0
     @State private var paper = 0.0
     @State private var words = 0.0
-    @State private var leaving = false
     /// Counts the ways in and out: what one of them meant to do at its end is not wanted any more once the next has begun.
     @State private var turn = 0
 
@@ -125,7 +129,9 @@ private struct GrownPanel: View {
             .overlay { if !stand.stands { Color.clear.contentShape(Rectangle()) } }
             .contentShape(Rectangle())
             .gesture(PanelPull(begins: { stand.stands && !stand.locked }, change: { down = max(0, $0) }, finish: { far, speed, broken in
-                if !broken, far > 110 || (speed > 900 && far > 12) { leave() } else { withAnimation(Gilt.motion) { down = 0 } }
+                // A question or a file can come while the finger is still down: then it goes back up.
+                let gone = !broken && stand.stands && !stand.locked && (far > 110 || (speed > 900 && far > 12))
+                if gone { leave() } else { withAnimation(Gilt.motion) { down = 0 } }
             }))
             .accessibilityAction(.escape) { leave() }
     }
@@ -162,8 +168,7 @@ private struct GrownPanel: View {
 
     private func come() {
         guard shown else { return vanish() }
-        leaving = false
-        begin()
+        begin(out: false)
         let mine = turn
         withAnimation(.linear(duration: still ? 0.15 : 0.3)) { dim = 1 }
         withAnimation(.linear(duration: still ? 0.15 : 0.08)) { paper = 1 }
@@ -182,8 +187,7 @@ private struct GrownPanel: View {
     /// the way and nothing else has to be worked out meanwhile.
     private func leave() {
         guard shown, stand.stands, !stand.locked else { return }
-        leaving = true
-        begin()
+        begin(out: true)
         dismissHomeKeyboard()
         let mine = turn
         if still {
@@ -207,18 +211,18 @@ private struct GrownPanel: View {
     /// the same moment, and the page under it is another one already. So the panel itself goes at once, and what the screen showed a moment
     /// ago fades over the new page.
     private func vanish() {
-        guard !leaving else { return }
-        leaving = true
-        begin()
+        guard !stand.leaves else { return }
+        begin(out: true)
         anchor.fade()
         dismissHomeKeyboard()
         gone()
     }
 
-    private func begin() {
+    private func begin(out: Bool) {
         turn += 1
         chrome.newMoves = true
         stand.stands = false
+        stand.leaves = out
     }
 
     private func end() {

@@ -441,7 +441,8 @@ final class VoiceInput {
     private final class Session {
         let model: AppModel
         let target: VoiceTextTarget
-        let chat: ChatKey
+        /// Whom the words are for. The page of a first message becomes a conversation, maybe in the middle of it.
+        var chat: ChatKey
         let app: String
         let title: String
         let folder: String
@@ -574,6 +575,11 @@ final class VoiceInput {
             if next == .cloud { Task { _ = try? await model.obtainVoicePass() } }
             await self?.refreshTerms(model)
         }
+    }
+
+    /// The conversation got its own number while somebody speaks to it, or while better words for it are still to come.
+    func follow(_ key: ChatKey?) {
+        if let key { latest?.chat = key }
     }
 
     func leaveDraft() {
@@ -1901,7 +1907,9 @@ struct MicButton: View {
             // Back in the app, the computer's voice may have been turned on or off meanwhile.
             if scenePhase == .active && voice.route != nil { voice.refresh(model) }
         }
-        .onChange(of: target.map { $0.key } ?? model.conversation.key) { if voice.active { voice.cancel() } }
+        .onChange(of: target.map { $0.key } ?? model.conversation.key) { old, next in
+            if model.grew(from: old, to: next) { voice.follow(next) } else if voice.active { voice.cancel() }
+        }
         .onDisappear { if voice.active { voice.cancel() } }
         // Asked for from the main page: as if tapped, once the computer or the phone can listen.
         .onChange(of: asked?.wrappedValue == true && enabled && voice.mode == .idle, initial: true) { _, go in

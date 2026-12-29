@@ -255,7 +255,8 @@ final class KeyTour: WalkCase {
         let w = launch(voice: spoken, unhurried: true)
         w.key("photos")
         _ = w.ready("new.source.codex", timeout: 20)
-        let exits = w.app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"]))
+        // Not the bar at the top of the panel itself.
+        let exits = w.app.buttons.matching(NSPredicate(format: "label IN %@ AND identifier != %@", ["取消", "Cancel", "关闭", "Close"], "new.close"))
         guard w.wait(exits.firstMatch, "the photos", timeout: 25) else { return }
         Thread.sleep(forTimeInterval: 4)
         w.snap("key-photos")

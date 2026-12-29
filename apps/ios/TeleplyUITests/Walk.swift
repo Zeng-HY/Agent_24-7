@@ -75,6 +75,8 @@ class WalkCase: XCTestCase {
         }
         _ = walk.ready("home", timeout: 30)
         _ = walk.ready("main.suggestion.0", timeout: 40)
+        // The tester sees the closed list for a moment. What asks whether it is open must not begin before that is over.
+        if UIDevice.current.userInterfaceIdiom == .phone { walk.gone("directory.settings", "The list stands open at the start") }
         walk.settle()
         return walk
     }

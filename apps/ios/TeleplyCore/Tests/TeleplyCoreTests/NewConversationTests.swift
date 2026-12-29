@@ -83,6 +83,17 @@ struct NewConversationTests {
         #expect(newJobDock(model.dockJobs[0]).hasPrefix("Codex · "))
     }
 
+    /// A system key may put the panel away while a list lies over it: the next panel does not begin with that list.
+    @Test func aListOverThePanelGoesWithIt() async {
+        let model = await demoList()
+        await openSheet(model, app: "codex")
+        model.workspace.openPicker("chat")
+        await model.workspace.settle()
+        #expect(model.workspace.picker == "chat")
+        model.workspace.close()
+        #expect(model.workspace.picker == nil && model.workspace.pane == nil && model.workspace.data == [:])
+    }
+
     @Test func aFirstMessageThatDidNotGoOutCanComeBackToTheSheet() async {
         let model = await demoList()
         await openSheet(model, app: "codex")

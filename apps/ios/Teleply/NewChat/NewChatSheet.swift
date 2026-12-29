@@ -42,7 +42,9 @@ struct NewChatSheet: View {
     /// The panel has come to rest: a page or a menu can open over it.
     private var stands: Bool { stand?.stands ?? appeared }
     /// What it was asked for by, as soon as that can begin.
-    private var due: NewEntry? { entering.flatMap { stands || !$0.waits(inSheet: stand == nil) ? $0 : nil } }
+    private var due: NewEntry? {
+        stand?.leaves == true ? nil : entering.flatMap { stands || !$0.waits(inSheet: stand == nil) ? $0 : nil }
+    }
     private var held: Bool { attachments.busy || pick.shown }
     private var app: String { model.pendingNew?.app ?? workspace.key?.app ?? model.app }
     private var ready: Bool {
@@ -197,7 +199,8 @@ struct NewChatSheet: View {
     private func write() async throws {
         var kept = 0
         for _ in 0..<50 where kept < 4 {
-            guard !pick.shown, !choosing, !voice.active, !workspace.busy, attachments.menu == nil, !sense.covered else { return }
+            guard !pick.shown, !choosing, !voice.active, !workspace.busy, attachments.menu == nil, !sense.covered,
+                  stand?.leaves != true else { return }
             kept = typing ? kept + 1 : 0
             typing = true
             try await Task.sleep(for: .milliseconds(80))

@@ -27,6 +27,8 @@ extension WorkspaceModel {
             work?.cancel()
             busy = false
         }
+        // A list or the steps that lie over the panel go with it, and do not come up with the next one.
+        if pane == "new", picker != nil { closePicker() }
         newPlan.cancel()
         forgetFolder()
         paneRead?.cancel()
@@ -287,12 +289,13 @@ extension WorkspaceModel {
                 if saved["permission_confirmed"].bool() {
                     for field in ["new_permission", "new_permission_name", "permission_confirmed"] { fresh[field] = nil }
                 }
-                self.newPlan.reset()
                 // Hand off in the same actor turn. No gap where switching panes can
                 // lose both the request and the words after the draft was cleared.
                 self.keep(key, .object(fresh))
                 self.busy = false
                 self.created(job)
+                // The steps go last: their page is put away with the panel under it, not by itself before.
+                self.newPlan.reset()
             } catch {
                 if Task.isCancelled { return }
                 if self.key == key && self.generation == binding { self.error = "还没发出，草稿还在：" + describe(error) }

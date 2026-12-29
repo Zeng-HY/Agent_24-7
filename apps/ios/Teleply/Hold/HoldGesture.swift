@@ -172,8 +172,11 @@ private struct HoldModifier: ViewModifier {
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                 .gesture(HoldGesture(stage: stage, hand: hand, after: after, size: size, target: target))
                 .onDisappear { hand.finish(stage, lifted: false) }
-            if (voiceOver || switches), size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) {
-                actions(on: view, item: item, stage: stage)
+            if voiceOver || switches {
+                // What there is to choose changes while [content] stays the same one: a recording that runs in it must not end with that.
+                view.accessibilityActions {
+                    if size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) { actions(item, stage) }
+                }
             } else {
                 view
             }
@@ -182,13 +185,11 @@ private struct HoldModifier: ViewModifier {
         }
     }
 
-    private func actions(on view: some View, item: HoldTarget, stage: HoldStage) -> some View {
-        let menu = item.actions.reduce(AnyView(view)) { result, action in
-            AnyView(result.accessibilityAction(named: Text(verbatim: action.title), action.run))
+    @ViewBuilder private func actions(_ item: HoldTarget, _ stage: HoldStage) -> some View {
+        Button("说一句") { stage.typed = HeldWords(target: item.what, text: "") }
+        ForEach(item.actions) { action in
+            Button { action.run() } label: { Text(verbatim: action.title) }
         }
-        return AnyView(menu.accessibilityAction(named: Text("说一句")) {
-            stage.typed = HeldWords(target: item.what, text: "")
-        })
     }
 }
 

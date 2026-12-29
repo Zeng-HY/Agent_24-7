@@ -106,6 +106,7 @@ final class ShareViewController: UIViewController {
         var reason: any Error = MediaInbox.Failure.unreadable, called: String?
         // What lies in an address is only the address.
         ways: for way in ShareLanding.Way.allCases where way != .bytes || source.type != .fileURL {
+            guard wants(source) else { return }
             let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName ?? called,
                                        name: source.name, ending: source.type == .fileURL ? nil : source.type.preferredFilenameExtension)
             do {
@@ -126,7 +127,6 @@ final class ShareViewController: UIViewController {
                 if let turned { note(turned.place) }
                 keepNotes()
                 #endif
-                if closed { return }
                 // It has been read, and asking in another way brings the same file.
                 switch reason {
                 case MediaInbox.Failure.tooLarge, MediaInbox.Failure.empty: break ways
@@ -134,32 +134,54 @@ final class ShareViewController: UIViewController {
                 }
             }
         }
+        guard !closed else { return }
         share.lost(source.id, reason, called: called)
         keepNotes()
     }
 
+    /// The page is there, and nobody has taken this file out.
+    private func wants(_ source: Source) -> Bool { !closed && share.items.contains { $0.id == source.id } }
+
     /// The other app may take its file away as soon as a callback returns, so it is copied inside of it.
     private func fetch(_ source: Source, _ way: ShareLanding.Way, _ landing: ShareLanding) async throws -> URL {
-        let type = source.type.identifier
+        let type = source.type.identifier, answer = ShareAnswer()
+        let watch = Task { await self.watch(source, answer) }
+        defer { watch.cancel() }
         return try await withCheckedThrowingContinuation { done in
+            answer.wait(done)
             switch way {
             case .copy:
                 loads[source.id] = source.provider.loadFileRepresentation(forTypeIdentifier: type) { @Sendable file, error in
-                    done.resume(with: landing.take(file, error))
+                    answer.give { landing.take(file, error) }
                 }
             case .place:
                 loads[source.id] = source.provider.loadInPlaceFileRepresentation(forTypeIdentifier: type) { @Sendable file, _, error in
-                    done.resume(with: landing.read(file, error))
+                    answer.give { landing.read(file, error) }
                 }
             case .item:
                 source.provider.loadItem(forTypeIdentifier: type, options: nil) { @Sendable item, error in
-                    done.resume(with: landing.unpack(item, error))
+                    answer.give { landing.unpack(item, error) }
                 }
             case .bytes:
                 loads[source.id] = source.provider.loadDataRepresentation(forTypeIdentifier: type) { @Sendable data, error in
-                    done.resume(with: landing.unpack(data as NSData?, error))
+                    answer.give { landing.unpack(data as NSData?, error) }
                 }
             }
+        }
+    }
+
+    /// Some apps never answer, and a few such files would hold up all the others. So one is not waited for any more when it was taken out,
+    /// or when nothing has moved for two minutes: an app may take its time to pack a film or to fetch it from the cloud.
+    private func watch(_ source: Source, _ answer: ShareAnswer) async {
+        var moved = ContinuousClock.now, part = -1.0
+        while !Task.isCancelled {
+            let now = loads[source.id]?.fractionCompleted ?? 0
+            if now != part { (moved, part) = (.now, now) }
+            if !wants(source) || .now - moved > .seconds(120) {
+                if answer.give({ .failure(CocoaError(.userCancelled)) }) { loads[source.id]?.cancel() }
+                return
+            }
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
@@ -223,6 +245,24 @@ final class ShareViewController: UIViewController {
     private func note(_ line: String) { DiagnosticsLog.shared.note("share " + line) }
 
     private func keepNotes() { MediaGroup.notes = DiagnosticsLog.shared.recent.joined(separator: "\n") }
+}
+
+/// The answer to one question for a file. Only the first one counts; a later one is not even looked at.
+nonisolated private final class ShareAnswer: Sendable {
+    private let asked = OSAllocatedUnfairLock<CheckedContinuation<URL, any Error>?>(initialState: nil)
+
+    func wait(_ done: CheckedContinuation<URL, any Error>) {
+        asked.withLock { $0 = done }
+    }
+
+    @discardableResult func give(_ file: () -> Result<URL, any Error>) -> Bool {
+        let done = asked.withLock { waiting in
+            defer { waiting = nil }
+            return waiting
+        }
+        done?.resume(with: file())
+        return done != nil
+    }
 }
 
 /// Where one file goes, for the callbacks that come from anywhere.
