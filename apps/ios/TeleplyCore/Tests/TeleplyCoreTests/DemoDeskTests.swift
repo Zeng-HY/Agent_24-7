@@ -250,10 +250,8 @@ struct DemoDeskTests {
                     }
                     let choices = try data(desk.get("/api/desk/choices", ["key": record.key]))
                     try check(choices)
-                    if record.app != "antigravity" {
-                        #expect(DeskChoices(choices).models.count == 2)
-                        #expect(DeskChoices(choices).permissions.count == 2)
-                    }
+                    #expect(DeskChoices(choices).models.count == 2)
+                    #expect(DeskChoices(choices).permissions.count == 2)
                 }
                 time.move(60)
             }

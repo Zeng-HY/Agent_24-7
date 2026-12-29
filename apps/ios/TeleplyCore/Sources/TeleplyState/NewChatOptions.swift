@@ -108,10 +108,11 @@ public struct NewChatOptions {
 
     public var permissionRows: [JSONValue] {
         guard caps.offersNewPermission(app) else { return [] }
-        return permissions["options"].array.filter {
+        let rows = permissions["options"].array.filter {
             let value = $0["value"].string()
             return !value.isEmpty && value != "plan"
         }
+        return riskyLast(rows, risky: Self.dangerous)
     }
 
     public static func dangerous(_ row: JSONValue) -> Bool {

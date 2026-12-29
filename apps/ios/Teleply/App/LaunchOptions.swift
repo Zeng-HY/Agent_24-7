@@ -74,7 +74,8 @@ enum LaunchOptions {
     }
 
     /// -TeleplyUnhurried: for the simulated finger, which needs a second or two for every look at the screen: words just said can be
-    /// taken back for twelve seconds, and what the sample's computer is doing at the start takes four times as long.
+    /// taken back for twelve seconds, and what the sample's computer is doing at the start goes on for minutes, however late the app
+    /// itself came up.
     nonisolated static var unhurried: Bool { flag("-TeleplyUnhurried") }
 
     /// -TeleplyCountdown <seconds>: how long the words of 语音提问 stand on the capsule before they go out, for a walk that taps them.

@@ -403,6 +403,11 @@ private extension ComputerState {
                 var capabilities = agent["capabilities"].object
                 capabilities["send_modes"] = ["send", "steer"]
                 capabilities["steer"] = true
+                if agent["id"] == "antigravity" {
+                    // What a new conversation can take with it, as the real one says it (agents/antigravity.py).
+                    capabilities["settings"] = ["model", "permission"]
+                    for name in ["new_projectless", "new_permission_options", "new_attachments"] { capabilities[name] = true }
+                }
                 fields["capabilities"] = .object(capabilities)
                 if story.english {
                     var ui = agent["ui"].object
@@ -478,6 +483,7 @@ private extension ComputerState {
         case "/api/chat/new/options", "/api/agents/antigravity/options":
             // Keep simulator tests on the same capability and receipt contract as a connected computer.
             let native = route == "/api/chat/new/options"
+            let app = native ? app : "antigravity"
             let desktop = native && (app == "codex" || app == "claude")
             let advanced = desktop && app == "codex"
             let choices = story.choices(app)["model"]["options"].array
@@ -488,22 +494,34 @@ private extension ComputerState {
                 case ("claude", 1): levels = ["low", "medium", "high", "xhigh", "max"]
                 case ("deepseek", 0): levels = ["off", "low", "high", "max"]
                 case ("deepseek", 1): levels = ["low", "high", "max"]
+                case ("antigravity", _): levels = ["high", "medium", "low"]
                 default: levels = ["low", "medium", "high"]
                 }
                 return ["id": row["value"], "label": row["label"], "supports_fast": .bool(advanced && index == 0),
                         "default_effort": advanced ? "medium" : "high",
-                        "efforts": .array(levels.map { ["id": .string($0), "label": .string($0)] })]
+                        "efforts": .array(levels.map { ["id": .string($0), "label": .string(native ? $0 : $0.capitalized)] })]
             }
             let groups: [JSONValue] = folders.map { ["id": $0["path"], "name": $0["name"], "folders": [$0["path"]]] }
             var options: [String: JSONValue] = [
-                "models": .array(native ? models : []), "projects": .array(groups),
-                "default_model_id": native ? models.first?["id"] ?? "" : "",
+                "models": .array(models), "projects": .array(groups),
+                "default_model_id": models.first?["id"] ?? "",
                 "teleply_new": ["create_folder": .bool(desktop), "parent_label": "Demo Projects",
                                 "plan": .bool(desktop), "managed": .bool(advanced),
                                 "goal": .bool(advanced), "fast": .bool(advanced)],
                 "default_project": groups.first?["id"] ?? ""
             ]
             if advanced { options["default_effort_id"] = "medium" }
+            if !native {
+                let asks = story.word("运行命令前问你", "Ask before running commands")
+                options["permissions"] = [
+                    "options": [["value": "turbo", "name": .string(story.word("全自动", "Full access")), "confirm": true,
+                                 "description": .string(story.word("运行命令、改文件都不问你", "Runs commands and edits files without asking"))],
+                                ["value": "auto", "name": .string(asks), "confirm": false,
+                                 "description": .string(story.word("改项目里的文件不问，运行命令前先问你", "Edits project files freely, asks before commands"))]],
+                    "effective_value": "auto",
+                    "default_label": .string(story.word("跟电脑上的设置（现在是：运行命令前问你）", "As set on the computer (now: ask before running commands)"))
+                ]
+            }
             result = .object(options)
         case "/api/console/layout":
             let keys = pins.compactMap { pin in listed.first { $0.row == pin && $0.parent.isEmpty }?.key }

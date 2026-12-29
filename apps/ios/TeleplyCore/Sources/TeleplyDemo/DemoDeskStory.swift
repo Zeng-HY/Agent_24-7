@@ -305,11 +305,16 @@ struct DemoDeskStory: Sendable {
         case "claude": pair = ["Sonnet", "Opus"]
         case "codex": pair = ["Standard", "Mini"]
         case "deepseek": pair = ["Chat", "Reasoner"]
+        case "antigravity": pair = ["Pro", "Flash"]
         default: return [:]
         }
         let models: [JSONValue] = pair.enumerated().map { index, name in
             var row: [String: JSONValue] = ["value": .string(name.lowercased()), "label": .string(name)]
-            if levels {
+            if levels, app == "antigravity" {
+                // It names them from much to little, and in English.
+                row["efforts"] = .array(["high", "medium", "low"].map { ["value": .string($0), "label": .string($0.capitalized)] })
+                row["effort"] = "high"
+            } else if levels {
                 let all = [("low", "低"), ("medium", "中"), ("high", "高"), ("xhigh", "极高"), ("max", "最高"), ("ultra", "Ultra")]
                 let count = app == "codex" && index == 0 ? 6 : app == "claude" && index == 1 ? 5 : 3
                 row["efforts"] = .array(all.prefix(count).map { ["value": .string($0.0), "label": .string(word($0.1, $0.0.capitalized))] })

@@ -62,9 +62,6 @@ final class ShareViewController: UIViewController {
         let kinds = offered.map { ($0, Self.kind($0)) }
         // What they are, not what they are called.
         note("\(offered.count): " + kinds.map { ($1?.identifier ?? "-") + ($0.suggestedName == nil ? "" : "+") }.joined(separator: " "))
-        #if DEBUG
-        for (at, one) in offered.enumerated() { note("offer \(at) \(one.registeredTypeIdentifiers) in place \(one.registeredTypeIdentifiers(fileOptions: .openInPlace)) \(String(describing: one).prefix(200))") }
-        #endif
         let wanted = kinds.compactMap { provider, type in type.map { (provider, $0) } }
         let sources = wanted.enumerated().map { id, pair in
             Source(id: id, provider: pair.0, type: pair.1, name: Self.name(pair.0, pair.1, wanted.count > 1 ? id + 1 : nil))
@@ -107,11 +104,13 @@ final class ShareViewController: UIViewController {
 
     private func load(_ source: Source, _ inbox: MediaInbox, _ batch: String) async {
         var reason: any Error = MediaInbox.Failure.unreadable, called: String?
-        // What lies in an address is only the address.
-        ways: for way in ShareLanding.Way.allCases where way != .bytes || source.type != .fileURL {
+        // Of a bare address a copy, or what is in it, is only the address once more (12-30).
+        let bare = source.type == .fileURL
+        let open: [ShareLanding.Way] = bare ? [.item] : ShareLanding.Way.allCases
+        ways: for way in open {
             guard wants(source) else { return }
             let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName ?? called,
-                                       name: source.name, ending: source.type == .fileURL ? nil : source.type.preferredFilenameExtension)
+                                       name: source.name, ending: bare ? nil : source.type.preferredFilenameExtension, bare: bare)
             do {
                 let file = try await fetch(source, way, landing)
                 loads[source.id] = nil
@@ -128,7 +127,6 @@ final class ShareViewController: UIViewController {
                 note("\(source.id) \(way) \(bridged.domain) \(bridged.code)" + (cause.map { " \($0.domain) \($0.code)" } ?? ""))
                 #if DEBUG
                 if let turned { note(turned.place) }
-                note("\(source.id) \(way) IN FULL " + String(String(describing: bridged).prefix(900)))
                 keepNotes()
                 #endif
                 // It has been read, and asking in another way brings the same file.
@@ -272,8 +270,8 @@ nonisolated private final class ShareAnswer: Sendable {
 /// Where one file goes, for the callbacks that come from anywhere.
 nonisolated private struct ShareLanding: Sendable {
     /// The ways to a file, tried one after the other: a copy made for us, the file where it lies, whatever else the other app gives, and
-    /// last what is in the file. An app may hand over the address of a copy that is gone by the time we look (12-29); then the system reads
-    /// it over there and brings what it read.
+    /// last what is in the file. One that is only written when somebody asks for it may come in none of them: the system takes its copy
+    /// away before it can be opened here (12-30).
     enum Way: CaseIterable, Sendable { case copy, place, item, bytes }
 
     /// It was there, but it does not come along; now it is known at least what it is called.
@@ -290,6 +288,8 @@ nonisolated private struct ShareLanding: Sendable {
     /// For something that comes without a file of its own.
     let name: String
     let ending: String?
+    /// The other app gives nothing but the address of its file.
+    let bare: Bool
 
     func take(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
         guard let file else { return .failure(error ?? MediaInbox.Failure.unreadable) }
@@ -302,10 +302,6 @@ nonisolated private struct ShareLanding: Sendable {
 
     func read(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
         guard let file else { return take(nil, error) }
-        #if DEBUG
-        let there = FileManager.default.fileExists(atPath: file.path)
-        DiagnosticsLog.shared.note("share \(id) at once: there \(there) " + file.path.suffix(90))
-        #endif
         let allowed = file.startAccessingSecurityScopedResource()
         defer { if allowed { file.stopAccessingSecurityScopedResource() } }
         var refused: NSError?
@@ -316,6 +312,7 @@ nonisolated private struct ShareLanding: Sendable {
 
     func unpack(_ item: (any NSSecureCoding)?, _ error: (any Error)?) -> Result<URL, any Error> {
         if let file = item as? URL { return read(file, error) }
+        if bare { return read((item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }, error) }
         let data: Data?
         let kind: String?
         if let picture = item as? UIImage {

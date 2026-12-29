@@ -99,13 +99,15 @@ final class GoldTour: WalkCase {
         XCTAssertTrue(w.element("new.fast").isSelected, "Codex lost its Fast")
         w.tap("new.source.deepseek")
         w.shows("new", "Chat", "high", "DeepSeek's own")
+        // This one names its levels from much to little, and what needs a second tap first; the bars go from little to much.
         w.tap("new.source.antigravity")
-        w.settle()
-        XCTAssertFalse(w.element("new.effort").exists, "Antigravity has no levels")
+        w.shows("new", "Pro", "High", "Antigravity's own")
+        w.snap("panel-antigravity")
+        w.tapStop("new.effort", 0, of: 3)
+        w.shows("new", "Pro", "Low", "Antigravity's lowest stands at the left")
         w.closePanel()
+        w.shows("main", "Pro", "Low", "The main page shows Antigravity's")
         w.snap("main-antigravity")
-        XCTAssertFalse(w.element("main.effort").exists, "Antigravity has no levels on the main page")
-        _ = w.ready("main.box")
     }
 
     /// What is sent is what the bar showed, and the next new conversation starts from there.

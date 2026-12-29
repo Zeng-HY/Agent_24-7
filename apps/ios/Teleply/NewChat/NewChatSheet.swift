@@ -46,6 +46,10 @@ struct NewChatSheet: View {
         stand?.leaves == true ? nil : entering.flatMap { stands || !$0.waits(inSheet: stand == nil) ? $0 : nil }
     }
     private var held: Bool { attachments.busy || pick.shown }
+    /// Everything but the words rests while the message goes out and while a question about the permission stands open. A field that is
+    /// switched off lets go of the keyboard, and the panel would move away with it: under the finger, or in its last moment (12-30). What
+    /// is typed while the message goes out the draft does not take.
+    private var resting: Bool { workspace.busy || confirming != nil }
     private var app: String { model.pendingNew?.app ?? workspace.key?.app ?? model.app }
     private var ready: Bool {
         workspace.key?.app == app && workspace.key?.chat == "@new" && workspace.ready && workspace.pane == "new"
@@ -78,13 +82,12 @@ struct NewChatSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 VStack(alignment: .leading, spacing: 12) {
-                    sources
+                    sources.disabled(resting)
                     message
-                    notices
-                    folderRow
-                    NewModelControl(workspace: workspace, showing: $choosing)
+                    notices.disabled(resting)
+                    folderRow.disabled(resting)
+                    NewModelControl(workspace: workspace, showing: $choosing).disabled(resting)
                 }
-                .disabled(workspace.busy || confirming != nil)
                 .overlay { cancelSurface }
                 if ready && !(app == "claude" && options.mode == "plan") {
                     NewPermissionControl(workspace: workspace, confirming: $confirming)
@@ -296,7 +299,7 @@ struct NewChatSheet: View {
                 .frame(maxWidth: .infinity, minHeight: attached ? 0 : 92, alignment: .topLeading)
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
             if ready {
-                AttachmentTiles(workspace: workspace, saved: saved)
+                AttachmentTiles(workspace: workspace, saved: saved).disabled(resting)
                 if let key {
                     DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder, currentKey: {
                         guard workspace.key == key, workspace.pane == "new", workspace.ready, !workspace.busy else { return nil }
@@ -304,6 +307,7 @@ struct NewChatSheet: View {
                     }, speak: $speaking, lead: -15.5) { mic in
                         AnyView(AttachButton(model: model, app: app, enabled: available, onNew: true, lead: mic ? 2.5 : nil))
                     }
+                    .disabled(resting)
                 }
             }
         }

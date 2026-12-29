@@ -139,6 +139,16 @@ struct NewFirstSendTests {
         #expect(!options.offers("create_folder") && !options.offersFast)
     }
 
+    /// Antigravity names what needs a second tap first: on every slider it stands at the far end all the same.
+    @Test func whatNeedsASecondTapStandsAtTheFarEnd() {
+        let agent: JSONValue = ["permissions": ["options": [["value": "turbo", "confirm": true], ["value": "auto"]]]]
+        let caps = AgentCapabilities(new: true, newPermissionOptions: true, settings: ["model"])
+        let options = NewChatOptions(app: "antigravity", data: ["models": agent], saved: [:], caps: caps, current: true)
+        #expect(options.permissionRows.map { $0["value"].string() } == ["auto", "turbo"])
+        let choices = DeskChoices(["permission": ["options": [["value": "turbo", "danger": true], ["value": "auto"], ["value": "read"]]]])
+        #expect(choices.permissions.map(\.value) == ["auto", "read", "turbo"])
+    }
+
     @Test func liveStateChecksActualGoalAndTierInsteadOfOfferedCapabilities() {
         var job = NewJob(request: rid, app: "codex", folder: "", projectless: true, label: "", text: "目标",
                          body: ["settings": ["goal": true, "speed": "fast"]], pending: [:], created: 1)

@@ -20,7 +20,7 @@ nonisolated final class DemoHolder: Sendable {
         let next = LaunchOptions.siteShots
             ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
             : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo,
-                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english, pace: LaunchOptions.unhurried ? 12 : 1))
+                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english, pace: LaunchOptions.unhurried ? 60 : 1))
         next.network = chosen.withLock { $0 }
         world.withLock { $0 = next }
         return DemoTransport(world: next)

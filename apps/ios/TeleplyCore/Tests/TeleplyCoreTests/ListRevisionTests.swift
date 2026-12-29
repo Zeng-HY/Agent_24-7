@@ -73,7 +73,11 @@ struct ListRevisionTests {
         #expect(await server.checks == baseline)
         #expect(pacer.waits.withLock { $0.contains(.seconds(1)) })
         model.busyLanes.remove(.list)
-        try await Task.sleep(for: .milliseconds(200))
+        // A busy machine may need far longer than the second it has to wait for.
+        for _ in 0..<500 {
+            if await server.checks > baseline { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(await server.checks > baseline)
     }
 

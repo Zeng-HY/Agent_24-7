@@ -24,3 +24,9 @@ public func lowFirst<Level>(_ levels: [Level], id: (Level) -> String) -> [Level]
     let falls = steps.count > 1 && zip(steps, steps.dropFirst()).allSatisfy { $0 > $1 }
     return falls ? levels.reversed() : levels
 }
+
+/// What it may do by itself goes from little to much as well: a choice that needs a second tap stands at the far end, wherever
+/// the computer names it (Antigravity names it first).
+public func riskyLast<Choice>(_ choices: [Choice], risky: (Choice) -> Bool) -> [Choice] {
+    choices.filter { !risky($0) } + choices.filter(risky)
+}

@@ -653,7 +653,7 @@ public struct DeskChoices: Sendable, Equatable {
             model.hint = one["hint"].string()
             return model
         }
-        permissions = DeskValue.list(json["permission"]["options"])
+        permissions = riskyLast(DeskValue.list(json["permission"]["options"])) { $0.danger }
         whenIs = json["when"].object.mapValues { $0.string() }
     }
 
