@@ -295,6 +295,8 @@ struct SharePage: View {
             .lineSpacing(6)
             .tint(Gilt.gold)
             .lineLimit(2...6)
+            // It shares the height with the free room below, and would give up its second line while that room is still there.
+            .fixedSize(horizontal: false, vertical: true)
             .focused($typing)
             .disabled(!workspace.ready)
             .accessibilityLabel(Text("首条消息"))
