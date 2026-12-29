@@ -303,6 +303,7 @@ final class GoldTour: WalkCase {
             let before = w.element("directory.recent.claude:trip").frame
             w.tapElement(usage, "usage")
             _ = w.ready("directory.usage.panel")
+            w.settle()
             w.snap("list-usage")
             w.tap("directory.usage")
             w.gone("directory.usage.panel", "The usage stayed open")
@@ -556,6 +557,7 @@ final class GoldTour: WalkCase {
         if w.element("directory.usage").exists {
             w.tap("directory.usage")
             _ = w.ready("directory.usage.panel")
+            w.settle()
             w.snap("list-usage")
             w.tap("directory.usage")
         }
