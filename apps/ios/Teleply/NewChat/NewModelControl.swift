@@ -168,6 +168,19 @@ struct NewPermissionControl: View {
         row["name"].string(or: row["label"].string(or: row["value"].string()))
     }
 
+    /// The warning stands beside the rail. A line under it would lift the rail away from the finger that has to tap it once more; only the
+    /// largest type has the rail in a line of its own.
+    private func words(_ label: String) -> some View {
+        let asked: Bool = confirming != nil
+        let fade: Animation? = still ? nil : .easeOut(duration: 0.16)
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+            if let choice = confirming, !typeSize.isAccessibilitySize { warning(choice, label).transition(.opacity) }
+        }
+        .foregroundStyle(asked ? Color.red : Color.primary)
+        .animation(fade, value: asked)
+    }
+
     /// What the permission asked about allows.
     private func warning(_ choice: JSONValue, _ label: String) -> some View {
         Text(verbatim: choice["description"].string(or: L("确认选择此权限")))
@@ -193,14 +206,7 @@ struct NewPermissionControl: View {
                 } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 21)
-                        // The warning stands beside the rail. A line under it would lift the rail away from the finger that has to tap it
-                        // once more; only the largest type has the rail in a line of its own.
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(label)
-                            if let choice = confirming, !typeSize.isAccessibilitySize { warning(choice, label).transition(.opacity) }
-                        }
-                        .foregroundStyle(confirming == nil ? Color.primary : Color.red)
-                        .animation(still ? nil : .easeOut(duration: 0.16), value: confirming == nil)
+                        words(label)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .multilineTextAlignment(.leading)

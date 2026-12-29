@@ -71,6 +71,8 @@ struct HomeFeed: ViewModifier {
     @State private var selection: Chat?
     /// The only assistant shown that the draft already went to. A conversation opened and left afterwards keeps its own.
     @State private var aimed: String?
+    /// Something came while everything moved, and now it stands.
+    private var due: Bool { state.needsUpdate && !state.scrolling && !state.sliding && !stage.busy }
 
     func body(content: Content) -> some View {
         @Bindable var page = state
@@ -96,9 +98,7 @@ struct HomeFeed: ViewModifier {
                 if stage.busy && !changed && old.down == new.down { state.needsUpdate = true }
                 else { state.refresh(model, force: changed || old.down != new.down) }
             }
-            .following(state.needsUpdate && !state.scrolling && !state.sliding && !stage.busy) { _, due in
-                if due { state.refresh(model) }
-            }
+            .following(due) { _, now in if now { state.refresh(model) } }
             .following(HomeAim(model, state)) { _, now in aim(now) }
             .task(id: model.homePlace) {
                 guard model.homePlace != nil else { return }
