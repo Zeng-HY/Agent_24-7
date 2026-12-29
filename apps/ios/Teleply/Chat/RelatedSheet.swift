@@ -65,6 +65,7 @@ struct RelatedSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.backward") }
                         .accessibilityLabel(Text("返回"))
+                        .accessibilityIdentifier("related.back")
                 }
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 8) {

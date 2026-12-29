@@ -222,7 +222,8 @@ struct ConversationView: View {
         .safeAreaBar(edge: .top) {
             VStack(alignment: .leading) {
                 if newLook { pageHeader(control) }
-                if let chat = model.chat, chat.branchLabel != nil, !chat.parent.isEmpty {
+                // There the way back stands in the window at the right.
+                if !newLook, let chat = model.chat, chat.branchLabel != nil, !chat.parent.isEmpty {
                     Button(chat.parentTitle.isEmpty ? L("返回主对话") : LF("返回主对话 · %@", chat.parentTitle)) {
                         model.openParent()
                     }

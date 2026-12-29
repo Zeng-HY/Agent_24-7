@@ -537,9 +537,12 @@ public final class ShareModel {
         for item in items { lift(item.id) }
     }
 
+    /// There is at least one file to keep, or it is still on its way here.
+    public var canKeep: Bool { stage == .open && items.contains { $0.file != nil || $0.problem == nil } }
+
     /// 存到遥应: files and words wait in the app, which adds them to whatever conversation the person opens.
     public func keep() {
-        guard stage == .open, !items.isEmpty, let batch, let inbox else { return }
+        guard canKeep, let batch, let inbox else { return }
         stage = .keeping
         note = nil
         outgoing = words

@@ -94,6 +94,10 @@ private struct NewModelTable: View {
     }
 
     var body: some View {
+        let families = families
+        // 自动, one line for each, and the way back to the model's own level when another is chosen.
+        let lines = 1 + (typeSize.isAccessibilitySize ? workspace.newOptions.models.count : families.count)
+            + (workspace.newOptions.changedEffort ? 1 : 0)
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 pick([:], label: L("自动"))
@@ -123,7 +127,8 @@ private struct NewModelTable: View {
             }
             .padding(12)
         }
-        .frame(width: 300, height: min(380, CGFloat(families.count + 2) * 48 + 24))
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 300, height: min(380, CGFloat(lines) * 46 + 22))
         .font(.body)
     }
 

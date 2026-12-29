@@ -216,7 +216,7 @@ final class GoldTour: WalkCase {
         _ = w.wait(w.app.buttons["引用对话"].firstMatch, "引用对话")
         w.at(0.5, 0.08).tap()
         w.settle()
-        if photos.exists && photos.isHittable { w.at(0.5, 0.2).tap() }
+        if photos.exists { w.at(0.5, 0.2).tap() }
         w.settle()
         w.closePanel()
         // From the main page the menu comes by itself.
@@ -541,8 +541,7 @@ final class GoldTour: WalkCase {
         w.tapStop("main.effort", 4, of: 7)
         w.snap("main")
         w.tap("main.box")
-        _ = w.ready("new.source.codex")
-        Thread.sleep(forTimeInterval: 0.8)
+        w.onTheKeyboard("in this look")
         w.snap("panel-keyboard")
         w.closePanel()
         w.tap("main.model")
@@ -551,7 +550,7 @@ final class GoldTour: WalkCase {
         w.pickModel("Standard", open: true)
         w.snap("panel")
         w.closePanel()
-        w.tap("home.directory")
+        w.openList()
         _ = w.ready("directory.recent.claude:trip")
         w.snap("list")
         if w.element("directory.usage").exists {
@@ -574,11 +573,10 @@ final class GoldTour: WalkCase {
         let w = launch("en", unhurried: true)
         w.snap("main")
         w.tap("main.box")
-        _ = w.ready("new.source.codex")
-        Thread.sleep(forTimeInterval: 0.8)
+        w.onTheKeyboard("in English")
         w.snap("panel")
         w.closePanel()
-        w.tap("home.directory")
+        w.openList()
         _ = w.ready("directory.recent.claude:trip")
         w.snap("list")
     }
@@ -587,20 +585,24 @@ final class GoldTour: WalkCase {
         let w = launch("large", unhurried: true)
         w.snap("main")
         w.tap("main.model")
-        _ = w.ready("new.source.codex")
-        Thread.sleep(forTimeInterval: 1.2)
+        _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 15)
         w.snap("models")
+        w.pickModel("Standard", open: true)
+        w.snap("panel")
+        w.closePanel()
+        w.tap("main.box")
+        w.onTheKeyboard("with the largest text")
+        w.snap("panel-keyboard")
         w.app.terminate()
         let list = launch("large", unhurried: true, family: true)
-        list.tap("home.directory")
+        list.openList()
         _ = list.ready("directory.recent.claude:trip")
         list.snap("list")
     }
 
     @MainActor func testLandscape() {
         let w = launch("landscape", unhurried: true)
-        let old = XCUIDevice.shared.orientation
-        defer { XCUIDevice.shared.orientation = old }
+        defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 1.2)
         w.snap("main")

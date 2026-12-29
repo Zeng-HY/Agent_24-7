@@ -64,6 +64,7 @@ private struct GrownPanel: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var stand = PanelStand()
+    @State private var anchor = PanelAnchor()
     /// The box it comes out of or goes back into. Nil: it comes up from below the screen.
     @State private var box: CGRect?
     /// 0: there; 1: in its place.
@@ -96,6 +97,7 @@ private struct GrownPanel: View {
             }
             .ignoresSafeArea()
         }
+        .background { PanelAnchorView(anchor: anchor) }
         .environment(stand)
         .onAppear(perform: prepare)
         .task {
@@ -201,20 +203,16 @@ private struct GrownPanel: View {
         }
     }
 
-    /// The workspace has closed it: the message is on its way, or something else takes its place. It makes room quickly.
+    /// The workspace has closed it: the message is on its way, or something else takes its place. Its words and files are taken out of it in
+    /// the same moment, and the page under it is another one already. So the panel itself goes at once, and what the screen showed a moment
+    /// ago fades over the new page.
     private func vanish() {
         guard !leaving else { return }
         leaving = true
         begin()
+        anchor.fade()
         dismissHomeKeyboard()
-        let mine = turn
-        withAnimation(.linear(duration: 0.1)) { words = 0 }
-        withAnimation(.easeOut(duration: 0.16), completionCriteria: .logicallyComplete) {
-            (dim, paper) = (0, 0)
-            if !still { down += 14 }
-        } completion: {
-            if turn == mine { end() }
-        }
+        gone()
     }
 
     private func begin() {
@@ -227,6 +225,39 @@ private struct GrownPanel: View {
         chrome.newMoves = false
         gone()
     }
+}
+
+/// The panel's place in the window, for what only UIKit can do.
+private final class PanelAnchor {
+    weak var view: UIView?
+
+    /// All that the window shows until now, as a picture that fades. The keyboard lies in a window of its own and goes down by itself.
+    func fade() {
+        guard let window = view?.window, let picture = window.snapshotView(afterScreenUpdates: false) else { return }
+        picture.frame = window.bounds
+        picture.isUserInteractionEnabled = false
+        window.addSubview(picture)
+        Task {
+            // The page under it is only being built now. A motion that began before that would be half over when it is first seen.
+            try? await Task.sleep(for: .milliseconds(34))
+            UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { picture.alpha = 0 } completion: { _ in
+                picture.removeFromSuperview()
+            }
+        }
+    }
+}
+
+private struct PanelAnchorView: UIViewRepresentable {
+    let anchor: PanelAnchor
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        anchor.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// Where the panel stands at rest, in points of the window: its upper and lower edge and its width, and how much of its foot stays free for
@@ -319,8 +350,7 @@ private struct PanelGrowth<Panel: View>: View, nonisolated Animatable {
     var body: some View {
         let now = edges
         let shape = RoundedRectangle(cornerRadius: box == nil ? 46 : 28 + 18 * grown, style: .continuous)
-        Rectangle().fill(NewPaper.color)
-            .opacity(paper)
+        sheet(now)
             .frame(width: now.width, height: now.height)
             .overlay(alignment: .top) {
                 panel
@@ -340,6 +370,22 @@ private struct PanelGrowth<Panel: View>: View, nonisolated Animatable {
             }
             .offset(x: now.minX, y: now.minY)
             .frame(width: window.width, height: window.height, alignment: .topLeading)
+    }
+
+    /// The paper is whole from the first moment. Only where the box stands it comes and goes by [paper], over the box's own words.
+    @ViewBuilder private func sheet(_ now: CGRect) -> some View {
+        if let place = box?.offsetBy(dx: -now.minX, dy: -now.minY) {
+            ZStack {
+                // A point under the other one, so that no seam is ever seen.
+                Path(CGRect(origin: .zero, size: now.size))
+                    .subtracting(Path(roundedRect: place.insetBy(dx: 1, dy: 1), cornerRadius: 27, style: .continuous))
+                    .fill(NewPaper.color)
+                Path(roundedRect: place, cornerRadius: 28, style: .continuous).fill(NewPaper.color)
+                    .opacity(paper)
+            }
+        } else {
+            Rectangle().fill(NewPaper.color).opacity(paper)
+        }
     }
 }
 

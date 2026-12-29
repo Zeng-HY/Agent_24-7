@@ -93,7 +93,7 @@ enum LaunchOptions {
     nonisolated static var english: Bool { Locale.preferredLanguages.first?.hasPrefix("en") == true }
 
     /// -TeleplyShareWalk <n>: the system's share sheet comes up with n sample recordings when a walk asks for it (ShareTour). 0: none.
-    /// -TeleplySharePictures: large photos instead.
+    /// -TeleplySharePictures: large photos instead. -TeleplyShareMixed: handed over in every way another app may choose.
     nonisolated static var shareWalk: Int {
         #if DEBUG
         return UserDefaults.standard.integer(forKey: "TeleplyShareWalk")
@@ -103,6 +103,7 @@ enum LaunchOptions {
     }
 
     nonisolated static var sharePictures: Bool { flag("-TeleplySharePictures") }
+    nonisolated static var shareMixed: Bool { flag("-TeleplyShareMixed") }
 
     /// -TeleplyAppearance light|dark overrides 外观 for the screenshots.
     static var colorScheme: ColorScheme? {

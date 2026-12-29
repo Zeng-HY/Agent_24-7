@@ -103,10 +103,11 @@ final class ShareViewController: UIViewController {
     }
 
     private func load(_ source: Source, _ inbox: MediaInbox, _ batch: String) async {
-        let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName, name: source.name,
-                                   ending: source.type == .fileURL ? nil : source.type.preferredFilenameExtension)
         var reason: any Error = MediaInbox.Failure.unreadable, called: String?
-        ways: for way in ShareLanding.Way.allCases {
+        // What lies in an address is only the address.
+        ways: for way in ShareLanding.Way.allCases where way != .bytes || source.type != .fileURL {
+            let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName ?? called,
+                                       name: source.name, ending: source.type == .fileURL ? nil : source.type.preferredFilenameExtension)
             do {
                 let file = try await fetch(source, way, landing)
                 loads[source.id] = nil
@@ -153,6 +154,10 @@ final class ShareViewController: UIViewController {
             case .item:
                 source.provider.loadItem(forTypeIdentifier: type, options: nil) { @Sendable item, error in
                     done.resume(with: landing.unpack(item, error))
+                }
+            case .bytes:
+                loads[source.id] = source.provider.loadDataRepresentation(forTypeIdentifier: type) { @Sendable data, error in
+                    done.resume(with: landing.unpack(data as NSData?, error))
                 }
             }
         }
@@ -222,8 +227,10 @@ final class ShareViewController: UIViewController {
 
 /// Where one file goes, for the callbacks that come from anywhere.
 nonisolated private struct ShareLanding: Sendable {
-    /// The ways to a file, tried one after the other: a copy made for us, the file where it lies, and whatever else the other app gives.
-    enum Way: CaseIterable, Sendable { case copy, place, item }
+    /// The ways to a file, tried one after the other: a copy made for us, the file where it lies, whatever else the other app gives, and
+    /// last what is in the file. An app may hand over the address of a copy that is gone by the time we look (12-29); then the system reads
+    /// it over there and brings what it read.
+    enum Way: CaseIterable, Sendable { case copy, place, item, bytes }
 
     /// It was there, but it does not come along; now it is known at least what it is called.
     struct TurnedAway: Error {

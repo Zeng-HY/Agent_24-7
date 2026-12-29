@@ -425,12 +425,13 @@ struct ShareTests {
         _ = try #require(share.expect((0..<23).map { "\($0).m4a" }))
         #expect(share.items.count == 20 && share.said != nil)
         for id in 1..<20 { share.remove(id) }
+        #expect(share.canKeep)
         // Its tile may be out of sight, so the sentence names it.
         share.lost(0, MediaInbox.Failure.tooLarge, called: "三小时的会")
         #expect(share.items[0].name == "三小时的会" && share.said?.contains("三小时的会") == true)
         try await until("the draft is there") { share.workspace.pane == "new" }
         share.write("听一下")
-        #expect(share.state(share.items[0]) == .failed && !share.canSend)
+        #expect(share.state(share.items[0]) == .failed && !share.canSend && !share.canKeep)
         share.remove(0)
         #expect(share.said == nil)
         try await until("words alone may go") { share.canSend }

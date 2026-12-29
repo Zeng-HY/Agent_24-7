@@ -53,7 +53,25 @@ soon() {
   if kill -0 "$pid" 2>/dev/null; then echo "Given up after 90 s: $*"; kill -KILL "$pid" 2>/dev/null || true; fi
   wait "$pid" 2>/dev/null || true
 }
-export -f film_start film_stop soon share_log
+# What the phone does by itself after its first start (widgets, health, news, photos) and whoever carries the system's log only get what the
+# walk leaves over. On the Intel machines they took more than half of it, and the app stood still for many seconds (12-29).
+calm() {
+  while sleep 4; do
+    ps -Ao pid=,nice=,comm= | awk '$2 < 19' | grep -E '/(diagnosticd|apsd|[A-Za-z0-9]*Widget[A-Za-z0-9]*|BackgroundShortcutRunner|FitnessIntelligence[A-Za-z]*|mediaanalysisd|photoanalysisd|healthd|finhealthd|healthappd|ReportCrash|NewsToday[0-9]*|dasd|mobileassetd|bird|cloudd|CacheDelete[A-Za-z]*|spotlightknowledged|searchd|suggestd|intelligence[a-z]*|knowledge[a-z-]*|modelcatalogd|generativeexperiencesd|siriinferenced|assistantd|proactived|triald|homed|passd|gamed|remindd|calaccessd|dataaccessd|newsd|weatherd|appstored|itunesstored|familycircled|nsurlsessiond|iconservicesagent|provjob[0-9]*|sysmond|mds|mds_stores|mdworker_shared)$' \
+      | awk '{print $1}' | xargs -n 24 sudo renice 19 -p >/dev/null 2>&1 || true
+  done
+}
+# In the first minutes everything on the phone wants to run at once. The walk begins when that is over, or after three minutes.
+quiet() {
+  local n=0 sum=0
+  while [ "$n" -lt 36 ]; do
+    sum=$(ps -Ao pcpu= | awk '{s += $1} END {print int(s)}')
+    [ "$sum" -ge 120 ] || break
+    sleep 5; n=$((n + 1))
+  done
+  echo "Quiet after $((n * 5)) s: $sum %"
+}
+export -f film_start film_stop soon share_log quiet
 export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
@@ -89,7 +107,7 @@ change(''' || true  # already booted is fine
     case " ${SYSTEM:-} " in *" large "*) xcrun simctl ui "$udid" content_size accessibility-large ;; esac
 ''')
 change('    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n',
-       '    film_start "$udid"\n    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n')
+       '    quiet\n    film_start "$udid"\n    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n')
 change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    share_log "$udid"\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
 p.write_text(t)
 PY
@@ -99,11 +117,17 @@ watch_walk() {
   while sleep 3; do
     [ -f "$log" ] || continue
     size=$(stat -f %z "$log" 2>/dev/null) || continue
-    if [ "$size" != "$old" ]; then old=$size; quiet=0; continue; fi
+    if [ "$size" != "$old" ]; then
+      old=$size; quiet=0
+      # Kept as they come: a walk that is ended early leaves something too.
+      cp apps/ios/build/shots/*.png apps/ios/build/shots/stalls*.txt "$results/" 2>/dev/null || true
+      cp "$log" "$results/$WHAT.steps.log" 2>/dev/null || true
+      continue
+    fi
     quiet=$((quiet + 3))
     if [ "$quiet" -ge 9 ] && [ "$n" -lt 12 ]; then
       n=$((n + 1)); quiet=0
-      { date -u; tail -n 1 "$log"; ps -Ao pid,pcpu,etime,comm -r | head -n 14; } > "$results/still-$n.txt" 2>&1 || true
+      { date -u; tail -n 1 "$log"; uptime; sysctl -n vm.swapusage; ps -Ao pid,nice,pcpu,etime,comm -r | head -n 14; } > "$results/still-$n.txt" 2>&1 || true
     fi
   done
 }
@@ -129,6 +153,8 @@ watch_walk &
 watcher=$!
 watch_share &
 sharer=$!
+calm &
+calmer=$!
 walk || status=$?
 film_stop
 [ "$status" -eq 0 ] || share_log booted
@@ -141,7 +167,7 @@ if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios
   walk || status=$?
 fi
 film_stop
-kill "$watcher" "$sharer" 2>/dev/null || true
+kill "$watcher" "$sharer" "$calmer" 2>/dev/null || true
 sudo chown -R "$(id -un)" "$results" 2>/dev/null || true
 cp apps/ios/build/shots/*.png "$results/" 2>/dev/null || true
 cp apps/ios/build/shots/stalls*.txt "$results/" 2>/dev/null || true

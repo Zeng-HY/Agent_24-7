@@ -57,7 +57,7 @@ final class WindowTour: WalkCase {
         w.tap("page.children")
         guard w.ready("related.claude:keys") != nil else { return }
         w.snap("related")
-        w.tapElement(w.app.buttons["返回"].firstMatch, "back")
+        w.tap("related.back")
         w.gone("related.claude:keys", "The list of subtasks stayed")
         w.tap("page.children.find")
         if !w.app.keyboards.firstMatch.waitForExistence(timeout: 12) { XCTFail("The search came without the keyboard") }
@@ -158,7 +158,7 @@ final class WindowTour: WalkCase {
         w.stillMain("The hold on a project")
         w.tap("home.directory")
         let party = w.app.buttons["年会"].firstMatch
-        for _ in 0..<4 where !(party.exists && party.isHittable) { w.drag(from: w.at(0.4, 0.7), dy: -260) }
+        for _ in 0..<4 where !w.inList(party) { w.drag(from: w.at(0.4, 0.7), dy: -260) }
         guard w.hittable(party, "the project 年会") else { return }
         party.press(forDuration: 0.8)
         guard w.ready("folder.ask", timeout: 15) != nil else { return }

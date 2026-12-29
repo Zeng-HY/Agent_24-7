@@ -3,27 +3,43 @@ import AVFoundation
 import TeleplyModel
 import UIKit
 
-/// -TeleplyShareWalk <n>: the system's share sheet over the app, with n short recordings handed over the way 语音备忘录 does it: one
-/// provider each that writes its file when asked, and no name but the file's own.
+/// -TeleplyShareWalk <n>: the system's share sheet over the app, with n short recordings handed over as files, without a name of their own.
 enum ShareWalk {
     static func begin() {
         let pictures = LaunchOptions.sharePictures
         guard let files = try? (1...max(1, LaunchOptions.shareWalk)).map({ try pictures ? picture($0) : recording($0) }) else { return }
-        let providers = files.map { file in
-            let provider = NSItemProvider()
-            provider.registerFileRepresentation(forTypeIdentifier: pictures ? "public.jpeg" : "com.apple.m4a-audio", visibility: .all) { done in
-                done(file, false, nil)
-                return nil
-            }
-            return provider
+        let sheet: UIActivityViewController
+        if LaunchOptions.shareMixed {
+            let providers = files.enumerated().map { index, file in provider(index, file, pictures ? "public.jpeg" : "com.apple.m4a-audio") }
+            sheet = UIActivityViewController(activityItemsConfiguration: UIActivityItemsConfiguration(itemProviders: providers))
+        } else {
+            sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
         }
-        let sheet = UIActivityViewController(activityItemsConfiguration: UIActivityItemsConfiguration(itemProviders: providers))
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         guard var top = scene?.keyWindow?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
         sheet.popoverPresentationController?.sourceView = top.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: 80, width: 1, height: 1)
         top.present(sheet, animated: true)
+    }
+
+    /// The three ways an app may take: the file itself; a file written when somebody asks, whose copy is gone again before the page can look
+    /// at it; what is in the file.
+    private static func provider(_ index: Int, _ file: URL, _ type: String) -> NSItemProvider {
+        if index % 3 == 0, let whole = NSItemProvider(contentsOf: file) { return whole }
+        let provider = NSItemProvider()
+        if index % 3 == 1 {
+            provider.registerFileRepresentation(forTypeIdentifier: type, visibility: .all) { done in
+                done(file, false, nil)
+                return nil
+            }
+        } else {
+            provider.registerDataRepresentation(forTypeIdentifier: type, visibility: .all) { done in
+                done(try? Data(contentsOf: file), nil)
+                return nil
+            }
+        }
+        return provider
     }
 
     private static func place(_ number: Int, _ name: String) throws -> URL {

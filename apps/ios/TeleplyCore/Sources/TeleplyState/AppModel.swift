@@ -102,6 +102,8 @@ public final class AppModel {
     /// A random id per sign-in that keeps this phone's records apart; kept across a sign-in that ran out when the
     /// same account comes back (it owns the same computer), since the relay gives no stable account id.
     @ObservationIgnored public var voiceIdentityChanged: @MainActor () -> Void = {}
+    /// Changes the page without the motion of a page that comes: it happens under the panel of a new conversation.
+    @ObservationIgnored public var underPanel: @MainActor (() -> Void) -> Void = { $0() }
     public internal(set) var scope = "" {
         didSet { if !oldValue.isEmpty && oldValue != scope { voiceIdentityChanged() } }
     }

@@ -63,6 +63,14 @@ struct TeleplyApp: App {
         QuickActionCoordinator.shared.model = model
         KeyVoice.shared.model = model
         model.voiceIdentityChanged = { KeyVoice.shared.forget() }
+        // The phone's own panel fades over the new page (GrownPanel). The iPad's sheet slides away by itself.
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            model.underPanel = { change in
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                withTransaction(quiet, change)
+            }
+        }
         model.unsentPlaced = { KeyVoice.shared.placed($0) }
         VoiceCards.clearLeftovers()
         #if DEBUG

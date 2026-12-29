@@ -178,7 +178,7 @@ final class KeyTour: WalkCase {
     // MARK: The other keys
 
     @MainActor private func settings(_ w: Walk) {
-        if !w.element("directory.settings").exists || !w.element("directory.settings").isHittable { w.tap("home.directory") }
+        if !w.element("directory.settings").exists { w.tap("home.directory") }
         w.tap("directory.settings")
         w.tap("home.settings.full")
         _ = w.wait(w.app.navigationBars["设置"].firstMatch, "the settings", timeout: 15)
@@ -307,7 +307,7 @@ final class KeyTour: WalkCase {
         let w = launch(unhurried: true)
         settings(w)
         let link = w.app.buttons["系统快捷操作"].firstMatch
-        for _ in 0..<6 where !(link.exists && link.isHittable) { w.drag(from: w.at(0.5, 0.75), dy: -300) }
+        for _ in 0..<6 where !w.inList(link) { w.drag(from: w.at(0.5, 0.75), dy: -300) }
         w.tapElement(link, "系统快捷操作")
         _ = w.wait(w.app.navigationBars["系统快捷操作"].firstMatch, "the page about the keys")
         w.settle()
@@ -318,8 +318,7 @@ final class KeyTour: WalkCase {
 
     @MainActor func testVoiceLandscape() {
         let w = launch("landscape", voice: spoken, unhurried: true)
-        let old = XCUIDevice.shared.orientation
-        defer { XCUIDevice.shared.orientation = old }
+        defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 1.2)
         guard speak(w) else { return }

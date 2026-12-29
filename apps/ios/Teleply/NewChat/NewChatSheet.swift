@@ -192,10 +192,13 @@ struct NewChatSheet: View {
         entering = nil
     }
 
-    /// The first message gets the keyboard. A field that has only just come may not take it at the first asking.
+    /// The first message gets the keyboard. A field that has only just come may not take it at the first asking, or lose it again at once:
+    /// so it is asked until it has kept it for a moment.
     private func write() async throws {
-        for _ in 0..<12 where !typing {
+        var kept = 0
+        for _ in 0..<50 where kept < 4 {
             guard !pick.shown, !choosing, !voice.active, !workspace.busy, attachments.menu == nil, !sense.covered else { return }
+            kept = typing ? kept + 1 : 0
             typing = true
             try await Task.sleep(for: .milliseconds(80))
         }

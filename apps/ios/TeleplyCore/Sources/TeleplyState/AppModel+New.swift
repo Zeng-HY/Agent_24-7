@@ -134,9 +134,10 @@ extension AppModel {
 
     func jobCreated(_ job: NewJob) {
         rememberFresh(app: job.app, folder: job.folder, projectless: job.projectless)
-        workspace.close()
+        // The panel closes and the page under it changes in one go: both without a motion of their own.
+        underPanel { workspace.close() }
         jobs.submit(job)
-        if !job.body["settings"]["managed"].bool() { openPreview(job) }
+        if !job.body["settings"]["managed"].bool() { openPreview(job, underPanel: true) }
     }
 
     /// Its row: the conversation when ready, else its page, which also says what is wrong with it.
@@ -145,7 +146,7 @@ extension AppModel {
     }
 
     /// The page of a first message under way: the message, a line under it, and a box to write the next one in.
-    func openPreview(_ job: NewJob) {
+    func openPreview(_ job: NewJob, underPanel covered: Bool = false) {
         operation { [weak self] g in
             guard let self, self.current(g) else { return }
             self.useSource(job.app)
@@ -154,9 +155,12 @@ extension AppModel {
             chat.folder = job.label
             chat.status = "creating"
             chat.app = job.app
-            self.clearReading()
-            self.chat = chat
-            self.screen = .reading
+            let turn = {
+                self.clearReading()
+                self.chat = chat
+                self.screen = .reading
+            }
+            if covered { self.underPanel(turn) } else { turn() }
         }
     }
 

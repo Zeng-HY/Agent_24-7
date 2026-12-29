@@ -155,7 +155,8 @@ struct SharePage: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
-                .disabled(!open || share.items.isEmpty)
+                .disabled(!share.canKeep)
+                .opacity(nothing ? 0.4 : 1)
                 .accessibilityLabel(Text(verbatim: later))
                 .accessibilityIdentifier("share.keep")
             }
@@ -176,7 +177,8 @@ struct SharePage: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(PressScaleStyle())
-            .disabled(!open || share.items.isEmpty)
+            .disabled(!share.canKeep)
+            .opacity(nothing ? 0.4 : 1)
             .accessibilityLabel(Text(verbatim: later))
             .accessibilityIdentifier("share.keep")
             .padding(.horizontal, 20)
@@ -192,6 +194,8 @@ struct SharePage: View {
     }
 
     private var later: String { Labels.pick("存到遥应", english: "Save to Teleply") }
+    /// None of the files came.
+    private var nothing: Bool { open && !share.canKeep }
 
     /// The files wait in the app, for a conversation that is there already or for another time.
     private func keeping(_ color: Color) -> some View {

@@ -116,8 +116,8 @@ struct InputArea: View {
         // Reopening a draft must reveal its files even when there is no text and no keyboard.
         let attached = model.workspace.key == chat.key && model.workspace.ready &&
             (model.workspace.importingAttachments || !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty)
-        let card: Bool = ((typing.wrappedValue || attached) && (!speaks || voice.active))
-            || isNewPage(model.chat?.id) || !model.offersSend(app)
+        // The page of a first message has the bar from the beginning: nothing changes its height when the computer has made the conversation.
+        let card: Bool = ((typing.wrappedValue || attached) && (!speaks || voice.active)) || !model.offersSend(app)
         let files = PageAttachments(key: model.workspace.key, ready: model.workspace.ready,
                                     uploads: saved["uploads"].array.count, references: saved["references"].array.count)
         return ZStack(alignment: .bottom) {
@@ -134,7 +134,7 @@ struct InputArea: View {
                     .transition(.opacity)
             } else {
                 PageBar(model: model, voice: voice, typing: typing, picking: attachments.busy) {
-                    AttachButton(model: model, app: app, enabled: model.workspace.ready, onBlack: true)
+                    AttachButton(model: model, app: app, enabled: model.workspace.ready && !isNewPage(model.chat?.id), onBlack: true)
                 }
                 .transition(.opacity)
             }

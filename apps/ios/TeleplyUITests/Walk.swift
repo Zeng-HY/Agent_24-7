@@ -28,12 +28,19 @@ class WalkCase: XCTestCase {
     /// [folders]: one project of the sample has lost its folder, and another folder goes away when a message comes for it.
     /// [living]: the dust of the gold bar moves. It rests otherwise, so that the finger need not wait and pictures can be compared.
     /// [share]: so many files are at hand for the system's share sheet; [pictures]: photos instead of recordings.
+    /// [mixed]: they are handed over in every way another app may choose, not only as files.
     /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false, countdown: Int = 0) -> Walk {
+                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0) -> Walk {
         continueAfterFailure = !failFast
+        // The walk before this one may have left it lying down.
+        if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
+        // Xcode has the app repeat every line of the system's log to it. The tester's own questions write one for each element they
+        // look at, and on a busy machine the app stood still for half a minute over them (12-29).
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+        app.launchEnvironment["OS_ACTIVITY_MODE"] = "disable"
         let english = variant == "en"
         var arguments = ["-TeleplyDemo", "-TeleplyAppearance", variant.hasPrefix("dark") ? "dark" : "light",
                          "-AppleLanguages", english ? "(en)" : "(zh-Hans)", "-AppleLocale", english ? "en_US" : "zh_CN"]
@@ -47,6 +54,7 @@ class WalkCase: XCTestCase {
         if !living { arguments.append("-TeleplyStillDust") }
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
+        if mixed { arguments.append("-TeleplyShareMixed") }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
@@ -59,14 +67,14 @@ class WalkCase: XCTestCase {
         let walk = Walk(self, app, variant)
         let enter = english ? "Open Sample" : "进入示例"
         let login = app.buttons[enter].firstMatch
-        guard walk.wait(login, enter, timeout: 20) else { return walk }
+        guard walk.wait(login, enter, timeout: 40) else { return walk }
         walk.tapElement(login, enter)
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", english ? "Home PC" : "家里的电脑")).firstMatch
-        if !walk.element("home").exists && (computer.exists || computer.waitForExistence(timeout: 12)) {
+        if !walk.element("home").exists && (computer.exists || computer.waitForExistence(timeout: 20)) {
             walk.tapElement(computer, "computer")
         }
-        _ = walk.ready("home", timeout: 15)
-        _ = walk.ready("main.suggestion.0", timeout: 12)
+        _ = walk.ready("home", timeout: 30)
+        _ = walk.ready("main.suggestion.0", timeout: 40)
         walk.settle()
         return walk
     }
@@ -90,7 +98,6 @@ class WalkCase: XCTestCase {
     let test: XCTestCase
     let app: XCUIApplication
     let variant: String
-    private var described = false
 
     init(_ test: XCTestCase, _ app: XCUIApplication, _ variant: String) {
         self.test = test
@@ -131,31 +138,44 @@ class WalkCase: XCTestCase {
         if target.exists && !target.waitForNonExistence(timeout: timeout) { XCTFail(what) }
     }
 
+    /// Where [target] rests, its middle inside of the window. The tester has a question of its own for what a finger can reach. For
+    /// seconds after something was closed it calls covered what a finger reaches at once, and it ended whole walks over it (12-29): it is
+    /// not asked. What really lies under something else shows in the next step.
+    private func rest(_ target: XCUIElement) -> CGRect? {
+        var last = CGRect.null
+        for _ in 0..<40 {
+            if target.exists {
+                let now = target.frame
+                if now == last, seen(now) { return now }
+                last = now
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return nil
+    }
+
+    private func seen(_ frame: CGRect) -> Bool { !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }
+
+    /// It stands in the part of a list between its head and its foot.
+    func inList(_ target: XCUIElement) -> Bool {
+        guard target.exists else { return false }
+        let frame = target.frame
+        return !frame.isEmpty && app.frame.insetBy(dx: 0, dy: 120).contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
     func hittable(_ target: XCUIElement, _ name: String) -> Bool {
         guard wait(target, name) else { return false }
-        guard target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
+        guard rest(target) != nil else {
             XCTFail("Cannot tap \(name)")
             return false
         }
         return true
     }
 
-    /// The tester sometimes calls covered what a finger reaches at once. Then it goes by its place, and the log says so: what really
-    /// lies under something else shows in the next step.
     func tapElement(_ target: XCUIElement, _ name: String) {
         guard wait(target, name) else { return }
-        if target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 12) {
-            target.tap()
-        } else {
-            let frame = target.frame, middle = CGPoint(x: frame.midX, y: frame.midY)
-            print("BY ITS PLACE: \(name) \(frame)")
-            if !described {
-                described = true
-                print(app.debugDescription.prefix(40_000))
-            }
-            guard !frame.isEmpty, app.frame.contains(middle) else { return XCTFail("Cannot tap \(name)") }
-            point(middle.x, middle.y).tap()
-        }
+        guard let frame = rest(target) else { return XCTFail("Cannot tap \(name)") }
+        point(frame.midX, frame.midY).tap()
         settle()
     }
 
@@ -165,7 +185,7 @@ class WalkCase: XCTestCase {
     func type(_ text: String, in box: XCUIElement) {
         tapElement(box, "text field")
         let tip = app.buttons["Continue"].firstMatch
-        if tip.exists && tip.isHittable { tip.tap() }
+        if tip.exists { tapElement(tip, "the keyboard's own hint") }
         box.typeText(text)
         settle()
     }
@@ -281,7 +301,8 @@ class WalkCase: XCTestCase {
     func closePanel() {
         let source = element("new.source.codex")
         for _ in 0..<3 where source.exists {
-            point(app.frame.midX, source.frame.minY - 16).press(forDuration: 0.05, thenDragTo: at(0.5, 0.96))
+            // Lying down the panel begins right at the edge, where a pull brings the notifications of the phone.
+            point(app.frame.midX, max(60, source.frame.minY - 16)).press(forDuration: 0.05, thenDragTo: at(0.5, 0.96))
             settle()
             if source.waitForNonExistence(timeout: 2) { break }
         }
@@ -301,7 +322,7 @@ class WalkCase: XCTestCase {
     /// The keyboard is there and the panel's foot stands on it: not under it, and not so high that it covers the lines above.
     func onTheKeyboard(_ what: String) {
         let keys = app.keyboards.firstMatch, send = element("new.send")
-        guard keys.waitForExistence(timeout: 20) else { return XCTFail("No keyboard: \(what)") }
+        guard keys.waitForExistence(timeout: 40) else { return XCTFail("No keyboard: \(what)") }
         guard wait(send, "new.send, \(what)") else { return }
         var gap: CGFloat = 0
         for _ in 0..<10 {
@@ -314,25 +335,27 @@ class WalkCase: XCTestCase {
 
     // MARK: The pages
 
-    /// From an open conversation back to the main page: the list, and the pencil at its foot. Seconds after the window has closed the
-    /// tester still calls the page covered, though it names its places rightly and a finger there works at once
-    /// (testFingerRightAfterADrawer): so by its place.
+    /// From an open conversation back to the main page: the list, and the pencil at its foot.
     func backToMain() {
         settle()
-        guard let place = ready("page.directory")?.frame else { return }
-        point(place.midX, place.midY).tap()
-        settle()
+        tap("page.directory")
         tap("directory.new")
         _ = ready("main.box", timeout: 8)
         gone("page.title", "The conversation is still there")
         settle()
     }
 
+    /// The list on the left, all the way in.
+    func openList() {
+        tap(element("page.directory").exists ? "page.directory" : "home.directory")
+        _ = hittable(element("directory.recent"), "the list on the left")
+        settle()
+    }
+
     /// From an open conversation to the list on the left, and the row of [key] in 最近.
     func row(_ key: String) -> XCUIElement {
-        if !element("directory.recent").exists || !element("directory.recent").isHittable {
-            tap(element("page.directory").exists ? "page.directory" : "home.directory")
-        }
+        // While the list lies under the page it is not there for the tester.
+        if !element("directory.recent").exists { tap(element("page.directory").exists ? "page.directory" : "home.directory") }
         let row = element("directory.recent." + key)
         _ = hittable(row, key)
         return row
@@ -340,12 +363,10 @@ class WalkCase: XCTestCase {
 
     /// The row of [key] under its [project] in the list on the left, for one that is not among the recent ones.
     func row(_ key: String, in project: String) -> XCUIElement {
-        if !element("directory.recent").exists || !element("directory.recent").isHittable {
-            tap(element("page.directory").exists ? "page.directory" : "home.directory")
-        }
+        if !element("directory.recent").exists { tap(element("page.directory").exists ? "page.directory" : "home.directory") }
         let row = element("directory.chat." + key), folder = app.buttons[project].firstMatch
         func reach(_ target: XCUIElement) {
-            for _ in 0..<4 where !(target.exists && target.isHittable) { drag(from: at(0.4, 0.7), dy: -220) }
+            for _ in 0..<4 where !inList(target) { drag(from: at(0.4, 0.7), dy: -220) }
         }
         if !row.exists {
             reach(folder)
@@ -375,8 +396,8 @@ class WalkCase: XCTestCase {
 
     func pressAndSnap(_ target: XCUIElement, _ name: String, _ page: String) {
         guard hittable(target, name) else { return }
-        duringHold(page, duration: 2.5, delay: 1.2)
-        target.press(forDuration: 2.5)
+        duringHold(page, duration: 6, delay: 1.2)
+        target.press(forDuration: 6)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
     }
 
