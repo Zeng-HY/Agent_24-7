@@ -93,14 +93,18 @@ struct NewConversationTests {
         await model.settle()
         let job = model.jobs.jobs.first!
         #expect(job.state == "failed" && job.retryable)
-        #expect(newJobInline(job) == "没发出去 · 点击处理")
+        #expect(job.trouble()?.failed == true && job.trouble()?.title == newJobInline(job))
+        // Its row opens its page, which asks what to do.
+        model.back()
+        await model.settle()
         model.openJob(job)
-        #expect(model.jobSheet == job.request)
-        model.restoreJob(job)
+        await model.settle()
+        #expect(model.chat?.id == job.preview)
+        #expect(await model.restoreJob(job))
         await model.settle()
         await model.applying?.value
         await model.workspace.settle()
-        #expect(model.jobSheet == nil && model.jobs.jobs.isEmpty)
+        #expect(model.screen == .chats && model.jobs.jobs.isEmpty)
         #expect(model.workspace.saved["first_message"].string() == "fail")
     }
 
@@ -113,7 +117,7 @@ struct NewConversationTests {
         await model.jobs.settle()
         await model.settle()
         let job = model.jobs.jobs.first!
-        model.retryJob(job)
+        model.sendJobAgain(job)
         await model.jobs.settle()
         #expect(model.jobs.current(job.request)?.request == job.request)
         #expect(model.jobs.jobs.count == 1)

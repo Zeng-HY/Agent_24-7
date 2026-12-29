@@ -1,6 +1,7 @@
 import Combine
 import StoreKit
 import SwiftUI
+import TeleplyIsland
 import TeleplyModel
 import TeleplyState
 import UIKit
@@ -137,6 +138,8 @@ struct RootView: View {
                 .environment(chrome)
                 .preferredColorScheme(colorScheme)
         }
+        .modifier(QuickActionHost(model: model, chrome: chrome, incoming: incoming))
+        .modifier(VoiceCapsuleHost())
         .environment(incoming)
         .task {
             #if DEBUG
@@ -151,14 +154,16 @@ struct RootView: View {
         .preferredColorScheme(colorScheme)
         // Only a real move to the background stops the live connection; Control Center pulled down for a
         // moment (inactive) keeps it (plan: 真正退到后台才断开).
-        .onChange(of: scenePhase) {
+        .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
             case .active:
-                model.setForeground(true)
+                model.activateScene()
                 incoming.scan()
                 model.retryPushOnForeground()
                 Task { await launchIsland() }
-            case .background: model.setForeground(false)
+            case .background:
+                Task.detached { KeychainVault().share() }
+                model.setForeground(false)
             default: break
             }
         }
@@ -172,7 +177,9 @@ struct RootView: View {
         // A tap on the island opens teleply://open?d=…&a=…&c=… (handoff 5.3): only 遥应's own three ids are taken,
         // and the computer and source are checked once signed in.
         .onOpenURL { url in
-            if url.isFileURL { incoming.receive(url) }
+            QuickActionCoordinator.shared.cancel()
+            if let question = VoiceLink.session(url) { QuickActionCoordinator.shared.follow(question) }
+            else if url.isFileURL { incoming.receive(url) }
             else if let target = PushTarget(url: url) {
                 if !model.openRecordingLink(target) { model.openNotification(target) }
             } else if let target = IslandListTarget(url: url) { model.openIslandList(target) }
@@ -214,11 +221,10 @@ struct RootView: View {
 }
 
 /// The list as the root of a navigation stack and the open conversation pushed on it, so the system back button
-/// and the swipe back work (spec 4.3). The stack follows the model: reading pushes, leaving pops. 新建对话 and a
-/// new conversation's result sheet come up over either. In a wide window on an iPad the list and the conversation
-/// stand side by side instead, each in its own place: the list column on the left, the conversation (and a file or
-/// 本轮差异 over it) in a stack on the right. The list column can be slid away (11-27): the conversation then has
-/// the window, and a button in its title bar brings the list back.
+/// and the swipe back work (spec 4.3). The stack follows the model: reading pushes, leaving pops. 新建对话 comes up over
+/// either. In a wide window on an iPad the list and the conversation stand side by side instead, each in its own place:
+/// the list column on the left, the conversation (and a file or 本轮差异 over it) in a stack on the right. The list column
+/// can be slid away (11-27): the conversation then has the window, and a button in its title bar brings the list back.
 private struct WorkspaceView: View {
     let model: AppModel
     /// The window is wide enough for both columns.
@@ -252,11 +258,15 @@ private struct WorkspaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if !newShown.wrappedValue { IncomingStrip(model: model, newChat: false) }
         }
-        .sheet(isPresented: newShown) {
-            NewChatSheet(model: model)
+        .sheet(isPresented: newShown, onDismiss: { chrome.newBoxSource = nil }) {
+            let panel = NewChatSheet(model: model)
                 .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
+            if let source = chrome.newBoxSource {
+                panel.navigationTransition(.zoom(sourceID: "home.new.box", in: source))
+            } else {
+                panel
+            }
         }
-        .sheet(item: jobSheet) { route in NewJobSheet(model: model, request: route.id) }
     }
 
     /// One page at a time: exactly the way a phone shows the list and the conversation pushed on it.
@@ -368,10 +378,6 @@ private struct WorkspaceView: View {
                     model.consumeNew()
                 })
     }
-
-    private var jobSheet: Binding<JobSheetRoute?> {
-        Binding(get: { model.jobSheet.map(JobSheetRoute.init) }, set: { if $0 == nil { model.closeJobSheet() } })
-    }
 }
 
 /// The right column with no conversation open: a quiet place, not a blank page.
@@ -408,8 +414,4 @@ private struct DetailPage: View {
             FilePage(model: model)
         }
     }
-}
-
-private struct JobSheetRoute: Identifiable {
-    let id: String
 }

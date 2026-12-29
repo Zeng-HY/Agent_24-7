@@ -1,0 +1,204 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "打开遥应": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Teleply"
+          }
+        }
+      }
+    },
+    "打开遥应，保留当前页面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Teleply on the current screen."
+          }
+        }
+      }
+    },
+    "新建对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Chat"
+          }
+        }
+      }
+    },
+    "打开新建对话页，继续编辑草稿。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the new chat composer and keep your draft."
+          }
+        }
+      }
+    },
+    "语音提问": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask by Voice"
+          }
+        }
+      }
+    },
+    "拍照提问": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask with Camera"
+          }
+        }
+      }
+    },
+    "打开相机，拍照后添加到草稿。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take a photo to add to your draft."
+          }
+        }
+      }
+    },
+    "发图提问": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask with Photos"
+          }
+        }
+      }
+    },
+    "从照片图库选择图片添加到草稿。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose images from your photo library for your draft."
+          }
+        }
+      }
+    },
+    "继续对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume Chat"
+          }
+        }
+      }
+    },
+    "返回上次阅读的对话，或查看最近对话。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to the last chat you read or see recent chats."
+          }
+        }
+      }
+    },
+    "待处理": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        }
+      }
+    },
+    "查看等待你处理的对话。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See chats that need your attention."
+          }
+        }
+      }
+    },
+    "进行中": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running"
+          }
+        }
+      }
+    },
+    "查看正在执行任务的对话。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See chats with tasks in progress."
+          }
+        }
+      }
+    },
+    "按一下说话，再按一下发送，不用离开当前的 App。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press to speak, press again to send, without leaving the app you are in."
+          }
+        }
+      }
+    },
+    "说完了，发送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish and Send"
+          }
+        }
+      }
+    },
+    "不要这段录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard This Recording"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

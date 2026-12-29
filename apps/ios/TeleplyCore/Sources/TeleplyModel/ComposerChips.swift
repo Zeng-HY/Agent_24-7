@@ -135,7 +135,7 @@ public func agentModelChoiceState(_ choice: JSONValue) -> AgentModelChoiceState 
     let effort = choice[overridden ? "effort" : "detected_effort"].string()
     return AgentModelChoiceState(inherited: !overridden, activeModelID: model,
                                  activeEffort: effort.isEmpty ? (option?["default_effort"].string() ?? "") : effort,
-                                 efforts: (option?["efforts"].array ?? []).map {
+                                 efforts: lowFirst((option?["efforts"].array ?? []).map {
                                      .init(id: $0["id"].string(), label: $0["label"].string())
-                                 })
+                                 }) { $0.id })
 }

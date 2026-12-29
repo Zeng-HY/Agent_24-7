@@ -1,7 +1,13 @@
 import SwiftUI
 
-/// How the panel of a new conversation was asked for on the main page: by the words, the model, the plus or the microphone.
-enum NewEntry { case write, choose, add, speak }
+/// How the panel of a new conversation was asked for: on the main page by the words, the model, the plus or the microphone; by a
+/// first message that did not go out for another folder, or another name for the new one; by a system key for a picture.
+enum NewEntry {
+    case write, choose, add, speak, folders, rename, camera, photos
+
+    /// Something that opens over the panel has to wait until that stands. The keyboard and the microphone come along with it.
+    var waits: Bool { self != .write && self != .speak }
+}
 
 /// What the window shows on top of the pages: 设置 and the sidebar. Kept apart from the app's state because only
 /// the screen cares (Android ReaderViewModel keeps its own settings and drawer flags for the same reason).
@@ -10,6 +16,8 @@ final class Chrome {
     var settings = false
     /// Set right before the panel opens; the panel takes it once it stands.
     var newEntry: NewEntry?
+    // Keep the source through dismissal even after the panel consumes newEntry.
+    var newBoxSource: Namespace.ID?
     /// The gold bar of the main page: the haze and the glow follow it, and a finger on it does not pull the list out.
     let pull = GoldPull()
     private(set) var drawer = false

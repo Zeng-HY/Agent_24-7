@@ -8,7 +8,7 @@ defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool Y
 source apps/ios/scripts/ci-common.sh
 cd "$IOS_DIR"
 python3 scripts/check-strings.py | tee "$out/strings.log"
-BUILD="${REHEARSE_BUILD:-69}"
+BUILD="${REHEARSE_BUILD:-70}"
 sed -i '' -E "s/^( *CURRENT_PROJECT_VERSION: ).*/\1\"$BUILD\"/" project.yml
 generate_project 2>&1 | tee "$out/project.log"
 status=0
@@ -36,6 +36,30 @@ need(a["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon",
 need(a["UIDeviceFamily"] == [1, 2], "iPhone and iPad")
 need(a["NSSupportsLiveActivities"] is True, "live activities")
 need((app / "PrivacyInfo.xcprivacy").is_file(), "privacy manifest")
+need(a.get("UIBackgroundModes") == ["audio"], "goes on listening while another app is in front")
+for key in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription", "NSCameraUsageDescription"): need(bool(a.get(key)), key)
+import json, subprocess
+KEYS = {"VoiceAskIntent", "NewChatIntent", "CameraAskIntent", "PhotosAskIntent", "ResumeChatIntent", "PendingChatsIntent", "RunningChatsIntent",
+        "OpenTeleplyIntent", "FinishVoiceIntent", "CancelVoiceIntent"}
+for place in (app, app / "PlugIns" / "TeleplyIslandWidget.appex"):
+    data = place / "Metadata.appintents" / "extract.actionsdata"
+    need(data.is_file(), place.name + " tells the system its intents")
+    if data.is_file():
+        made = json.loads(data.read_text())
+        need(KEYS <= set(made["actions"]), place.name + " has all ten: " + " ".join(sorted(made["actions"])))
+        for name in sorted(KEYS & set(made["actions"])):
+            one = made["actions"][name]
+            print("     ", name, json.dumps({k: v for k, v in one.items() if "ode" in k or "uthentication" in k or "Discover" in k or "ystemProtocol" in k or k == "openAppWhenRun"}, ensure_ascii=False)[:700])
+        if place == app:
+            shortcuts = made.get("autoShortcuts") or []
+            need(len(shortcuts) == 8, "eight shortcuts")
+            print(json.dumps(shortcuts, ensure_ascii=False)[:3000])
+    for table in ("Controls", "AppShortcuts"):
+        for file in sorted((place / "en.lproj").glob(table + ".strings*")):
+            print("  ", file.relative_to(app), subprocess.run(["plutil", "-p", str(file)], capture_output=True, text=True).stdout[:2500])
+need(any((app / "en.lproj").glob("AppShortcuts.strings*")), "what Siri understands, in English")
+code = b"".join(f.read_bytes() for f in app.rglob("*") if f.is_file() and f.suffix in ("", ".dylib"))
+for word in (b"TeleplyFakeVoice", b"com.pocketagentdesk.teleply.key.", b"TeleplyDemoFolders", b"TeleplyUnhurried", b"TeleplyShareWalk", b"TeleplySharePictures"): need(word not in code, "no " + word.decode() + " in the release")
 for lang in ("zh-Hans", "en"): need((app / (lang + ".lproj")).is_dir(), lang)
 for ext, tail, point in (("TeleplyIslandWidget", "island", "com.apple.widgetkit-extension"), ("TeleplyShare", "share", "com.apple.share-services")):
     e = info(app / "PlugIns" / (ext + ".appex"))
@@ -43,6 +67,15 @@ for ext, tail, point in (("TeleplyIslandWidget", "island", "com.apple.widgetkit-
     need(e["CFBundleVersion"] == build and e["CFBundleShortVersionString"] == a["CFBundleShortVersionString"], ext + " version")
     need(e["NSExtension"]["NSExtensionPointIdentifier"] == point, ext + " point")
     need(e["UIDeviceFamily"] == [1, 2], ext + " devices")
+# The page in the share sheet is the app's own panel: it needs the app's words, colours and marks, and says itself what it uses.
+share = app / "PlugIns" / "TeleplyShare.appex"
+need((share / "PrivacyInfo.xcprivacy").is_file(), "share privacy manifest")
+need((share / "Assets.car").is_file(), "share colours and marks")
+for lang, words in (("en", "Create and Send"), ("zh-Hans", "\u521b\u5efa\u5e76\u53d1\u9001")):
+    tables = sorted((share / (lang + ".lproj")).glob("Localizable.*"))
+    text = "".join(subprocess.run(["plutil", "-p", str(t)], capture_output=True, text=True).stdout for t in tables)
+    need(words in text or lang == "zh-Hans", "share words " + lang + " " + " ".join(t.name for t in tables))
+print("share", round(sum(f.stat().st_size for f in share.rglob("*") if f.is_file()) / 1e6, 1), "MB:", " ".join(sorted(f.name for f in share.iterdir())))
 print("version", a["CFBundleShortVersionString"], "minimum iOS", a["MinimumOSVersion"], "built with", a.get("DTXcode"), a.get("DTSDKName"))
 print("size", round(sum(f.stat().st_size for f in app.rglob("*") if f.is_file()) / 1e6, 1), "MB")
 sys.exit(1 if bad else 0)

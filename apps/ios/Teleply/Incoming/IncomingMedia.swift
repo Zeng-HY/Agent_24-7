@@ -6,8 +6,8 @@ import TeleplyState
 import AVFoundation
 #endif
 
-/// Only the user can choose the destination. No selected computer or account is
-/// passed to the share extension. The app checks the target again before import.
+/// Files that wait for a conversation: opened with 遥应, or left for it on its page in the system's share sheet (存到遥应). Only the person
+/// chooses where they go, and that is looked at again before they do.
 @MainActor @Observable
 final class IncomingMedia {
     var first: MediaInbox.Batch?
@@ -33,9 +33,9 @@ final class IncomingMedia {
             let file = try AVAudioFile(forWriting: url, settings: format.settings)
             try file.write(from: buffer)
         }
-        let batch = try local.begin(count: 1)
-        try local.copy(url, name: url.lastPathComponent, to: batch, index: 0)
-        try local.finish(batch, count: 1)
+        let batch = try local.begin()
+        try local.copy(url, to: batch, at: 0)
+        try local.finish(batch)
         try FileManager.default.removeItem(at: url)
         preview = local
     }
@@ -52,8 +52,7 @@ final class IncomingMedia {
 
     func scan() {
         guard !busy else { return }
-        do { first = try store().next() }
-        catch { first = nil }
+        first = try? store().next()
     }
 
     func receive(_ url: URL) {
@@ -67,21 +66,20 @@ final class IncomingMedia {
                     let inbox = try fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
                         .appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath()
                     let systemCopy = url.resolvingSymlinksInPath().deletingLastPathComponent().path == inbox.path
-                    guard scoped || systemCopy else { throw MediaInbox.Failure.invalid }
+                    guard scoped || systemCopy else { throw MediaInbox.Failure.unreadable }
                     let store = try MediaInbox.open()
-                    let folder = try store.begin(count: 1)
-                    var error: NSError?
-                    var result: Result<Void, Error>?
-                    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { readable in
-                        result = Result { try store.copy(readable, name: url.lastPathComponent, to: folder, index: 0) }
-                    }
+                    let batch = try store.begin()
                     do {
-                        if let error { throw error }
-                        guard let result else { throw MediaInbox.Failure.invalid }
-                        try result.get()
-                        try store.finish(folder, count: 1)
+                        var refused: NSError?
+                        var result: Result<URL, any Error>?
+                        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &refused) { readable in
+                            result = Result { try store.copy(readable, name: url.lastPathComponent, to: batch, at: 0) }
+                        }
+                        guard let result else { throw refused ?? MediaInbox.Failure.unreadable }
+                        _ = try result.get()
+                        try store.finish(batch)
                     } catch {
-                        store.discard(folder)
+                        store.discard(batch)
                         throw error
                     }
                 }.value
@@ -102,15 +100,29 @@ final class IncomingMedia {
             defer { busy = false; scan() }
             do {
                 try await model.importLocalAttachments(batch.files, for: owner)
-                try store().discard(batch.folder)
+                write(batch.words, to: owner, model)
+                try store().discard(batch.id)
                 first = nil
             } catch { issue = describe(error) }
         }
     }
 
+    /// What was written to them on the page in the share sheet stands behind the words that are there already.
+    private func write(_ words: String, to owner: ChatKey, _ model: AppModel) {
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines), workspace = model.workspace
+        guard !words.isEmpty, workspace.key == owner else { return }
+        if owner.chat == "@new" {
+            let before = workspace.saved["first_message"].string()
+            workspace.edit("first_message", .string(before.isEmpty ? words : before + "\n" + words))
+        } else if model.conversation.key == owner {
+            let before = model.conversation.draft
+            model.conversation.edit(before.isEmpty ? words : before + "\n" + words)
+        }
+    }
+
     func discard(_ batch: MediaInbox.Batch) {
         guard first == batch, !busy else { return }
-        try? store().discard(batch.folder)
+        try? store().discard(batch.id)
         first = nil
         scan()
     }

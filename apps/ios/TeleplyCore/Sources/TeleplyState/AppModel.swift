@@ -51,6 +51,10 @@ public struct AppServices: Sendable {
     /// The local demo shows the phone's own first page: its computer has one (DemoDesk). False: the demo as it was, for the
     /// pictures of the old look.
     public var demoDesk = false
+    /// The folder shared with the page in the system's share sheet (ShareDesk). Nil: there is none, as in most tests.
+    public var share: ShareFolder?
+    /// The page may show the sample too, for the pictures made of it.
+    public var shareDemo = false
 
     public init(store: LocalStore, vault: any CookieVault, transport: any RelayTransport, demo: @escaping @Sendable () -> any RelayTransport,
                 pacer: any Pacer = RealPacer(), defaultOrigin: ServiceOrigin = .default,
@@ -97,12 +101,16 @@ public final class AppModel {
     public internal(set) var origin: ServiceOrigin
     /// A random id per sign-in that keeps this phone's records apart; kept across a sign-in that ran out when the
     /// same account comes back (it owns the same computer), since the relay gives no stable account id.
-    public internal(set) var scope = ""
+    @ObservationIgnored public var voiceIdentityChanged: @MainActor () -> Void = {}
+    public internal(set) var scope = "" {
+        didSet { if !oldValue.isEmpty && oldValue != scope { voiceIdentityChanged() } }
+    }
     /// The source in use: where opening a conversation reads from.
     public internal(set) var app = "codex"
     public internal(set) var theme = "system"
     public internal(set) var account: Account? {
         didSet {
+            if let oldValue, oldValue.email != account?.email { voiceIdentityChanged() }
             if oldValue?.email != account?.email || account == nil {
                 lastReachable.removeAll()
                 lastPresenceRead = nil
@@ -130,8 +138,13 @@ public final class AppModel {
     @ObservationIgnored var voiceRenewal: Task<Void, Never>?
     @ObservationIgnored var passEpoch = 0
     public internal(set) var device: Computer? {
-        didSet { if oldValue?.id != device?.id { layoutError = nil } }
+        didSet {
+            if oldValue?.id != device?.id { layoutError = nil }
+            if device != nil { absent = nil }
+        }
     }
+    /// The computer that was wanted and could not be reached.
+    @ObservationIgnored var absent: String?
     public internal(set) var serverVersion = ""
     /// 注册开没开 (GET /account/config; design 11-29): unknown until the relay answers once. A failed read changes
     /// nothing, so 登录 shows 重新检查是否开放注册 rather than 暂未开放注册 (AppModel+Signup).
@@ -198,6 +211,9 @@ public final class AppModel {
     // Reading (AppModel+Reading)
     public internal(set) var forkPromptNote: String?
     public internal(set) var chat: Chat?
+    /// The work that reads the page of a conversation just opened (its generation); 0 when none does. See [pageOpening].
+    var opening = 0
+    @ObservationIgnored var sourceSave: Task<Void, Never>?
     public internal(set) var messages: [Message] = []
     public internal(set) var cursor: String?
     public internal(set) var olderAvailable = false
@@ -237,8 +253,6 @@ public final class AppModel {
     // New conversations (AppModel+New)
     /// A new conversation waiting for its sheet.
     public internal(set) var pendingNew: NewTarget?
-    /// The job whose 新建对话的结果 sheet is open, by request id.
-    public internal(set) var jobSheet: String?
     /// A conversation just made from its job: its first message shows until the record has it.
     public internal(set) var handoff: NewHandoff?
 
@@ -516,6 +530,12 @@ public final class AppModel {
         g != 0 && (g == pageGeneration || g == readingGeneration || g == listGeneration) && !Task.isCancelled
     }
 
+    /// The conversation on the screen was opened just now and its page is still on the way: one can write in its box already, and
+    /// send as soon as the page is there. Work that something newer took the place of does not count.
+    public var pageOpening: Bool {
+        opening != 0 && (opening == pageGeneration || opening == readingGeneration || opening == listGeneration)
+    }
+
     func fail(_ g: Int, _ lane: WorkLane, _ failure: any Error) {
         guard current(g) else { return }
         let said = describe(failure)
@@ -589,6 +609,7 @@ public final class AppModel {
         termRevision += 1
         account = nil
         device = nil
+        absent = nil
         expired = false
         chats = []
         query = ""
@@ -618,7 +639,6 @@ public final class AppModel {
         treeMore = [:]
         treeAt = nil
         pendingNew = nil
-        jobSheet = nil
         undo = nil
         listError = nil
         forms.reset()
@@ -645,6 +665,8 @@ public final class AppModel {
 
     func persistSelection(scope: String, device: String, chat: String = "", title: String = "") async {
         guard !fixture else { return }
+        // Whose it is goes first: written after this, it would take the conversation away again.
+        await sourceSave?.value
         await services.store.setSelection(scope: scope, device: device, chat: chat, title: title)
     }
 
@@ -652,6 +674,58 @@ public final class AppModel {
 
     /// As the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting). A phone
     /// that never ran the app gets its site first (chooseNewInstallSite).
+    @ObservationIgnored private var waitingForScene = false
+
+    /// An intent can create the app without presenting a single window.
+    public func prepareSceneLaunch() {
+        guard screen == .launch, !busy else { return }
+        foreground = false
+        waitingForScene = true
+    }
+
+    public func activateScene() {
+        // A way in that a system key began behind and that got stuck there is begun anew in front. Not once somebody is signed in: it
+        // would sign them out for a moment, and with that throw away what they are just saying.
+        var stuck = false
+        if let startedBehind, account == nil {
+            stuck = entrance == .closed && error != nil || entrance == .opening && .now - startedBehind > .seconds(10)
+        }
+        let first = waitingForScene || stuck
+        waitingForScene = false
+        startedBehind = nil
+        setForeground(true)
+        if first { start() }
+    }
+
+    @ObservationIgnored private var startedBehind: ContinuousClock.Instant?
+
+    /// A system key works while no window of the app is in front. An app that only just started goes in without waiting for one; one
+    /// that lay there begins with new connections, as if it came to the front.
+    public func wakeBehind() {
+        guard !foreground else { return }
+        if waitingForScene {
+            waitingForScene = false
+            startedBehind = .now
+            start()
+        } else {
+            willComeToFront()
+            // Coming to the front later still renews them.
+            renewedSinceBackground = false
+        }
+    }
+
+    /// Words said with the system key wait on this phone for a draft (KeyErrand).
+    @ObservationIgnored var unsent = true
+    /// They are being written into one.
+    @ObservationIgnored var placing = false
+    /// First messages from the share sheet may lie in the shared folder (ShareDesk); the last look at it.
+    @ObservationIgnored var sharedWaiting = true
+    @ObservationIgnored var adopting: Task<Void, Never>?
+    /// The slips of those that are on their way to the computer: they only lie here in case the app does not live to see them there.
+    @ObservationIgnored var holding: Set<String> = []
+    /// They stand in the draft of a new conversation with this assistant now.
+    @ObservationIgnored public var unsentPlaced: @MainActor (String) -> Void = { _ in }
+
     public func start() {
         operation { [weak self] g in
             await self?.chooseNewInstallSite()
@@ -770,6 +844,7 @@ public final class AppModel {
         self.account = account
         self.scope = scope
         device = nil
+        absent = found?.id
         clearReading()
         screen = .devices
         expired = false
@@ -911,6 +986,8 @@ public final class AppModel {
     func signOut(_ g: Int) async {
         await pushSignOut()
         try? await client.logout()
+        forgetUnsent()
+        if !fixture { services.share?.clear() }
         // 退出登录 leaves nothing of the answer caches on this phone (§7).
         AnswerCaches.clearAll(caches: WorkspaceModel.cachesRoot)
         await persistSelection(scope: scope, device: "")
@@ -957,6 +1034,7 @@ public final class AppModel {
             self.delegationInferBusy = false
             self.delegationError = nil
             self.device = nil
+            self.absent = computer.id
             self.chats = []
             self.clearReading()
             self.query = ""
@@ -1003,6 +1081,7 @@ public final class AppModel {
             let account = try await self.client.account()
             guard self.current(g) else { return }
             self.account = account
+            if self.absent == computer.id { self.absent = nil }
             if self.device?.id == computer.id {
                 self.resetListRevision()
                 self.device = nil
@@ -1089,10 +1168,13 @@ public final class AppModel {
             agentsAskedAt = nil
             agentsAsking = false
         }
-        if !active { renewedSinceBackground = false }
+        if active { sharedWaiting = true } else { renewedSinceBackground = false }
         foreground = active
         if active { requestVoiceRenewal() } else { voiceRenewal?.cancel() }
-        if !active { Task { await conversation.flushDraft() } }
+        if !active {
+            Task { await conversation.flushDraft() }
+            Task { await leaveDesk() }
+        }
         // Back at the front on 登录: ask again if 注册 was never known or its answer is ten minutes old (design 11-29).
         if active, screen == .login { signupPageShown() }
         live()
@@ -1121,7 +1203,7 @@ public final class AppModel {
         pollListRevision(foreground && listShown && device != nil && !expired)
         pollDevices(foreground && account != nil && !expired && !fixture)
         directoryQuota.bind(self, active: foreground && !expired)
-        conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !newPage, synthetic: fixture) { [weak self] frame, key in
+        conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !newPage && !pageOpening, synthetic: fixture) { [weak self] frame, key in
             self?.apply(frame, for: key)
         }
         let draft = device.flatMap { device in expired ? nil : ChatKey(scope: scope, device: device.id, app: app, chat: key?.chat ?? "@new") }
@@ -1133,6 +1215,8 @@ public final class AppModel {
         desk.bind(device: linked, client: client, foreground: foreground, place: linked.map { [origin.header, scope, $0].joined(separator: " ") } ?? "")
         desk.look(key.map { newPage || linked == nil ? "" : $0.app + ":" + $0.chat } ?? "")
         if foreground, !newPage, let key { noticesPast([key.app + ":" + key.chat]) }
+        placeUnsent()
+        adoptShared()
     }
 
     /// The window grew into two columns (the list beside the conversation) or came back to one page. The layout is

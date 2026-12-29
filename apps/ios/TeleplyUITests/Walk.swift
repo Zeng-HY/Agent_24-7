@@ -25,9 +25,12 @@ class WalkCase: XCTestCase {
     /// [unhurried]: the sample's tasks keep running while a slow simulator is being looked at.
     /// [family]: some conversations of the sample stand under others.
     /// [levels]: open conversations of the sample offer levels too.
+    /// [folders]: one project of the sample has lost its folder, and another folder goes away when a message comes for it.
     /// [living]: the dust of the gold bar moves. It rests otherwise, so that the finger need not wait and pictures can be compared.
+    /// [share]: so many files are at hand for the system's share sheet; [pictures]: photos instead of recordings.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
-                           family: Bool = false, levels: Bool = false, living: Bool = false) -> Walk {
+                           family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
+                           share: Int = 0, pictures: Bool = false) -> Walk {
         continueAfterFailure = !failFast
         let app = XCUIApplication()
         let english = variant == "en"
@@ -39,7 +42,10 @@ class WalkCase: XCTestCase {
         if unhurried { arguments.append("-TeleplyUnhurried") }
         if family { arguments.append("-TeleplyDemoFamily") }
         if levels { arguments.append("-TeleplyDemoLevels") }
+        if folders { arguments.append("-TeleplyDemoFolders") }
         if !living { arguments.append("-TeleplyStillDust") }
+        if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
+        if pictures { arguments.append("-TeleplySharePictures") }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
         if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
@@ -165,6 +171,13 @@ class WalkCase: XCTestCase {
         settle()
     }
 
+    /// Presses a system key ("voice", "newChat", …): the app hears of it as it would from the system, and nothing is touched on screen.
+    func key(_ action: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName(("com.pocketagentdesk.teleply.key." + action) as CFString), nil, nil, true)
+        settle()
+    }
+
     // MARK: The gold bar
 
     /// Where the bar [id] draws its stop [index] of [count]: the knob's middle stands 18 points inside either end.
@@ -228,13 +241,15 @@ class WalkCase: XCTestCase {
 
     // MARK: The pages
 
-    /// From an open conversation back to the main page, by the pencil. Seconds after the details have closed the tester still calls it
-    /// covered, though it names its place rightly and a finger there works at once (testPencilRightAfterADrawer): so by its place.
+    /// From an open conversation back to the main page: the list, and the pencil at its foot. Seconds after the window has closed the
+    /// tester still calls the page covered, though it names its places rightly and a finger there works at once
+    /// (testFingerRightAfterADrawer): so by its place.
     func backToMain() {
         settle()
-        guard let place = ready("page.new")?.frame else { return }
+        guard let place = ready("page.directory")?.frame else { return }
         point(place.midX, place.midY).tap()
         settle()
+        tap("directory.new")
         _ = ready("main.box", timeout: 8)
         gone("page.title", "The conversation is still there")
         settle()

@@ -1,5 +1,4 @@
 import AVFoundation
-import ImageIO
 import PhotosUI
 import QuickLook
 import SwiftUI
@@ -69,35 +68,6 @@ nonisolated func stagedIsPhoto(_ copy: URL) -> Bool {
     }
 }
 
-/// Shrinks a large JPEG or HEIF photo to at most 2560 px on its long edge before upload; PNG, GIF and WebP stay as-is.
-nonisolated func shrunkForUpload(_ file: URL) -> URL {
-    let ext = file.pathExtension.lowercased()
-    guard ["jpg", "jpeg", "heic", "heif"].contains(ext) else { return file }
-    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-          let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-          max(width, height) > 2560 else { return file }
-    let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceThumbnailMaxPixelSize: 2560,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return file }
-    let base = file.deletingPathExtension().lastPathComponent
-    let output = file.deletingLastPathComponent().appendingPathComponent("\(base)-2560.jpg")
-    guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-        return file
-    }
-    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-        try? FileManager.default.removeItem(at: output)
-        return file
-    }
-    try? FileManager.default.removeItem(at: file)
-    return output
-}
-
 // The coordinator's callback captures the reference, not a noncopyable Mutex.
 nonisolated private final class DocumentReadResult: Sendable {
     let value = Mutex<Result<URL, any Error>?>(nil)
@@ -120,7 +90,7 @@ nonisolated private func stageDocument(_ url: URL) throws -> URL {
 /// The menu can move between the collapsed bar and the editor. Only the presenter owns a picker.
 @Observable @MainActor
 final class AttachmentSession {
-    enum Source { case photos, files, camera }
+    enum Source { case photos, images, files, camera }
     struct Batch: Identifiable {
         let id = UUID()
         let key: ChatKey
@@ -150,7 +120,7 @@ final class AttachmentSession {
             workspace.error = WorkspaceModel.attachmentLimitMessage
             return
         }
-        if source == .camera, left <= 0 {
+        if (source == .camera || source == .images), left <= 0 {
             workspace.error = LF("最多%lld张图片", cap)
             return
         }
@@ -165,7 +135,9 @@ final class AttachmentSession {
                 return
             }
         }
-        shown = Batch(key: key, source: source, limit: workspace.remainingAttachments, videosOnly: left <= 0)
+        // The image shortcut must not fall back to a video-only picker at the image limit.
+        let limit = source == .images ? min(left, workspace.remainingAttachments) : workspace.remainingAttachments
+        shown = Batch(key: key, source: source, limit: limit, videosOnly: left <= 0)
     }
 
     func cancel() {
@@ -206,7 +178,7 @@ final class AttachmentSession {
             }
             guard image else { return AttachmentCopy(file: source, image: false) }
             return await Task.detached(priority: .userInitiated) {
-                let upload = shrunkForUpload(source)
+                let upload = AttachmentCopy.shrunk(source)
                 return AttachmentCopy(file: upload, image: true, preview: AttachmentCopy.photoPreview(of: upload))
             }.value
         }
@@ -256,13 +228,13 @@ final class AttachmentSession {
 /// A single callback delivers the final ordered selection, including an empty selection on cancel.
 private struct PhotoSelection: UIViewControllerRepresentable {
     let limit: Int
-    let videosOnly: Bool
+    let filter: PHPickerFilter
     let finish: ([PHPickerResult]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var options = PHPickerConfiguration()
-        options.filter = videosOnly ? .videos : .any(of: [.images, .videos])
+        options.filter = filter
         options.selectionLimit = limit
         options.selection = .ordered
         options.preferredAssetRepresentationMode = .current
@@ -294,8 +266,9 @@ struct AttachmentPresenter: ViewModifier {
                 if next == nil, batch?.id == session.shown?.id { session.shown = nil }
             })) { request in
                 switch request.source {
-                case .photos:
-                    PhotoSelection(limit: request.limit, videosOnly: request.videosOnly) { results in
+                case .photos, .images:
+                    let media: PHPickerFilter = request.videosOnly ? .videos : .any(of: [.images, .videos])
+                    PhotoSelection(limit: request.limit, filter: request.source == .images ? .images : media) { results in
                         session.finish(request, results.map { .photo($0.itemProvider) }, model: model)
                     }.ignoresSafeArea()
                 case .camera:
@@ -491,11 +464,11 @@ struct AttachmentTiles: View {
                             let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
                             let statusText: String? = status == "ready" ? nil
                                 : failed ? (row["error"].string().isEmpty ? L("上传失败") : row["error"].string()) : L("上传中")
-                            Tile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
-                                 status: statusText,
-                                 failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
-                                 markName: row["image"].bool() ? nil : row["name"].string(),
-                                 preview: preview, look: { looking = $0 }) {
+                            AttachmentTile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
+                                           status: statusText,
+                                           failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
+                                           markName: row["image"].bool() ? nil : row["name"].string(),
+                                           preview: preview, look: { looking = $0 }) {
                                 workspace.removeUpload(row["local"].string())
                             }
                             .accessibilityIdentifier("composer.attachment.\(index)")
@@ -504,8 +477,8 @@ struct AttachmentTiles: View {
                             let kind = reference["kind"].string()
                             let name = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
                             let symbol = kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc"
-                            Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
-                                 markName: symbol == "doc" ? name : nil) {
+                            AttachmentTile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
+                                           markName: symbol == "doc" ? name : nil) {
                                 workspace.removeReference(reference["id"].string())
                             }
                         }
@@ -538,81 +511,6 @@ struct AttachmentTiles: View {
             }
         }
         return ImageWarning(currentName: currentName, replacement: replacement)
-    }
-}
-
-private struct Tile: View {
-    let symbol: String
-    let name: String
-    let status: String?
-    let failed: Bool
-    let removeLabel: String
-    /// A file's own name, when its type's mark is drawn instead of [symbol] (§4.2).
-    var markName: String? = nil
-    /// A picture's preview: shown in place of its icon and name, opened large when tapped.
-    var preview: URL?
-    var look: (URL) -> Void = { _ in }
-    let remove: () -> Void
-    @State private var thumbnail: UIImage?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let preview, let thumbnail {
-                Button { look(preview) } label: {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 4)
-                .accessibilityLabel(Text(LF("放大看 %@", name)))
-            } else if let markName {
-                FileTypeIcon(name: markName, size: 24)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(failed ? Palette.danger : Palette.muted)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                if thumbnail == nil {
-                    // The whole name: two files of a job often differ only in their last words.
-                    Text(name)
-                        .captionFont()
-                        .foregroundStyle(Palette.ink)
-                }
-                if let status {
-                    Text(L(status))
-                        .scaledFont(11, relativeTo: .caption2)
-                        .foregroundStyle(failed ? Palette.danger : Palette.muted)
-                        .lineLimit(1)
-                }
-            }
-            Button(action: remove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(removeLabel))
-        }
-        .padding(.leading, thumbnail == nil ? 10 : 4)
-        .frame(maxWidth: 200, alignment: .leading)
-        .background(failed ? Palette.stopFill : Palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(status.map { LF("%@，%@", name, L($0)) } ?? name))
-        // Drawn small from the preview, away from the screen.
-        .task(id: preview) {
-            thumbnail = nil
-            guard let preview else { return }
-            let image = await UIImage(contentsOfFile: preview.path)?.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
-            if !Task.isCancelled { thumbnail = image }
-        }
     }
 }
 

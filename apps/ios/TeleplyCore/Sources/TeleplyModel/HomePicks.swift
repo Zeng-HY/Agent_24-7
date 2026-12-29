@@ -50,4 +50,16 @@ extension HomeDirectory {
         }
         return Array(found.prefix(limit))
     }
+
+    /// 其他对话, in the window beside an open conversation: what waits for an answer, also under another conversation, then the main
+    /// ones with something nobody read yet. [open] stays out, and with a main conversation all that stands under it.
+    public func others(than open: String, known: [String: Chat], limit: Int = 3) -> [HomeTopic] {
+        let root = roots[open] ?? open
+        let waiting = newest(topics.values.filter { topic in
+            topic.status == .waiting && topic.id != open && (open != root || roots[topic.id] != root)
+        })
+        let used = Set(waiting.map { roots[$0.id] ?? $0.id }).union([root])
+        let fresh = recents(known: known, limit: .max).filter { $0.unread && !used.contains($0.id) }
+        return Array((waiting + fresh).prefix(limit))
+    }
 }

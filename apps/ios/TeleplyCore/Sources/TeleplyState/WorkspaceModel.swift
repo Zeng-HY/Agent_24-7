@@ -138,7 +138,7 @@ public final class WorkspaceModel {
     @ObservationIgnored var clientGeneration = -1
     /// The assistants of the computer in use, as AppModel last read them: this model's own copy (handoff 第三段), so
     /// its menus, actions, uploads and new-conversation fields never read the process-wide snapshot.
-    @ObservationIgnored var catalog: AgentCatalogSnapshot = .builtin
+    @ObservationIgnored public internal(set) var catalog: AgentCatalogSnapshot = .builtin
     @ObservationIgnored var synthetic = false
     @ObservationIgnored var generation = 0
     @ObservationIgnored var read: Task<Void, Never>?
@@ -163,11 +163,24 @@ public final class WorkspaceModel {
     /// When an assistant's lists last came, and when the main page last asked for them; each on which connection.
     @ObservationIgnored var newReadAt: [ChatKey: (at: Int64, connection: Int)] = [:]
     @ObservationIgnored var newAskedAt: [ChatKey: (at: Int64, connection: Int)] = [:]
+    /// The same for the folders of the assistants that list them apart (WorkspaceModel+Folders).
+    var foldersCurrent = false
+    var foldersReading = false
+    @ObservationIgnored var foldersReadAt: [ChatKey: (at: Int64, connection: Int)] = [:]
+    /// The folder wanted, while it is not known which of the computer's that is; the panel asks when there is none.
+    public internal(set) var wish: FolderWish?
+    /// The folder chosen on purpose since the panel opened, not the one it opened with: it goes along to another assistant.
+    @ObservationIgnored var folderAim: FolderWish?
+    /// Where the draft was to work before a wanted folder was taken over without the computer's word for it.
+    @ObservationIgnored var folderBefore: (path: String, projectless: Bool, name: String)?
     static let newListFresh: Int64 = 600_000
     static let newListAgain: Int64 = 60_000
 
-    func newListIsFresh(_ key: ChatKey) -> Bool {
-        guard let last = newReadAt[key], last.connection == clientGeneration else { return false }
+    func newListIsFresh(_ key: ChatKey) -> Bool { isRecent(newReadAt[key]) }
+    func foldersAreFresh(_ key: ChatKey) -> Bool { isRecent(foldersReadAt[key]) }
+
+    private func isRecent(_ last: (at: Int64, connection: Int)?) -> Bool {
+        guard let last, last.connection == clientGeneration else { return false }
         return (0..<Self.newListFresh).contains(now() - last.at)
     }
 
@@ -230,6 +243,9 @@ public final class WorkspaceModel {
         self.clientGeneration = clientGeneration
         newOptionsReading = false
         newOptionsCurrent = next.map { $0.chat == "@new" && newListIsFresh($0) } ?? false
+        foldersReading = false
+        foldersCurrent = next.map { $0.chat == "@new" && foldersAreFresh($0) } ?? false
+        forgetFolder()
         self.synthetic = synthetic
         ready = false
         busy = false
@@ -823,7 +839,8 @@ public final class WorkspaceModel {
     /// 电脑上打开: the computer shows this conversation in its desktop app. Not a message; nothing is sent.
     /// 11-17: when Codex did not take the conversation it says why in the state that follows, shown instead of a red
     /// error, so the state is read again at once. A new assistant has its own address for it (handoff 3.4).
-    public func openOnComputer() {
+    /// [said] takes what came of it where no line of the input would show it.
+    public func openOnComputer(said: ((String) -> Void)? = nil) {
         guard let key, let client, !busy else { return }
         busy = true
         error = nil
@@ -839,14 +856,18 @@ public final class WorkspaceModel {
                 }
                 let text = reply["text"].string()
                 if self?.key == key {
-                    self?.result = text.isEmpty ? "已在电脑上打开" : text
+                    let words = text.isEmpty ? "已在电脑上打开" : text
+                    if let said { said(words) } else { self?.result = words }
                     // Read again at once, so the chips and the send button follow (web: openOnPC, then refresh).
                     self?.changed()
                 }
             } catch {
                 if self?.key == key {
                     if let failure = error as? ServiceFailure, failure.code == "codex_not_taken" {
+                        said?(describe(error))
                         self?.changed()
+                    } else if let said {
+                        said(describe(error))
                     } else {
                         self?.error = describe(error)
                     }

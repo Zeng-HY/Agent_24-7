@@ -28,8 +28,10 @@ extension WorkspaceModel {
         enqueueAttachment(file, name: name, image: image, preview: preview, for: key, client: client)
     }
 
-    // Detached from the view's lifetime, but always bound to the selected draft and client.
-    func enqueueAttachment(_ file: URL, name: String, image: Bool, preview: String?, for key: ChatKey, client: RelayClient) {
+    // Detached from the view's lifetime, but always bound to the selected draft and client. The row's own number; nil: it cannot go
+    // along, and [error] says why.
+    @discardableResult
+    func enqueueAttachment(_ file: URL, name: String, image: Bool, preview: String?, for key: ChatKey, client: RelayClient) -> String? {
         let catalog = self.catalog
         let generic = !catalog.isLegacy(key.app)
         let params = catalog.info(key.app).params
@@ -37,7 +39,7 @@ extension WorkspaceModel {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
             error = "这个助手的新对话还不能带图片，建好后再发"
-            return
+            return nil
         }
         let saved = current(key)
         let uploads = saved["uploads"].array
@@ -46,7 +48,7 @@ extension WorkspaceModel {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
             error = String(format: NSLocalizedString("最多%lld张图片", bundle: .main, comment: ""), mostImages)
-            return
+            return nil
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
         if generic, image, size > Int64(params.maxImageBytes) {
@@ -54,7 +56,7 @@ extension WorkspaceModel {
             dropPreview(preview)
             error = String(format: NSLocalizedString("图片超过 %lldMB，传不上去", bundle: .main, comment: ""),
                            params.maxImageBytes / (1024 * 1024))
-            return
+            return nil
         }
         let local = newID()
         var next = saved.object
@@ -97,6 +99,7 @@ extension WorkspaceModel {
             }
             self?.uploadTasks[local] = nil
         }
+        return local
     }
 
     /// A tile's ✕: its upload stops and only that row goes; the other attachments stay.

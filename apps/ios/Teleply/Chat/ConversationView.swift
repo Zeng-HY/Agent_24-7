@@ -76,7 +76,7 @@ struct ConversationView: View {
         let progressOpen = progress.index.map { timeline.roles[$0].isOpen(folds) } ?? false
         let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
-        let saysNotice = rec != nil && (!wide || column.collapsed)
+        let saysNotice = (rec != nil || isNewPage(model.chat?.id)) && (!wide || column.collapsed)
         let madeItem: DeskItem? = newLook && !model.newerAvailable && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
         let answer: Message? = madeItem == nil ? nil : lastAnswer(timeline.roles)
         let references: [FileRef] = answer?.files ?? []
@@ -233,14 +233,17 @@ struct ConversationView: View {
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 0) {
                 // Why an answer, a choice or a stop did not get through. A list beside this page says it itself.
-                if saysNotice {
+                // The window at the right says it above its own buttons while it covers this page.
+                if saysNotice && !details {
                     NoticeToast(text: model.notice) { model.notice = nil }
                         .padding(.bottom, model.notice == nil ? 0 : 10)
                 }
                 newMessagesPill
-                InputArea(model: model, seen: nearBottom, typing: $typing) {
-                    withAnimation(motion) { position.scrollTo(id: askPlace, anchor: .top) }
-                    cardFocused = true
+                if !stuck {
+                    InputArea(model: model, seen: nearBottom, typing: $typing) {
+                        withAnimation(motion) { position.scrollTo(id: askPlace, anchor: .top) }
+                        cardFocused = true
+                    }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -273,7 +276,8 @@ struct ConversationView: View {
             chrome.conversationDetails = details
         }
         .onDisappear { confirmation.clear(); chrome.conversationDetails = false }
-        .onChange(of: model.conversation.key) { confirmation.clear(); details = false; attachments.cancel() }
+        // The window at the right puts itself away (DetailDrawer), so that one already on its way out is not cut off.
+        .onChange(of: model.conversation.key) { confirmation.clear(); attachments.cancel() }
         .onChange(of: model.screen) {
             confirmation.clear()
             if model.screen != .reading { attachments.cancel() }
@@ -374,36 +378,39 @@ struct ConversationView: View {
                     } else { model.conversation.stop() }
                 }
             }
-            NewConversationDisc(model: model)
-                .disabled(attachments.busy)
+            if isNewPage(model.chat?.id) {
+                // Nothing to show about it yet. The place stays, so that the title does not move when there is.
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            } else {
+                GiltDisc(symbol: "square.on.square", label: Labels.pick("对话窗口", english: "Conversation window"), action: showDetails)
+                    .accessibilityIdentifier("page.window")
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 4)
     }
 
+    /// Whose it is and its name, from the button on the left to the one on the right. A tap opens the window too.
     private var conversationHeading: some View {
-        let item = model.openItem
-        let rec = model.desk.record(of: model.conversation.key)
-        let names = [rec?.title, item?.title, model.chat?.title, item.flatMap { model.row(of: $0.key)?.name }]
-        let title = names.compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
-        let app = [item?.app, rec?.app, model.chat?.app, model.app].compactMap { $0 }.first { !$0.isEmpty } ?? model.app
-        // A single continuous target, including the gap and the disclosure arrow.
-        return Button(action: showDetails) {
-            HStack(spacing: 6) {
-                SourceMark(app: app, size: 18)
-                Text(verbatim: title).font(.headline).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
-                    .frame(width: 20, height: 44)
+        let title = model.shownTitle.isEmpty ? L("对话") : model.shownTitle
+        let app = [model.chat?.app, model.app].compactMap { $0 }.first { !$0.isEmpty } ?? model.app
+        let words = HStack(spacing: 7) {
+            SourceMark(app: app, size: 18)
+            Text(verbatim: title).font(.headline).lineLimit(1)
+        }
+        .padding(.leading, 2)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        return Group {
+            if isNewPage(model.chat?.id) {
+                words.accessibilityElement(children: .ignore)
+            } else {
+                Button(action: showDetails) { words }.buttonStyle(.plain)
             }
-            .frame(minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(Text(verbatim: model.catalog.name(app) + " " + title))
-        .accessibilityHint(Text("详情"))
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("page.title")
-        .frame(maxWidth: .infinity)
-        .buttonStyle(.plain)
-        .disabled(isNewPage(model.chat?.id))
     }
 
     private func showDetails() {
@@ -547,8 +554,9 @@ struct ConversationView: View {
     @ViewBuilder
     private var newFirst: some View {
         if isNewPage(model.chat?.id) {
-            if let job = model.jobs.jobs.first(where: { $0.preview == model.chat?.id }) {
-                NewFirstMessage(text: job.text, status: newJobInline(job), problem: job.problem) { model.openJob(job) }
+            if let job = firstJob {
+                NewFirstMessage(text: job.text, status: job.problem ? "" : newJobInline(job, catalog: model.catalog))
+                NewTroubleCard(model: model, job: job)
             } else {
                 Text("请回到对话列表查看结果。")
                     .noteFont()
@@ -557,9 +565,18 @@ struct ConversationView: View {
                     .padding(.vertical, 16)
             }
         } else if let handoff {
-            NewFirstMessage(text: handoff.text, status: "", problem: false)
+            NewFirstMessage(text: handoff.text, status: "")
         }
     }
+
+    /// What this page stands for while its conversation does not exist yet.
+    private var firstJob: NewJob? {
+        guard isNewPage(model.chat?.id) else { return nil }
+        return model.jobs.jobs.first { $0.preview == model.chat?.id }
+    }
+
+    /// Nothing can follow a first message that did not go out: its card asks what to do.
+    private var stuck: Bool { isNewPage(model.chat?.id) && firstJob?.problem != false }
 
     /// The first message of a conversation just made, until its record shows a message of the user's.
     private var handoff: NewHandoff? {
@@ -687,7 +704,7 @@ private struct PageLook: ViewModifier {
                 .modifier(DetailDrawer(model: model, open: $details))
                 .environment(\.phoneScheme, scheme)
                 .toolbar(.hidden, for: .navigationBar)
-                .onChange(of: model.conversation.key) { typing = false }
+                .onChange(of: model.conversation.key) { old, next in if !model.grew(from: old, to: next) { typing = false } }
                 .onChange(of: stage?.typed?.id, initial: true) { takeWords() }
                 .onChange(of: model.conversation.ready) { takeWords() }
         } else {
@@ -725,7 +742,11 @@ private struct ProbeGeometry: Equatable {
 /// messages (the ⋯ of a long DeepSeek conversation answered slowly, 10-27).
 struct ConversationMenu: View {
     let model: AppModel
+    /// Shuts the window it stands in, once something was chosen that shows on the page under it.
+    var leave: () -> Void = {}
     @Environment(\.phoneScheme) private var phoneScheme
+    /// In the window at the right, which has the files and the related conversations on lines of their own.
+    @Environment(\.newLook) private var newLook
     @State private var forkShown = false
     @State private var sideChatShown = false
     @State private var branchesShown = false
@@ -740,7 +761,7 @@ struct ConversationMenu: View {
         let runtime = runtimeOf(app: model.app, control: control.raw, page: model.runtime)
         HStack(spacing: 0) {
             if let percent = contextPercent(runtime) {
-                ContextRing(percent: percent, compacting: control.compacting) { runtimeShown = true }
+                ContextRing(percent: percent, compacting: control.compacting, size: newLook ? 28 : 26) { runtimeShown = true }
             }
             Menu {
                 if model.canOpenSideChat {
@@ -749,13 +770,15 @@ struct ConversationMenu: View {
                 if model.canFork {
                     Button(L("从这里另开对话")) { forkShown = true }
                 }
-                if model.chat?.branches.isEmpty == false || model.chat?.parent.isEmpty == false {
+                if !newLook, model.chat?.branches.isEmpty == false || model.chat?.parent.isEmpty == false {
                     Button(L("查看相关对话")) { branchesShown = true }
                 }
                 // The three keep their menu exactly; a new one usually opens no desktop window and has no 用量
                 // (handoff 3.4).
                 if model.offersOpenOnComputer() {
-                    Button("电脑上打开", systemImage: "arrow.up.forward.app") { model.workspace.openOnComputer() }
+                    Button("电脑上打开", systemImage: "arrow.up.forward.app") {
+                        if newLook { model.openOnComputer() } else { model.workspace.openOnComputer() }
+                    }
                         .disabled(model.workspace.busy)
                 }
                 Button("会话状态", systemImage: "info.circle") {
@@ -770,7 +793,9 @@ struct ConversationMenu: View {
                 if model.showsUsage() {
                     Button("用量", systemImage: "clock") { usageShown = true }
                 }
-                Button("对话文件", systemImage: "doc.on.doc") { model.workspace.panel("files") }
+                if !newLook {
+                    Button("对话文件", systemImage: "doc.on.doc") { model.workspace.panel("files") }
+                }
                 Button("常用提示语", systemImage: "text.quote") { promptsShown = true }
                 let unconfirmed = model.conversation.submissions.filter { ["提交中", "送达状态待确认"].contains($0.label) }.count
                 if unconfirmed > 0 {
@@ -788,7 +813,8 @@ struct ConversationMenu: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .frame(width: 32, height: 36)
+                    .font(newLook ? .system(size: 18, weight: .semibold) : nil)
+                    .frame(width: newLook ? 44 : 32, height: newLook ? 44 : 36)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("对话菜单"))
@@ -823,9 +849,9 @@ struct ConversationMenu: View {
             RuntimePanel(app: model.app, control: control.raw, runtime: runtime)
                 .presentationCompactAdaptation(.popover)
         }
-        .sheet(isPresented: $searchShown) { SearchSheet(model: model) }
+        .sheet(isPresented: $searchShown) { SearchSheet(model: model, found: leave) }
         .sheet(isPresented: $pendingShown) { PendingSheet(model: model) }
-        .sheet(isPresented: $promptsShown) { PromptLibrarySheet(model: model) }
+        .sheet(isPresented: $promptsShown) { PromptLibrarySheet(model: model, used: leave) }
         .sheet(isPresented: $usageShown) { NavigationStack { UsageView(model: model) } }
         .phoneLook(phoneScheme)
     }

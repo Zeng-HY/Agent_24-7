@@ -7,6 +7,17 @@ final class GoldTour: WalkCase {
     /// The levels of the sample's first Codex model, as the bar names them, and 一直做 behind them.
     private let standard = ["低", "中", "高", "极高", "最高", "Ultra", "一直做"]
 
+    @MainActor func testPlanStartsWithEmptyDraft() {
+        let w = launch(unhurried: true, failFast: true)
+        w.tap("main.box")
+        w.tap("new.plan")
+        guard let goal = w.ready("plan.goal") else { return }
+        XCTAssertFalse(w.element("plan.confirm").isEnabled)
+        w.type("核对预算", in: goal)
+        w.tap("plan.back")
+        _ = w.wait(w.words("核对预算"), "Goal remains in the draft", timeout: 10)
+    }
+
     // MARK: Models and levels
 
     /// The bar and the words beside the model follow each other on the main page: tapped at every stop, then pulled.
@@ -125,50 +136,53 @@ final class GoldTour: WalkCase {
         w.snap("sent-default")
     }
 
-    /// The page of a new conversation has no details until the computer has made it.
+    /// The page of a new conversation has no window until the computer has made it.
     @MainActor private func details(of w: Walk) {
-        guard let title = w.ready("page.title", timeout: 15) else { return }
-        if !title.isEnabled && !title.wait(for: \.isEnabled, toEqual: true, timeout: 15) { XCTFail("The conversation was not made") }
-        w.tap("page.title")
+        guard w.wait(w.element("page.window"), "the conversation, made", timeout: 20) else { return }
+        w.tap("page.window")
         _ = w.ready("page.details.open")
     }
 
-    /// An open conversation has the same gold bar in its details: another level, another model, and the level goes along where it can.
+    /// An open conversation has the same gold bar in its window: another level, another model, and the level goes along where it can.
     @MainActor func testLevelInsideAConversation() {
         let w = launch(unhurried: true, levels: true)
         w.tap("main.suggestion.2")
         _ = w.ready("page.title")
-        w.tap("page.title")
+        w.tap("page.window")
         _ = w.ready("page.details.open")
-        // Answers how wide the model's row is: it must follow its words, at an old width a name breaks into two lines.
-        @MainActor @discardableResult func says(_ words: [String], _ level: String, _ what: String) -> CGFloat {
-            guard let row = w.ready("page.model"), let bar = w.ready("page.effort") else { return 0 }
+        // One line, whatever it says: at an old width a name breaks into two.
+        @MainActor func says(_ words: [String], _ level: String, _ what: String) {
+            guard let row = w.ready("page.model"), let bar = w.ready("page.effort") else { return }
             for _ in 0..<15 where !words.allSatisfy({ row.label.contains($0) }) { Thread.sleep(forTimeInterval: 1) }
             let label = row.label
             XCTAssertTrue(words.allSatisfy { label.contains($0) }, "\(what): “\(label)” instead of \(words)")
             XCTAssertEqual(bar.value as? String, level, what)
-            return row.frame.width
+            XCTAssertEqual(row.frame.height, 44, accuracy: 2, what)
         }
-        let first = says(["Standard", "中"], "中", "At first")
+        // The other models unfold under the line and fold again with the choice.
+        @MainActor func pick(_ value: String) {
+            w.tap("page.model")
+            w.tap("page.model." + value)
+            w.gone("page.model." + value, "The models stayed unfolded")
+        }
+        says(["Standard", "中"], "中", "At first")
         w.snap("details")
         w.tapStop("page.effort", 2, of: 6)
         says(["Standard", "高"], "高", "A tap on the third stop")
         w.tap("page.model")
-        w.tapLabel("Mini")
+        _ = w.ready("page.model.mini")
+        XCTAssertTrue(w.element("page.model.standard").isSelected, "The model in use is not marked")
+        w.snap("details-models")
+        w.tap("page.model.mini")
         says(["Mini", "高"], "高", "Another model keeps the level")
         w.snap("details-mini")
-        w.tap("page.model")
-        w.tapLabel("Standard")
+        pick("standard")
         says(["Standard", "高"], "高", "And back")
         w.tapStop("page.effort", 5, of: 6)
-        let long = says(["Standard", "Ultra"], "Ultra", "The last stop")
+        says(["Standard", "Ultra"], "Ultra", "The last stop")
         w.snap("details-ultra")
-        w.tap("page.model")
-        w.tapLabel("Mini")
-        let short = says(["Mini", "中"], "中", "A model without that level takes its own")
-        w.snap("details-back")
-        XCTAssertGreaterThan(long, first + 8, "Standard Ultra stands in the width of Standard 中")
-        XCTAssertLessThan(short, first - 8, "Mini 中 stands in the width of Standard 中")
+        pick("mini")
+        says(["Mini", "中"], "中", "A model without that level takes its own")
         w.at(0.05, 0.5).tap()
         w.gone("page.details.open", "The details stayed open")
         w.backToMain()
@@ -401,7 +415,7 @@ final class GoldTour: WalkCase {
 
     // MARK: From page to page
 
-    /// Main page, conversation, list, another conversation, the pencil, main page.
+    /// Main page, conversation, list, another conversation, the list's pencil, main page.
     @MainActor func testRoundTrip() {
         let w = launch(unhurried: true)
         for (i, name) in ["日本行程", "妈妈生日", "客户表"].enumerated() {
@@ -435,23 +449,25 @@ final class GoldTour: WalkCase {
     }
 
     /// A page that was slid aside and came back takes a finger at once. The tester itself calls its buttons covered for seconds then
-    /// (up to 12 after the details), so the finger goes to where the pencil stood before.
-    @MainActor func testPencilRightAfterADrawer() {
+    /// (up to 12 after the window), so the finger goes to where the button stood before.
+    @MainActor func testFingerRightAfterADrawer() {
         let w = launch(unhurried: true, levels: true)
-        for (round, drawer) in ["page.title", "page.directory", "page.title", "page.directory"].enumerated() {
-            w.tap("main.suggestion.2")
-            let pencil = w.element("page.new")
-            guard w.hittable(pencil, "page.new") else { return }
-            let place = pencil.frame
+        w.tap("main.suggestion.2")
+        let button = w.element("page.window")
+        guard w.hittable(button, "page.window") else { return }
+        let place = button.frame
+        for (round, drawer) in ["page.window", "page.directory", "page.window", "page.directory"].enumerated() {
             w.tap(drawer)
-            let details = drawer == "page.title"
-            if details { _ = w.ready("page.details.open") } else { _ = w.hittable(w.element("directory.recent"), "the list") }
+            let window = drawer == "page.window"
+            if window { _ = w.ready("page.details.open") } else { _ = w.hittable(w.element("directory.recent"), "the list") }
             // The strip of the page that is still to be seen.
-            w.at(details ? 0.05 : 0.95, 0.5).tap()
+            w.at(window ? 0.05 : 0.95, 0.5).tap()
             Thread.sleep(forTimeInterval: 0.6)
             w.point(place.midX, place.midY).tap()
-            if !w.element("main.box").waitForExistence(timeout: 5) { XCTFail("The pencil did nothing after \(drawer), round \(round)") }
-            w.gone("page.title", "The conversation is still there after \(drawer), round \(round)")
+            if !w.element("page.details.open").waitForExistence(timeout: 5) { XCTFail("The button did nothing after \(drawer), round \(round)") }
+            w.settle()
+            w.at(0.05, 0.5).tap()
+            w.gone("page.details.open", "The window stayed open after \(drawer), round \(round)")
             w.settle()
         }
     }

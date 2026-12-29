@@ -33,8 +33,8 @@ struct NewModelControl: View {
                         NewModelTable(workspace: workspace, showing: $showing)
                             .presentationCompactAdaptation(.popover)
                     }
-                    if pick.offersFast {
-                        RailFastButton(label: "Fast", active: pick.fast) { workspace.toggleNewFast() }
+                    if pick.offersFast || pick.expectsFast || workspace.needsFastInfo {
+                        NewFastButton(available: pick.offersFast || pick.expectsFast, active: pick.fast) { workspace.toggleNewFast() }
                             .padding(.trailing, -4)
                             .accessibilityIdentifier("new.fast")
                     }
@@ -198,6 +198,51 @@ struct NewPermissionControl: View {
                     .onTapGesture { confirming = nil }
                     .onAppear { AccessibilityNotification.Announcement(label + "，" + L("确认选择此权限")).post() }
             }
+        }
+    }
+}
+
+extension WorkspaceModel {
+    /// Older desktops advertise a model but no new-chat speed contract.
+    var needsFastInfo: Bool {
+        let data = newOptions
+        return newOptionsCurrent && data.app == "codex" && data.model.isObject
+            && data.options.object["teleply_new"] == nil
+    }
+}
+
+struct NewFastButton: View {
+    let available: Bool
+    let active: Bool
+    let action: () -> Void
+    @State private var explaining = false
+
+    var body: some View {
+        let on = available && active
+        Button {
+            if available { action() } else { explaining = true }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.fill")
+                    .foregroundStyle(on ? Gilt.gold : Color.secondary)
+                Text(verbatim: "Fast")
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .frame(height: 34)
+            .background(on ? Gilt.gold.opacity(0.16) : Color.clear, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "Fast"))
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .alert("Fast", isPresented: $explaining) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(Labels.pick("电脑端更新以后，新对话才有 Fast", english: "Update Teleply on the computer to use Fast here"))
         }
     }
 }

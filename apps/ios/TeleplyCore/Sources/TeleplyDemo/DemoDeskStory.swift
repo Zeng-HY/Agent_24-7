@@ -31,6 +31,19 @@ struct DemoDeskStory: Sendable {
         return Int64((local.date(from: parts)?.timeIntervalSince1970 ?? 0) * 1_000)
     }
 
+    /// -TeleplyDemoFolders: a project whose folder the computer has no more, and a folder that is gone when a first message comes
+    /// for it. For the walks through those questions.
+    static var folderCases: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-TeleplyDemoFolders")
+        #else
+        return false
+        #endif
+    }
+
+    var goneFolder: String { word("年会", "Party") }
+    var leavingFolder: String { word("旅行照片", "Travel photos") }
+
     var chats: [DemoDeskChat] {
         let school = word("学校", "School"), work = word("工作", "Work"), family = word("家里", "Home"), trips = word("出门", "Out and about")
         var chats: [DemoDeskChat] = []
@@ -134,6 +147,11 @@ struct DemoDeskStory: Sendable {
             word("表姐婚礼，帮我写段致辞", "Write a toast for my cousin’s wedding."), word("写好了，两分钟，念出来刚好。", "Your toast is ready. It takes two minutes to read aloud."),
             word("两分钟，念出来刚好。", "Just right at two minutes."), file: "toast")
 
+        if Self.folderCases {
+            add("party", "codex", goneFolder, word("年会抽奖名单", "Raffle list"), "", 26, 19, 0,
+                word("把报名的人排成抽奖名单，不要重复", "Make a raffle list from the sign-ups, no duplicates."),
+                word("排好了，86 个人，去掉 5 个重复的。", "Done. 86 people, 5 duplicates removed."))
+        }
         // One thing with more conversations than a phone shows at once, and all four assistants at work on it.
         let moving = word("搬家", "Moving")
         func move(_ id: String, _ app: String, _ matter: String, _ day: Int, _ hour: Int, _ prompt: String, _ answer: String) {

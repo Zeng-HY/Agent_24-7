@@ -5,16 +5,80 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-gilt28-${{ github.sha }}
+  group: ios-check-${{ github.sha }}
   cancel-in-progress: false
 jobs:
+  # What is to be done stands in the message of the push, after its first line.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      compile: ${{ steps.read.outputs.compile }}
+      release: ${{ steps.read.outputs.release }}
+      walks: ${{ steps.read.outputs.walks }}
+    steps:
+      - id: read
+        shell: python
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          import json, os, re
+          plan = json.loads(os.environ["MESSAGE"].split("\n\n", 1)[1])
+          xcode = {"macos-26": "26.6", "macos-26-intel": "26.6", "xcode-27": "27.1"}
+          compile = [{"machine": m, "xcode": xcode[m]} for m in plan.get("compile", [])]
+          walks = []
+          for walk in plan.get("walks", []):
+              assert re.fullmatch(r"[a-z0-9-]+", walk["what"]) and re.fullmatch(r"([A-Za-z]+/test[A-Za-z0-9]+ ?)+", walk["tests"]), walk
+              m = walk["machine"]
+              new = m == "xcode-27"
+              walks.append({"what": walk["what"], "machine": m, "xcode": xcode[m], "tests": walk["tests"],
+                            "device": walk.get("device", "iPhone 18 Pro Max" if new else "iPhone 17 Pro Max"),
+                            "runtime": walk.get("runtime", "iOS-27-2" if new else "iOS-26-5"),
+                            "media": "1" if "GiltPhotoTests" in walk["tests"] else "0",
+                            "twice": "1" if walk.get("twice") else "0", "optimised": "1" if walk.get("optimised") else "0",
+                            # What the phone itself is set to, for the page in the share sheet: any of "zh dark large".
+                            "system": walk.get("system", "")})
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for name, value in (("compile", compile), ("release", ["xcode-27"] if plan.get("release") else []), ("walks", walks)):
+                  print(name + "=" + json.dumps(value), file=out)
+                  print(name, json.dumps(value, indent=1))
+  compile:
+    name: Compile · ${{ matrix.on.machine }}
+    needs: plan
+    if: needs.plan.outputs.compile != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        on: ${{ fromJson(needs.plan.outputs.compile) }}
+    runs-on: ${{ matrix.on.machine }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.on.xcode }}.app/Contents/Developer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: The app, its extensions and the walks
+        shell: bash
+        env:
+          WHAT: compile-${{ matrix.on.machine }}
+        run: bash .github/compile.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compile-${{ matrix.on.machine }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
   release:
     name: Rehearse the release archive
-    if: "!contains(github.event.head_commit.message, '[intel]') && !contains(github.event.head_commit.message, '[phone27]') && !contains(github.event.head_commit.message, '[only ') && !contains(github.event.head_commit.message, '[optimised]') && !contains(github.event.head_commit.message, '[rest27]') && !contains(github.event.head_commit.message, '[only27 ')"
+    needs: plan
+    if: needs.plan.outputs.release != '[]'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -30,445 +94,16 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
   walk:
-    name: Walk · ${{ matrix.what }}
-    if: contains(github.event.head_commit.message, '[ui]')
+    name: Walk · ${{ matrix.walk.what }}
+    needs: plan
+    if: needs.plan.outputs.walks != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - what: choices
-            machine: macos-26
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-            media: "0"
-            tests: >-
-              GoldTour/testLevelOnTheMainPage
-              GoldTour/testModelsKeepTheLevel
-              GoldTour/testSendsWhatItShows
-              GoldTour/testLevelInsideAConversation
-              GoldTour/testPlusBesideTheMicrophone
-              GoldTour/testQuoteAConversation
-              GoldTour/testMicrophoneOfTheMainPage
-              GoldTour/testDraftStandsOnTheMainPage
-              GoldTour/testLivingDust
-          - what: list
-            machine: macos-26
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-            media: "0"
-            tests: >-
-              GoldTour/testList
-              GoldTour/testFilter
-              GoldTour/testNumberUnfolds
-              GoldTour/testSearch
-              GoldTour/testRoundTrip
-              GoldTour/testHold
-              GoldTour/testDark
-              GoldTour/testEnglish
-              GoldTour/testLargestText
-              GoldTour/testLandscape
-          - what: chat
-            machine: macos-26
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-            media: "1"
-            tests: >-
-              DeskTour/testInboxRequiresADestination
-              DeskTour/testResultPDFWithoutAListing
-              DeskTour/testPage
-              DeskTour/testPageDark
-              DeskTour/testTitleAndDrawer
-              DeskTour/testProgressFollowsTheFold
-              DeskTour/testDraftStaysWithItsConversation
-              DeskTour/testStopRunningTurn
-              DeskTour/testDenyDiskApproval
-              DeskTour/testAnswerAQuestion
-              DeskTour/testPlan
-              DeskTour/testFingerPage
-              DeskTour/testFingerCard
-              GiltPhotoTests/testPhotosGoIntoANewConversation
-              GiltPhotoTests/testOrderedMultiSelectionStaysPresentedUntilAdd
-              GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen
-          - what: phone27
-            machine: xcode-27
-            xcode: "27.1"
-            device: "iPhone 18 Pro Max"
-            runtime: iOS-27-2
-            media: "0"
-            tests: >-
-              GoldTour/testModelsKeepTheLevel
-              GoldTour/testLevelOnTheMainPage
-              GoldTour/testPlusBesideTheMicrophone
-              GoldTour/testSendsWhatItShows
-              GoldTour/testLevelInsideAConversation
-              GoldTour/testList
-              GoldTour/testFilter
-              GoldTour/testNumberUnfolds
-              GoldTour/testRoundTrip
-              GoldTour/testHold
-              GoldTour/testDark
-              GoldTour/testDraftStandsOnTheMainPage
-          - what: pad
-            machine: macos-26
-            xcode: "26.6"
-            device: "iPad mini (A17 Pro)"
-            runtime: iOS-26-5
-            media: "0"
-            tests: >-
-              GoldTour/testPad
-    runs-on: ${{ matrix.machine }}
+        walk: ${{ fromJson(needs.plan.outputs.walks) }}
+    runs-on: ${{ matrix.walk.machine }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Walk through the sample computer
-        shell: bash
-        env:
-          WHAT: ${{ matrix.what }}
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_RUNTIMES: ${{ matrix.runtime }}
-          SHOT_ONLY: ${{ matrix.tests }}
-          TELEPLY_CI_MEDIA: ${{ matrix.media }}
-        run: |
-          xcrun simctl list runtimes
-          bash .github/walk.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: walk-${{ matrix.what }}
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
-  walk-intel:
-    name: Intel · ${{ matrix.what }}
-    if: contains(github.event.head_commit.message, '[intel]')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - what: choices
-            machine: macos-26-intel
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-            media: "0"
-            tests: >-
-              GoldTour/testLevelOnTheMainPage
-              GoldTour/testModelsKeepTheLevel
-              GoldTour/testSendsWhatItShows
-              GoldTour/testLevelInsideAConversation
-              GoldTour/testPlusBesideTheMicrophone
-              GoldTour/testQuoteAConversation
-              GoldTour/testMicrophoneOfTheMainPage
-              GoldTour/testDraftStandsOnTheMainPage
-              GoldTour/testLivingDust
-          - what: list
-            machine: macos-26-intel
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-            media: "0"
-            tests: >-
-              GoldTour/testList
-              GoldTour/testFilter
-              GoldTour/testNumberUnfolds
-              GoldTour/testSearch
-              GoldTour/testRoundTrip
-              GoldTour/testHold
-              GoldTour/testDark
-              GoldTour/testEnglish
-              GoldTour/testLargestText
-              GoldTour/testLandscape
-          - what: chat
-            machine: macos-26-intel
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-            media: "1"
-            tests: >-
-              DeskTour/testInboxRequiresADestination
-              DeskTour/testResultPDFWithoutAListing
-              DeskTour/testPage
-              DeskTour/testPageDark
-              DeskTour/testTitleAndDrawer
-              DeskTour/testProgressFollowsTheFold
-              DeskTour/testDraftStaysWithItsConversation
-              DeskTour/testStopRunningTurn
-              DeskTour/testDenyDiskApproval
-              DeskTour/testAnswerAQuestion
-              DeskTour/testPlan
-              DeskTour/testFingerPage
-              DeskTour/testFingerCard
-              GiltPhotoTests/testPhotosGoIntoANewConversation
-              GiltPhotoTests/testOrderedMultiSelectionStaysPresentedUntilAdd
-              GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen
-    runs-on: ${{ matrix.machine }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Walk through the sample computer
-        shell: bash
-        env:
-          WHAT: ${{ matrix.what }}
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_RUNTIMES: ${{ matrix.runtime }}
-          SHOT_ONLY: ${{ matrix.tests }}
-          TELEPLY_CI_MEDIA: ${{ matrix.media }}
-        run: |
-          xcrun simctl list runtimes
-          bash .github/walk.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: walk-intel-${{ matrix.what }}
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
-  walk-27:
-    name: iOS 27 · ${{ matrix.what }}
-    if: contains(github.event.head_commit.message, '[27]') || contains(github.event.head_commit.message, '[phone27]')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - what: phone27
-            machine: xcode-27
-            xcode: "27.1"
-            device: "iPhone 18 Pro Max"
-            runtime: iOS-27-2
-            media: "0"
-            tests: >-
-              GoldTour/testModelsKeepTheLevel
-              GoldTour/testLevelOnTheMainPage
-              GoldTour/testPlusBesideTheMicrophone
-              GoldTour/testSendsWhatItShows
-              GoldTour/testLevelInsideAConversation
-              GoldTour/testList
-              GoldTour/testFilter
-              GoldTour/testNumberUnfolds
-              GoldTour/testRoundTrip
-              GoldTour/testHold
-              GoldTour/testDark
-              GoldTour/testDraftStandsOnTheMainPage
-    runs-on: ${{ matrix.machine }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Walk through the sample computer
-        shell: bash
-        env:
-          WHAT: ${{ matrix.what }}
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_RUNTIMES: ${{ matrix.runtime }}
-          SHOT_ONLY: ${{ matrix.tests }}
-          TELEPLY_CI_MEDIA: ${{ matrix.media }}
-        run: |
-          xcrun simctl list runtimes
-          bash .github/walk.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: walk-27-${{ matrix.what }}
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
-  walk-rest27:
-    name: Rest · ${{ matrix.what }}
-    if: contains(github.event.head_commit.message, '[rest27]')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - what: chat27
-            machine: xcode-27
-            xcode: "27.1"
-            device: "iPhone 18 Pro Max"
-            runtime: iOS-27-2
-            media: "0"
-            tests: >-
-              DeskTour/testInboxRequiresADestination
-              DeskTour/testResultPDFWithoutAListing
-              DeskTour/testPage
-              DeskTour/testPageDark
-              DeskTour/testTitleAndDrawer
-              DeskTour/testProgressFollowsTheFold
-              DeskTour/testDraftStaysWithItsConversation
-              DeskTour/testStopRunningTurn
-              DeskTour/testDenyDiskApproval
-              DeskTour/testAnswerAQuestion
-              DeskTour/testPlan
-              DeskTour/testFingerPage
-              DeskTour/testPlusAfterAFile
-              DeskTour/testFingerCard
-          - what: more27
-            machine: xcode-27
-            xcode: "27.1"
-            device: "iPhone 18 Pro Max"
-            runtime: iOS-27-2
-            media: "0"
-            tests: >-
-              GoldTour/testLevelInsideAConversation
-              GoldTour/testSendsWhatItShows
-              GoldTour/testPencilRightAfterADrawer
-              GoldTour/testQuoteAConversation
-              GoldTour/testMicrophoneOfTheMainPage
-              GoldTour/testSearch
-              GoldTour/testLivingDust
-              GoldTour/testEnglish
-              GoldTour/testLargestText
-              GoldTour/testLandscape
-          - what: photos27
-            machine: xcode-27
-            xcode: "27.1"
-            device: "iPhone 18 Pro Max"
-            runtime: iOS-27-2
-            media: "1"
-            tests: >-
-              GiltPhotoTests/testPhotosGoIntoANewConversation
-              GiltPhotoTests/testOrderedMultiSelectionStaysPresentedUntilAdd
-              GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen
-          - what: pad
-            machine: macos-26-intel
-            xcode: "26.6"
-            device: "iPad mini (A17 Pro)"
-            runtime: iOS-26-5
-            media: "0"
-            tests: >-
-              GoldTour/testPad
-    runs-on: ${{ matrix.machine }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Walk through the sample computer
-        shell: bash
-        env:
-          WHAT: ${{ matrix.what }}
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_RUNTIMES: ${{ matrix.runtime }}
-          SHOT_ONLY: ${{ matrix.tests }}
-          TELEPLY_CI_MEDIA: ${{ matrix.media }}
-        run: |
-          xcrun simctl list runtimes
-          bash .github/walk.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: walk-rest-${{ matrix.what }}
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
-  walk-only:
-    name: Again · ${{ matrix.machine }}
-    if: contains(github.event.head_commit.message, '[only ')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - machine: macos-26-intel
-            xcode: "26.6"
-            device: "iPhone 17 Pro Max"
-            runtime: iOS-26-5
-    runs-on: ${{ matrix.machine }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Walk through the sample computer
-        shell: bash
-        env:
-          WHAT: again
-          MESSAGE: ${{ github.event.head_commit.message }}
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_RUNTIMES: ${{ matrix.runtime }}
-        run: |
-          SHOT_ONLY=$(sed -nE 's/.*\[only ([A-Za-z0-9_/ ]+)\].*/\1/p' <<< "$MESSAGE")
-          [ -n "$SHOT_ONLY" ] || exit 1
-          TELEPLY_CI_MEDIA=0; case "$SHOT_ONLY" in *GiltPhotoTests*) TELEPLY_CI_MEDIA=1 ;; esac
-          export SHOT_ONLY TELEPLY_CI_MEDIA
-          echo "$SHOT_ONLY"
-          bash .github/walk.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: walk-again-${{ matrix.machine }}
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
-  walk-only27:
-    name: Again 27 · ${{ matrix.machine }}
-    if: contains(github.event.head_commit.message, '[only27 ')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - machine: xcode-27
-            xcode: "27.1"
-            device: "iPhone 18 Pro Max"
-            runtime: iOS-27-2
-    runs-on: ${{ matrix.machine }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Walk through the sample computer
-        shell: bash
-        env:
-          WHAT: again
-          MESSAGE: ${{ github.event.head_commit.message }}
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_RUNTIMES: ${{ matrix.runtime }}
-        run: |
-          SHOT_ONLY=$(sed -nE 's/.*\[only27 ([A-Za-z0-9_/ ]+)\].*/\1/p' <<< "$MESSAGE")
-          [ -n "$SHOT_ONLY" ] || exit 1
-          TELEPLY_CI_MEDIA=0; case "$SHOT_ONLY" in *GiltPhotoTests*) TELEPLY_CI_MEDIA=1 ;; esac
-          export SHOT_ONLY TELEPLY_CI_MEDIA
-          echo "$SHOT_ONLY"
-          bash .github/walk.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: walk-again-${{ matrix.machine }}
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
-  walk-optimised:
-    name: Optimised · ${{ matrix.what }}
-    if: contains(github.event.head_commit.message, '[optimised]')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - what: models
-            only: GoldTour/testModelsKeepTheLevel
-          - what: sends
-            only: GoldTour/testSendsWhatItShows
-    runs-on: macos-26-intel
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.walk.xcode }}.app/Contents/Developer
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -477,26 +112,21 @@ jobs:
       - name: Walk through the sample computer
         shell: bash
         env:
-          WHAT: optimised-${{ matrix.what }}
-          SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_RUNTIMES: iOS-26-5
-          TELEPLY_CI_MEDIA: "0"
-          SHOT_ONLY: ${{ matrix.only }}
+          WHAT: ${{ matrix.walk.what }}
+          TWICE: ${{ matrix.walk.twice }}
+          OPTIMISED: ${{ matrix.walk.optimised }}
+          SYSTEM: ${{ matrix.walk.system }}
+          SHOT_DEVICES: ${{ matrix.walk.device }}
+          SHOT_RUNTIMES: ${{ matrix.walk.runtime }}
+          SHOT_ONLY: ${{ matrix.walk.tests }}
+          TELEPLY_CI_MEDIA: ${{ matrix.walk.media }}
         run: |
-          # The app as the phones get it (whole module, optimised), only with the switches of the sample left in.
-          python3 - apps/ios/scripts/ci-check.sh <<'PY'
-          import pathlib, sys
-          p = pathlib.Path(sys.argv[1]); t = p.read_text()
-          old = "xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug "
-          assert t.count(old) == 1
-          p.write_text(t.replace(old, old.replace("Debug", "Release") + "'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' "))
-          PY
-          grep -n "configuration Release" apps/ios/scripts/ci-check.sh
+          xcrun simctl list runtimes
           bash .github/walk.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: walk-optimised-${{ matrix.what }}
+          name: walk-${{ matrix.walk.what }}
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn

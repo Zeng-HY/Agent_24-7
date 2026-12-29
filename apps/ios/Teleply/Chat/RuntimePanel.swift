@@ -58,12 +58,13 @@ struct ContextRingGlyph: View {
 struct ContextRing: View {
     let percent: Int
     var compacting = false
+    var size: CGFloat = 26
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ContextRingGlyph(percent: percent, compacting: compacting, size: 26)
-                .frame(width: 36, height: 36)
+            ContextRingGlyph(percent: percent, compacting: compacting, size: size)
+                .frame(width: size > 26 ? 44 : 36, height: size > 26 ? 44 : 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -148,7 +149,8 @@ struct RuntimePanel: View {
             .accessibilityLabel(Text(contextAccessibility(percent: percent, state: state, counts: counts)))
             HStack(spacing: 8) {
                 tile("模型", modelLabel(runtime["model"].string()), nil)
-                tile("推理强度", effort.isEmpty ? "暂无" : Labels.effort(effort), Labels.effort(effort) != effort ? effort : nil)
+                tile("推理强度", effort.isEmpty ? L("暂无") : Labels.effort(effort),
+                     Labels.effort(effort).lowercased() != effort.lowercased() ? effort : nil)
             }
             .padding(.top, 14)
             Text(footer(percent: percent))
@@ -224,8 +226,9 @@ struct RuntimePanel: View {
     private func footer(percent: Int?) -> String {
         let seconds = max(runtime["model_time"].int64(), runtime["usage_time"].int64())
         let ago = seconds > 0 ? Labels.ago(seconds > 10_000_000_000 ? seconds : seconds * 1000) : ""
-        let fresh: String? = ago.isEmpty ? nil : ago == "刚刚" ? "刚刚更新" : ago.hasSuffix("前") ? ago + "更新" : ago + " 更新"
-        return [app == "claude" ? "来自电脑上的 Claude" : "来自会话记录", fresh, percent != nil ? "比例是估算值" : nil]
+        let joined = ago == "刚刚" || ago.hasSuffix("前")
+        let fresh = Labels.pick(ago + (joined ? "更新" : " 更新"), english: "Updated " + ago.prefix(1).lowercased() + String(ago.dropFirst()))
+        return [L(app == "claude" ? "来自电脑上的 Claude" : "来自会话记录"), ago.isEmpty ? nil : fresh, percent != nil ? L("比例是估算值") : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
     }

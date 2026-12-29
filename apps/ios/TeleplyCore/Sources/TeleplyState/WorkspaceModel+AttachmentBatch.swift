@@ -51,7 +51,8 @@ public nonisolated struct AttachmentCopy: Sendable {
 
     /// Only supported still-image formats take the photo route. In particular an audio or video
     /// track with cover artwork must remain the original file, with its original name and bytes.
-    static func localFile(_ source: URL) throws -> AttachmentCopy {
+    /// [shrink]: a photo goes along the size the app's own photos have.
+    static func localFile(_ source: URL, shrink: Bool = false) throws -> AttachmentCopy {
         let file = try stage(source)
         let ext = file.pathExtension.lowercased()
         guard ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(ext) else {
@@ -64,13 +65,42 @@ public nonisolated struct AttachmentCopy: Sendable {
             discard(file)
             throw ReadFailure("这张照片没读出来，请换一张或从手机文件里选")
         }
-        return AttachmentCopy(file: file, image: true, preview: photoPreview(of: file))
+        let photo = shrink ? shrunk(file) : file
+        return AttachmentCopy(file: photo, image: true, preview: photoPreview(of: photo))
         #else
         return AttachmentCopy(file: file, image: true)
         #endif
     }
 
     #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+    /// Shrinks a large JPEG or HEIF photo to at most 2560 px on its long edge before upload; PNG, GIF and WebP stay as-is.
+    public static func shrunk(_ file: URL) -> URL {
+        guard ["jpg", "jpeg", "heic", "heif"].contains(file.pathExtension.lowercased()) else { return file }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              max(width, height) > 2560 else { return file }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2560,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return file }
+        let base = file.deletingPathExtension().lastPathComponent
+        let output = file.deletingLastPathComponent().appendingPathComponent("\(base)-2560.jpg")
+        guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return file
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: output)
+            return file
+        }
+        try? FileManager.default.removeItem(at: file)
+        return output
+    }
+
     /// A picture's preview for its tile and Quick Look: at most 1600 px, written to WorkspaceModel.photoFolder. Its file
     /// name, or nil when the picture cannot be read (the tile then shows its icon).
     public static func photoPreview(of file: URL) -> String? {

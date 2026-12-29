@@ -227,11 +227,11 @@ public struct CodexMobileActions: Sendable, Equatable {
     public func selectableEfforts(for modelID: String, catalog: JSONValue) -> [String] {
         guard let row = codexModelRow(id: modelID, catalog: catalog) else { return [] }
         let allowPersistent = commands.contains("persistent")
-        return row["efforts"].array.map { $0.string() }.filter { effort in
+        return lowFirst(row["efforts"].array.map { $0.string() }.filter { effort in
             guard !effort.isEmpty else { return false }
             if effort.lowercased() == "persistent" { return allowPersistent }
             return true
-        }
+        }) { $0 }
     }
 }
 

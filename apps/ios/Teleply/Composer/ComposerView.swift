@@ -32,7 +32,10 @@ struct InputArea: View {
         // Words the computer keeps until the assistant takes them are not a send that failed: they stand in [DeskAbove].
         let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
         content(chat, rec, lost)
-            .onChange(of: chat.key) { folded = false; quiet = false }
+            .onChange(of: chat.key) { old, next in
+                folded = false
+                if !model.grew(from: old, to: next) { quiet = false }
+            }
             .onChange(of: chat.focus) { quiet = false; typing.wrappedValue = true }
             .onChange(of: rec?.cards.first?.id) { folded = false }
             .onChange(of: voice.active) { stage?.dictating = voice.active }
@@ -120,7 +123,12 @@ struct InputArea: View {
         return ZStack(alignment: .bottom) {
             if card {
                 ComposerCard(model: model, voice: voice, focus: typing.wrappedValue && !quiet,
-                             rested: { typing.wrappedValue = false }, keys: { keys = $0 })
+                             rested: { typing.wrappedValue = false }, keys: { up in
+                                 keys = up
+                                 // Said before the page becomes its conversation: afterwards the box would be another one, and the
+                                 // keyboard gone.
+                                 if up, isNewPage(model.chat?.id) { typing.wrappedValue = true }
+                             })
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
                     .transition(.opacity)
@@ -415,8 +423,9 @@ struct ComposerCard: View {
         let reachable = model.offersSend(app) && (chat.control.available || rec != nil || sendsWhileAway(app))
         let filesReady = model.workspace.ready && model.workspace.key == chat.key && !model.workspace.importingAttachments
             && saved["uploads"].array.allSatisfy { $0["status"].string() == "ready" }
+        // Words can be written while the page is on its way; they go once it is there.
         let canSend = filesReady && attachments?.busy != true && chat.ready && reachable && !chat.submitting
-            && (!words.isEmpty || extras) && words.count <= 20_000
+            && !model.pageOpening && (!words.isEmpty || extras) && words.count <= 20_000
         // A new conversation's page: words only, sent once the conversation exists; no files or chips yet.
         let newPage = isNewPage(chat.key?.chat)
         let codexPlanHint = !newPage && app == "codex" && chat.hint.isEmpty && model.codexMobileActions.activeMode == .plan
@@ -500,8 +509,11 @@ struct ComposerCard: View {
         }
         .onChange(of: chat.draftReset, initial: true) { if text != chat.draft { text = chat.draft; selection = TextSelection(insertionPoint: text.endIndex) } }
         .onChange(of: chat.key) {
-            text = chat.draft
-            selection = TextSelection(insertionPoint: text.endIndex)
+            // The words of a page that became its conversation stand there already: the cursor stays where it is.
+            if text != chat.draft {
+                text = chat.draft
+                selection = TextSelection(insertionPoint: text.endIndex)
+            }
             actionsShown = false
             confirmingCompactKey = nil
             compactFromBox = false

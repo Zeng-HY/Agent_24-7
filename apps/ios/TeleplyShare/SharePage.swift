@@ -1,0 +1,268 @@
+import SwiftUI
+import TeleplyModel
+import TeleplyState
+
+/*
+ * The page in the system's share sheet: the app's panel of a new conversation with what another app shared already in it, built of the
+ * panel's own parts. What only the app itself has is not here: the microphone, more files, the step editor. What it does is in
+ * ShareModel; dealing with the other app is in ShareViewController.
+ */
+struct SharePage: View {
+    let share: ShareModel
+    /// What was just begun goes on for a while, even if the other app leaves the screen.
+    let hold: () -> Void
+    /// Something would be lost: pulling the page down does not put it away.
+    let guarded: (Bool) -> Void
+    let close: () -> Void
+
+    @State private var pick = FolderPick()
+    @State private var memo = FolderMemo()
+    @State private var choosing = false
+    @State private var confirming: JSONValue?
+    @FocusState private var typing: Bool
+    @Environment(\.plainPaper) private var plain
+
+    private var workspace: WorkspaceModel { share.workspace }
+    private var open: Bool { share.stage == .open }
+    private var ready: Bool { workspace.key?.app == share.app && workspace.ready && workspace.pane == "new" }
+    private var available: Bool { ready && open && !workspace.busy }
+    private var folders: [NewFolder] {
+        let chosen = workspace.wish == nil ? workspace.saved["folder"].string() : ""
+        return memo.list(workspace.newFolderRows, app: share.app, chosen: chosen) { share.turns(share.app) }
+    }
+    /// Words that were typed here are nowhere else.
+    private var precious: Bool {
+        share.stage == .sending || share.stage == .keeping
+            || open && !share.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if share.barrier == nil {
+                        NewSourceRow(apps: share.apps, app: share.app, catalog: share.catalog) { share.choose($0) }
+                            .disabled(!ready)
+                    }
+                    message
+                    notices
+                    if share.barrier == nil {
+                        NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
+                            .disabled(!available)
+                        NewModelControl(workspace: workspace, showing: $choosing)
+                    }
+                }
+                .disabled(!open || confirming != nil)
+                .overlay { cancelSurface }
+                if share.barrier == nil, ready, !(share.app == "claude" && workspace.newOptions.mode == "plan") {
+                    NewPermissionControl(workspace: workspace, confirming: $confirming)
+                        .disabled(!available)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            head.overlay { cancelSurface }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            foot.overlay { cancelSurface }
+        }
+        .accessibilityHidden(pick.shown)
+        .overlay {
+            if pick.shown {
+                // The bar above is higher than the edge of the app's panel.
+                NewFolderCard(workspace: workspace, pick: pick, folders: folders, top: 158) { typing = true }
+            }
+        }
+        .background { NewPaper.color.ignoresSafeArea() }
+        .onChange(of: workspace.key) { confirming = nil; pick.drop() }
+        .onChange(of: workspace.newData) { confirming = nil }
+        .onChange(of: typing) { if typing { confirming = nil } }
+        .onChange(of: precious, initial: true) { guarded(precious) }
+        .task(id: confirming) {
+            guard confirming != nil else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            confirming = nil
+        }
+        .sensoryFeedback(.success, trigger: share.stage) { $1 == .sent || $1 == .kept }
+        .task(id: share.stage) { await ended() }
+    }
+
+    /// The tick stands for a moment, then the other app has the screen again.
+    private func ended() async {
+        switch share.stage {
+        case .sent: AccessibilityNotification.Announcement(Labels.pick("已发送", english: "Sent")).post()
+        case .kept: AccessibilityNotification.Announcement(Labels.pick("已存到遥应", english: "Saved to Teleply")).post()
+        default: return
+        }
+        do { try await Task.sleep(for: .milliseconds(share.stage == .sent ? 900 : 1200)) } catch { return }
+        close()
+    }
+
+    @ViewBuilder private var cancelSurface: some View {
+        if confirming != nil {
+            Color.clear.contentShape(Rectangle()).onTapGesture { confirming = nil }
+                .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Above and below
+
+    private var head: some View {
+        HStack {
+            GiltDisc(symbol: "xmark", label: L("关闭"), action: close)
+                .accessibilityIdentifier("share.close")
+            Spacer(minLength: 0)
+            if share.barrier == nil {
+                Button(action: keep) {
+                    keeping(Color.primary)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background {
+                            if plain {
+                                Capsule().fill(Color(uiColor: .secondarySystemBackground))
+                            } else {
+                                Color.clear.glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressScaleStyle())
+                .disabled(!open || share.items.isEmpty)
+                .accessibilityLabel(Text(verbatim: later))
+                .accessibilityIdentifier("share.keep")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .background { NewPaper.color.opacity(0.92).ignoresSafeArea(edges: .top) }
+    }
+
+    @ViewBuilder private var foot: some View {
+        if share.barrier != nil {
+            Button(action: keep) {
+                keeping(Gilt.gold)
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(Color.black, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PressScaleStyle())
+            .disabled(!open || share.items.isEmpty)
+            .accessibilityLabel(Text(verbatim: later))
+            .accessibilityIdentifier("share.keep")
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+        } else {
+            let unsure = share.stage == .unsure
+            NewFoot(workspace: workspace, available: available,
+                    can: unsure || share.canSend && !pick.shown && confirming == nil,
+                    sending: share.stage == .sending ? .busy : unsure || share.stage == .sent ? .done : .open,
+                    send: unsure ? close : send)
+                .disabled(confirming != nil)
+        }
+    }
+
+    private var later: String { Labels.pick("存到遥应", english: "Save to Teleply") }
+
+    /// The files wait in the app, for a conversation that is there already or for another time.
+    private func keeping(_ color: Color) -> some View {
+        Text(verbatim: later)
+            .opacity(share.stage == .keeping || share.stage == .kept ? 0 : 1)
+            .overlay {
+                if share.stage == .keeping { ProgressView().tint(color) }
+                if share.stage == .kept { Image(systemName: "checkmark") }
+            }
+            .foregroundStyle(color)
+    }
+
+    private func keep() {
+        typing = false
+        share.keep()
+        hold()
+    }
+
+    private func send() {
+        guard share.canSend else { return }
+        // Nothing goes out before it is settled where to.
+        guard workspace.wish == nil else { return askFolder() }
+        typing = false
+        share.send()
+        hold()
+    }
+
+    private func askFolder() {
+        guard available, !pick.shown else { return }
+        pick.returns = typing
+        typing = false
+        confirming = nil
+        pick.open(workspace.wish?.missing == true ? .ask : .list)
+    }
+
+    // MARK: The message
+
+    private var message: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // Without a sign-in there is no draft to write into, only files to keep.
+            if share.barrier == nil || workspace.ready {
+                TextField("", text: Binding(get: { share.words }, set: { share.write($0) }), prompt: Text("想做什么？"), axis: .vertical)
+                    .font(.title3)
+                    .lineSpacing(6)
+                    .tint(Gilt.gold)
+                    .lineLimit(2...6)
+                    .focused($typing)
+                    .disabled(!workspace.ready)
+                    .accessibilityLabel(Text("首条消息"))
+                    .accessibilityIdentifier("share.words")
+                    .frame(maxWidth: .infinity, minHeight: share.items.isEmpty ? 92 : 0, alignment: .topLeading)
+                    .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
+            }
+            if !share.items.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(share.items) { tile($0) }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 4)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: share.barrier == nil ? 140 : 0, alignment: .topLeading)
+        .padding(.horizontal, 4)
+    }
+
+    private func tile(_ item: ShareModel.Item) -> some View {
+        let state = share.state(item)
+        let rising = state == .going && share.barrier == nil && (open || share.stage == .sending)
+        return AttachmentTile(symbol: "doc", name: item.name, status: item.problem ?? (rising ? L("上传中") : nil), failed: state == .failed,
+                              removeLabel: LF("移除附件 %@", item.name), markName: item.name, preview: share.preview(item)) {
+            share.remove(item.id)
+        }
+        .accessibilityIdentifier("share.item.\(item.id)")
+    }
+
+    @ViewBuilder private var notices: some View {
+        NewDraftNotices(workspace: workspace, error: share.said ?? (ready ? workspace.error : nil), ready: ready && share.barrier == nil)
+        if let line {
+            Text(verbatim: line).font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("share.line")
+        }
+    }
+
+    /// Why nothing goes out from here, or what became of it.
+    private var line: String? {
+        switch share.barrier {
+        case .unknown: return Labels.pick("打开一次遥应，以后就能在这里直接发", english: "Open Teleply once, and you can send from here.")
+        case .signedOut: return Labels.pick("在遥应里登录后，就能在这里直接发", english: "Sign in to Teleply, and you can send from here.")
+        case nil:
+            guard share.stage == .unsure else { return nil }
+            return Labels.pick("没等到电脑回话，打开遥应看看", english: "The computer has not answered yet. Look in Teleply.")
+        }
+    }
+}

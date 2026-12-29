@@ -1,11 +1,6 @@
 import Foundation
 import TeleplyModel
 
-/// The last part of a Windows or POSIX path (a project's folder name).
-func lastPathPart(_ path: String) -> String {
-    path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
-}
-
 /// The panes and the new-conversation sheet (spec 4.4; Android WorkspaceController, web new-chat-ui.js).
 extension WorkspaceModel {
     /// Opens a pane; the new-conversation sheet opens at once with what this phone has.
@@ -27,7 +22,13 @@ extension WorkspaceModel {
 
     /// Closes whichever pane is open; the drafts stay.
     public func close() {
+        // The panel may go while the computer is still asked for the message's number: nothing was sent, the words stay.
+        if pane == "new", busy {
+            work?.cancel()
+            busy = false
+        }
         newPlan.cancel()
+        forgetFolder()
         paneRead?.cancel()
         paneGeneration += 1
         pane = nil
@@ -43,6 +44,7 @@ extension WorkspaceModel {
     func openNew() {
         guard let key, let client, key.chat == "@new" else { return }
         newOptionsCurrent = newListIsFresh(key)
+        foldersCurrent = foldersAreFresh(key)
         if catalog.isLegacy(key.app) {
             loadNewFolders()
             let caps = catalog.caps(key.app)
@@ -51,6 +53,8 @@ extension WorkspaceModel {
         } else {
             loadAgentOptions()
         }
+        // After the reads began: a folder is not called missing on the word of an older list.
+        settleFolder()
         newIDRead = Task { [weak self] in _ = try? await self?.ensureNewID(key, client) }
     }
 
@@ -78,6 +82,13 @@ extension WorkspaceModel {
         newOptionsCurrent = false
         newReadAt[key] = nil
         newAskedAt[key] = nil
+    }
+
+    /// The folders of the last time stay, and what is wanted is settled with them.
+    private func failedNewFolders(_ key: ChatKey) {
+        foldersCurrent = false
+        foldersReadAt[key] = nil
+        settleFolder()
     }
 
     public func loadNewFolders() {
@@ -117,22 +128,14 @@ extension WorkspaceModel {
                 self.newReads["options"] = nil
                 self.newOptionsReading = false
                 guard self.key == key else { return }
-                var folders: [JSONValue] = []
-                for project in options["projects"].array {
-                    let name = project["name"].string()
-                    for path in project["folders"].array {
-                        let value = path.string()
-                        guard !value.isEmpty else { continue }
-                        folders.append(["path": .string(value), "name": .string(name.isEmpty ? lastPathPart(value) : name)])
-                    }
-                }
                 var next = (self.lists[key] ?? [:]).object
-                next["folders"] = ["folders": .array(folders.map { $0["path"] }), "items": .array(folders)]
+                next["folders"] = Self.projectFolders(options)
                 next["models"] = options
                 self.receivedNewOptions(key)
                 self.lists[key] = .object(next)
                 self.newData = .object(next)
                 self.newNote = nil
+                self.settleFolder()
                 if !synthetic {
                     await self.store?.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "new_lists",
                                                 value: jsonText(.object(next)))
@@ -143,6 +146,7 @@ extension WorkspaceModel {
                 self.newOptionsReading = false
                 guard self.key == key, !Task.isCancelled, !(error is CancellationError) else { return }
                 self.failedNewOptions(key)
+                self.settleFolder()
                 self.newNote = String(format: NSLocalizedString("电脑上的项目这次没读到：%@，先用手机上记着的", bundle: .main, comment: ""),
                                       describe(error))
             }
@@ -154,18 +158,25 @@ extension WorkspaceModel {
         let binding = generation
         let synthetic = synthetic
         if name == "models" { newOptionsReading = true }
+        if name == "folders" { foldersReading = true }
         newReads[name] = Task { [weak self] in
             do {
                 let value = try await read(key, client)
                 guard let self, self.generation == binding else { return }
                 self.newReads[name] = nil
                 if name == "models" { self.newOptionsReading = false }
+                if name == "folders" { self.foldersReading = false }
                 guard self.key == key else { return }
                 var next = (self.lists[key] ?? [:]).object
                 next[name] = value
                 self.lists[key] = .object(next)
                 if name == "models" { self.receivedNewOptions(key) }
+                if name == "folders" {
+                    self.foldersReadAt[key] = (self.now(), self.clientGeneration)
+                    self.foldersCurrent = true
+                }
                 self.newData = .object(next)
+                self.settleFolder()
                 if !synthetic {
                     await self.store?.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "new_lists", value: jsonText(.object(next)))
                 }
@@ -173,9 +184,11 @@ extension WorkspaceModel {
                 guard let self, self.generation == binding else { return }
                 self.newReads[name] = nil
                 if name == "models" { self.newOptionsReading = false }
+                if name == "folders" { self.foldersReading = false }
                 guard self.key == key, !(error is CancellationError) else { return }
-                if name == "models" && Task.isCancelled { return }
+                if name != "permissions" && Task.isCancelled { return }
                 if name == "models" { self.failedNewOptions(key) }
+                if name == "folders" { self.failedNewFolders(key) }
                 let what = name == "folders" ? NSLocalizedString("项目文件夹", bundle: .main, comment: "")
                     : name == "models" ? NSLocalizedString("模型列表", bundle: .main, comment: "")
                     : NSLocalizedString("权限选项", bundle: .main, comment: "")
@@ -192,7 +205,7 @@ extension WorkspaceModel {
         if let asking = draftIDs[key] { return try await asking.value }
         let asking = Task { () async throws -> String in
             defer { self.draftIDs[key] = nil }
-            let reply = try await client.detail(device: key.device, route: "chat/new/draft", body: [:])
+            let reply = try await client.detail(device: key.device, route: "chat/new/draft", body: [:], deadline: 10)
             let id = reply["request_id"].string()
             guard id.utf8.count == 32, id.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }) else {
                 throw ReadFailure("电脑给的请求编号不对，请重试")
@@ -226,7 +239,7 @@ extension WorkspaceModel {
             guard let self else { return }
             do {
                 let rid = try await self.ensureNewID(key, client)
-                guard self.key == key, self.generation == binding else { return }
+                guard !Task.isCancelled, self.key == key, self.generation == binding else { return }
                 let saved = self.current(key)
                 let extras = try self.sendExtras()
                 let text = plannedMessage ?? saved["first_message"].string().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -241,6 +254,8 @@ extension WorkspaceModel {
                 let caps = catalog.caps(key.app)
                 let generic = !catalog.isLegacy(key.app)
                 guard caps.new else { throw ReadFailure("请返回重选主助手") }
+                // The panel asks before it comes this far.
+                if self.pane == "new", self.wish != nil { throw ReadFailure(Labels.pick("先选好放在哪个文件夹", english: "Choose a folder first.")) }
                 let newFolder = saved["new_folder"].string()
                 let folder = newFolder.isEmpty ? saved["folder"].string() : ""
                 let projectless = newFolder.isEmpty && caps.newProjectless && (saved["projectless"].bool() || folder.isEmpty)
@@ -249,6 +264,11 @@ extension WorkspaceModel {
                         ? String(format: NSLocalizedString("%@ 的新对话要选一个项目", bundle: .main, comment: ""), catalog.name(key.app))
                         : "DeepSeek 要选一个工作区")
                 }
+                if !folder.isEmpty, !projectless, ownFolders(key.app), self.pane == "new" {
+                    guard self.newFoldersCurrent, self.newFolderRows.contains(where: { $0["path"].string() == folder }) else {
+                        throw ReadFailure(Labels.pick("请从电脑现有的工作区中选择", english: "Choose an existing workspace on this computer."))
+                    }
+                }
                 var body: [String: JSONValue] = ["request_id": .string(rid), "app": .string(key.app), "folder": .string(projectless ? "" : folder),
                                                  "text": .string(text), "attachments": extras["attachments"],
                                                  "references": references]
@@ -256,9 +276,10 @@ extension WorkspaceModel {
                 try self.newOptions.apply(to: &body)
                 let name = self.newData["folders"]["items"].array.first { $0["path"].string() == folder }?["name"].string() ?? ""
                 let job = NewJob(request: rid, app: key.app, folder: projectless ? "" : folder, projectless: projectless,
-                                 label: !newFolder.isEmpty ? newFolder : (projectless ? "" : (name.isEmpty ? lastPathPart(folder) : name)), text: text,
+                                 label: !newFolder.isEmpty ? newFolder : (projectless ? "" : (name.isEmpty ? folderTail(folder) : name)), text: text,
                                  references: references, images: .array(images), body: .object(body),
-                                 pending: ["state": "creating", "message": "正在创建对话…"], created: self.now())
+                                 pending: ["state": "creating", "message": "正在创建对话…"], created: self.now(),
+                                 makes: self.newOptions.offers("create_folder"))
                 // The sheet starts afresh: same source, project and picks; the words, files and request id go with the job.
                 var fresh = saved.object
                 for field in ["new_id", "first_message", "uploads", "references", "new_folder", "new_mode", "new_speed"] { fresh[field] = nil }
@@ -273,19 +294,25 @@ extension WorkspaceModel {
                 self.busy = false
                 self.created(job)
             } catch {
+                if Task.isCancelled { return }
                 if self.key == key && self.generation == binding { self.error = "还没发出，草稿还在：" + describe(error) }
             }
             if self.key == key && self.generation == binding { self.busy = false }
         }
     }
 
-    /// 恢复草稿 (web restore): a first message that was not sent goes back into the sheet to change and send again.
-    /// Its pictures went up under the old request and cannot follow; the sheet says so.
+    /// Nothing was written or attached there yet.
+    static func vacant(_ draft: JSONValue) -> Bool {
+        draft["uploads"].array.isEmpty && draft["references"].array.isEmpty
+            && draft["first_message"].string().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 改一改 (web restore): a first message that was not sent goes back into the sheet to change and send again. Its pictures
+    /// went up under its request number: they come along while the computer has not taken that one, else the sheet says so.
     @discardableResult public func restoreNew(_ job: NewJob) -> Bool {
         guard let key, key.chat == "@new", key.app == job.app else { return false }
         let existing = current(key)
-        guard existing["uploads"].array.isEmpty, existing["references"].array.isEmpty,
-              existing["first_message"].string().isEmpty else {
+        guard Self.vacant(existing) else {
             error = Labels.pick("已有草稿，未覆盖。处理完草稿后，可从列表再次恢复首句。", english: "Existing draft kept. Finish it before restoring the failed message from the list.")
             return false
         }
@@ -306,35 +333,15 @@ extension WorkspaceModel {
         next["new_permission_name"] = nil
         next["permission_confirmed"] = false
         next["references"] = job.references.array.isEmpty ? [] : job.references
-        next["uploads"] = []
-        next["new_id"] = nil
+        next["uploads"] = .array(!job.refused ? [] : job.images.array.map { meta in
+            let name = meta["name"].string()
+            return ["local": .string(newID()), "name": .string(name.isEmpty ? Labels.pick("图片", english: "Image") : name),
+                    "image": true, "status": "ready", "meta": meta]
+        })
+        next["new_id"] = job.refused ? .string(job.request) : nil
         keep(key, .object(next))
-        if !job.images.array.isEmpty { error = "照片没有跟着恢复，请重新添加" }
+        if !job.refused, !job.images.array.isEmpty { error = Labels.pick("照片没有跟着恢复，请重新添加", english: "Add the photos again.") }
         return true
-    }
-
-    /// 项目 of a new conversation: a folder, or 无项目. Chosen skills belong to the old folder and are dropped (web).
-    public func chooseFolder(_ path: String, projectless: Bool) {
-        chooseDestination(path, projectless: projectless, name: "")
-    }
-
-    public func chooseNewFolder(_ name: String) {
-        guard newOptions.offers("create_folder"), NewChatOptions.folderIssue(name) == nil else { return }
-        chooseDestination("", projectless: false, name: name)
-    }
-
-    private func chooseDestination(_ path: String, projectless: Bool, name: String) {
-        guard let key, key.chat == "@new", ready, !busy else { return }
-        let saved = current(key)
-        if saved["new_folder"].string() == name && saved["folder"].string() == path && saved["projectless"].bool() == projectless { return }
-        paneRead?.cancel()
-        paneGeneration += 1
-        var next = saved.object
-        next["new_folder"] = name.isEmpty ? nil : .string(name)
-        next["folder"] = .string(path)
-        next["projectless"] = .bool(projectless)
-        next["references"] = .array(saved["references"].array.filter { $0["kind"].string() != "skill" })
-        keep(key, .object(next))
     }
 
     /// 权限 for a new conversation; an empty option is 默认权限.

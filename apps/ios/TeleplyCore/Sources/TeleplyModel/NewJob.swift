@@ -3,7 +3,7 @@ import Foundation
 /// A first message sent (spec 4.4; Android NewJob, web new-chat-ui.js jobs). The sheet is free again at once; the
 /// job is followed on its own page while that is open, as a row above the list otherwise. [pending] is the
 /// computer's latest word on it (chat/new and chat/new/state); [note] why it could not be asked just now.
-/// [created] is milliseconds.
+/// [created] is milliseconds. [makes]: the computer can make a folder for it.
 public struct NewJob: Codable, Sendable, Equatable, Identifiable {
     public var request: String
     public var app: String
@@ -17,9 +17,11 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
     public var pending: JSONValue
     public var created: Int64
     public var note: String
+    public var makes: Bool
 
     public init(request: String, app: String, folder: String, projectless: Bool, label: String, text: String,
-                references: JSONValue = [], images: JSONValue = [], body: JSONValue, pending: JSONValue, created: Int64, note: String = "") {
+                references: JSONValue = [], images: JSONValue = [], body: JSONValue, pending: JSONValue, created: Int64, note: String = "",
+                makes: Bool = false) {
         self.request = request
         self.app = app
         self.folder = folder
@@ -32,6 +34,25 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
         self.pending = pending
         self.created = created
         self.note = note
+        self.makes = makes
+    }
+
+    /// One kept by an earlier version of the app says nothing about [makes].
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        request = try fields.decode(String.self, forKey: .request)
+        app = try fields.decode(String.self, forKey: .app)
+        folder = try fields.decode(String.self, forKey: .folder)
+        projectless = try fields.decode(Bool.self, forKey: .projectless)
+        label = try fields.decode(String.self, forKey: .label)
+        text = try fields.decode(String.self, forKey: .text)
+        references = try fields.decode(JSONValue.self, forKey: .references)
+        images = try fields.decode(JSONValue.self, forKey: .images)
+        body = try fields.decode(JSONValue.self, forKey: .body)
+        pending = try fields.decode(JSONValue.self, forKey: .pending)
+        created = try fields.decode(Int64.self, forKey: .created)
+        note = try fields.decode(String.self, forKey: .note)
+        makes = try fields.decodeIfPresent(Bool.self, forKey: .makes) ?? false
     }
 
     public var id: String { request }
@@ -95,7 +116,7 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
         let id = reply["id"].string()
         guard (echoed.isEmpty || echoed == request), (source.isEmpty || source == app),
               (id.isEmpty || createdID.isEmpty || id == createdID) else {
-            note = "回执身份不匹配，请核对结果"
+            note = Labels.pick("回执身份不匹配，请核对结果", english: "The reply is about another message. Please check.")
             var kept = pending.object
             kept["state"] = "unconfirmed"
             kept["can_submit"] = false
@@ -112,7 +133,8 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
             return
         }
         if state == "draft" && createdID.isEmpty {
-            pending = ["state": "unconfirmed", "can_submit": true, "message": "还没有发送记录。点「继续发送」不会重复创建对话。"]
+            let said = Labels.pick("电脑上没有这条消息，再发一次不会重复", english: "The computer has no such message. Sending again won’t duplicate it.")
+            pending = ["state": "unconfirmed", "can_submit": true, "message": .string(said)]
             return
         }
         if !createdID.isEmpty {
@@ -148,7 +170,7 @@ public struct NewJob: Codable, Sendable, Equatable, Identifiable {
         if state.isEmpty || state == "draft" || (state == "accepted" && id.isEmpty && createdID.isEmpty) {
             fields["state"] = "unconfirmed"
             fields["can_submit"] = false
-            fields["message"] = "回执不完整，请核对结果"
+            fields["message"] = .string(Labels.pick("回执不完整，请核对结果", english: "The reply is incomplete. Please check."))
         }
         pending = .object(fields)
     }
@@ -180,36 +202,16 @@ public func newJobState(_ job: NewJob) -> String {
     switch job.state {
     case "accepted": return "新对话已就绪"
     case "failed": return "没发出去"
-    case "unconfirmed": return job.createdID.isEmpty ? "尚未确认发送" : "首发设置尚未确认"
+    case "unconfirmed": return job.createdID.isEmpty ? "尚未确认发送" : Labels.pick("首发设置尚未确认", english: "Settings not confirmed")
     case "dispatching": return "发送中…"
     default: return "对话创建中…"
     }
 }
 
-/// The line under the first message on its page (web inlineText): a problem says it can be tapped.
-public func newJobInline(_ job: NewJob) -> String {
-    if !job.note.isEmpty { return job.note }
-    switch job.state {
-    case "failed": return "没发出去 · 点击处理"
-    case "unconfirmed": return job.createdID.isEmpty ? "尚未确认发送 · 点击核对" : "首发设置尚未确认 · 点击核对"
-    case "accepted": return ""
-    default: return newJobState(job)
-    }
-}
-
-/// The job sheet's line (web progressText): the step the computer is at, or what went wrong.
-public func newJobProgress(_ job: NewJob) -> String {
-    if !job.note.isEmpty { return job.note }
-    if job.problem {
-        let message = job.pending["message"].string()
-        return message.isEmpty ? newJobState(job) : message
-    }
-    if job.state == "accepted" { return "首条消息已送达" }
-    let stage = job.pending["timing"]["active"]["name"].string()
-    if ["claude_record", "receipt", "send_ack", "late_receipt"].contains(stage) { return "正在确认首条消息" }
-    if stage.hasPrefix("send_") || ["claude_fill", "claude_images", "claude_verify", "claude_invoke"].contains(stage) { return "正在发送首条消息" }
-    if stage.hasPrefix("desktop_") { return "正在连接电脑端" }
-    return "正在创建对话"
+/// The second line of its row, and the one under the first message on its page: where it stands, or what is wrong.
+public func newJobInline(_ job: NewJob, catalog: AgentCatalogSnapshot = .current) -> String {
+    if let trouble = job.trouble(catalog: catalog) { return trouble.title }
+    return job.note.isEmpty ? (job.state == "accepted" ? "" : newJobState(job)) : job.note
 }
 
 /// A row above the list for a job not on screen (web dockText).

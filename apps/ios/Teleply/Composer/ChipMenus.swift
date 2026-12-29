@@ -217,7 +217,8 @@ struct ModelMenu: View {
                     Picker("推理强度", selection: Binding(get: { efforts.first { $0["selected"].bool() }?["name"].string() ?? "" }, set: { name in
                         workspace.claudeSetting(kind: "effort", name: name, value: true, expected: expected)
                     })) {
-                        ForEach(efforts.map { $0["name"].string() }, id: \.self) { name in
+                        // "High (default)": the first word is the level.
+                        ForEach(lowFirst(efforts.map { $0["name"].string() }) { $0.split(separator: " ").first.map(String.init) ?? $0 }, id: \.self) { name in
                             Text(claudeEffortLabel(name)).tag(name)
                         }
                     }
@@ -270,7 +271,7 @@ struct ModelMenu: View {
                 }
             }
             if let selected {
-                let efforts = selected.model["reasoning"]["efforts"].array
+                let efforts = lowFirst(selected.model["reasoning"]["efforts"].array) { $0["id"].string() }
                 if !efforts.isEmpty {
                     Section("推理强度") {
                         Picker("推理强度", selection: Binding(get: { current["reasoningEffort"].string() }, set: { effort in

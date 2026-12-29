@@ -93,6 +93,7 @@ struct SettingsView: View {
                         }
                         NavigationLink("语音输入") { VoiceSettingsView(model: model) }
                     }
+                    NavigationLink("系统快捷操作") { SystemKeysHelp() }
                     NavigationLink {
                         PermissionSettingsView()
                     } label: {

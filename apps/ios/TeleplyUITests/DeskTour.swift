@@ -121,7 +121,7 @@ final class DeskTour: WalkCase {
         let draft = "Draft-271"
         w.type(draft, in: w.labelled("输入消息"))
         w.snap("draft")
-        w.tap("page.new")
+        w.backToMain()
         guard let box = w.ready("main.box", timeout: 15) else { return }
         XCTAssertFalse(box.label.contains(draft), "The draft came along to the main page")
         w.tap("main.box")

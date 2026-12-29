@@ -44,6 +44,18 @@ struct NewPickTests {
         #expect(try settings(w) == nil)
     }
 
+    @Test func fastKeepsItsPlaceWhileTheListIsOnItsWay() async throws {
+        let w = await workspace()
+        #expect(w.newPick.offersFast && !w.newPick.expectsFast)
+        w.newOptionsCurrent = false
+        #expect(!w.newPick.offersFast && w.newPick.expectsFast)
+        // A tap meanwhile changes nothing.
+        w.toggleNewFast()
+        #expect(w.saved["new_speed"].isNull)
+        w.selectNewModel(b)
+        #expect(!w.newPick.expectsFast)
+    }
+
     @Test func choosingOnlyModelCarriesAndSendsVisibleLevel() async throws {
         let w = await workspace()
         w.selectNewModel(b)

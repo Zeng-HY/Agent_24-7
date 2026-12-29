@@ -25,6 +25,10 @@ struct NewChoiceRail: View {
         return Int((fraction * CGFloat(max(0, names.count - 1))).rounded())
     }
 
+    private func scrolls(_ drag: DragGesture.Value) -> Bool {
+        abs(drag.translation.height) > 8 && abs(drag.translation.height) > abs(drag.translation.width)
+    }
+
     var body: some View {
         let at = dragging ?? selected
         GeometryReader { geometry in
@@ -56,13 +60,13 @@ struct NewChoiceRail: View {
             .frame(width: width, height: 44, alignment: .leading)
             .animation(reduced ? nil : Gilt.motion, value: at)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
+            // Beside the panel's own scrolling: a finger that goes up or down moves the panel and chooses nothing.
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($dragging) { value, state, _ in
-                    if !pending { state = index(value.location.x, width: width) }
+                    state = pending || scrolls(value) ? nil : index(value.location.x, width: width)
                 }
                 .onEnded { value in
-                    let target = index(value.location.x, width: width)
-                    if !pending { choose(target) }
+                    if !pending, !scrolls(value) { choose(index(value.location.x, width: width)) }
                 })
             .onChange(of: dragging) { preview(dragging) }
             .accessibilityElement(children: .ignore)

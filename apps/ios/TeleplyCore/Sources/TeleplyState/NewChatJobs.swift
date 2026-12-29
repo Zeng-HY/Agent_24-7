@@ -14,7 +14,8 @@ public final class NewChatJobs {
     /// conversation when ready.
     public var onScreen: String? {
         didSet {
-            guard onScreen != oldValue, let job = jobs.first(where: { $0.preview == onScreen }) else { return }
+            // One that failed has its answer: the computer knows nothing of a message it did not take, and would only say so.
+            guard onScreen != oldValue, let job = jobs.first(where: { $0.preview == onScreen }), job.state != "failed" else { return }
             check(job)
         }
     }
@@ -102,8 +103,9 @@ public final class NewChatJobs {
         }
     }
 
+    /// Taken, with settings nobody could confirm: the person looks for themselves.
     func settled(_ job: NewJob) -> Bool {
-        job.state == "accepted" || job.state == "failed"
+        job.state == "accepted" || job.state == "failed" || job.pending["needs_settings_check"].bool()
     }
 
     public func current(_ request: String) -> NewJob? {
@@ -120,6 +122,7 @@ public final class NewChatJobs {
 
     /// Sends a first message once and follows it (web send).
     func submit(_ job: NewJob) {
+        guard !sending.contains(job.request) else { return }
         put(job)
         guard let client, let owner else { return }
         let rid = job.request
@@ -147,6 +150,18 @@ public final class NewChatJobs {
         }
     }
 
+    /// One that went out elsewhere, from the page in the share sheet: only looked after here.
+    func adopt(_ job: NewJob) {
+        guard owner != nil, current(job.request) == nil else { return }
+        guard !job.accepted else {
+            // It is in the list like any other. Its island comes only while it is news.
+            if now() - job.created < 600_000 { accepted(job) }
+            return
+        }
+        put(job)
+        if foreground { check(job) }
+    }
+
     /// Asks the computer where the job stands (web check), then again in a moment while it is under way.
     public func check(_ job: NewJob) {
         guard let client, let owner else { return }
@@ -163,6 +178,8 @@ public final class NewChatJobs {
                 let reply = catalog.isLegacy(job.app)
                     ? try await client.detail(device: owner.device, route: "chat/new/state", query: [("request_id", rid)])
                     : try await client.agentCreateState(device: owner.device, agent: job.app, request: rid)
+                // Given up for 再发一次 (retry): from there on everything about this message is its own.
+                if Task.isCancelled { return }
                 guard let self, self.owner == owner, var now = self.current(rid) else {
                     self?.checking.remove(rid)
                     self?.working[rid] = nil
@@ -172,6 +189,7 @@ public final class NewChatJobs {
                 now.receive(reply, fromState: true)
                 if now.needsLiveSettings {
                     let live = try? await client.control(device: owner.device, app: now.app, chat: now.createdID, catalog: catalog)
+                    if Task.isCancelled { return }
                     guard self.owner == owner, self.current(rid) != nil else {
                         self.checking.remove(rid)
                         self.working[rid] = nil
@@ -198,10 +216,12 @@ public final class NewChatJobs {
                     if self.onScreen != now.preview { again = .milliseconds(1_500) }
                 }
             } catch is CancellationError {
+                if Task.isCancelled { return }
                 done = true
             } catch {
+                if Task.isCancelled { return }
                 if let self, var now = self.current(rid) {
-                    now.note = "暂时无法核对，内容还在手机上；恢复连接后继续核对"
+                    now.note = Labels.pick("暂时没连上，内容还在手机上，连上后接着核对", english: "Out of reach for now. Your message is on this phone.")
                     self.put(now)
                 }
                 again = .seconds(5)
@@ -220,12 +240,29 @@ public final class NewChatJobs {
         }
     }
 
+    /// The computer would not take it where it was to go: once more under the same number, which is still free, into a new
+    /// folder of that [name], or the default one (empty).
+    public func into(_ job: NewJob, _ name: String) {
+        guard current(job.request) == job, job.refused else { return }
+        submit(job.into(name))
+    }
+
+    /// 再发一次: the same message, whether the computer had taken it or not.
+    public func again(_ job: NewJob) {
+        guard current(job.request) == job else { return }
+        if job.refused { submit(job.underWay()) } else { retry(job) }
+    }
+
     /// 继续发送 (web retry): the same request again; the computer creates it once whatever happened before.
     public func retry(_ job: NewJob) {
         guard let client, let owner else { return }
         let rid = job.request
         let previous = job.pending
-        guard job.retryable, !sending.contains(rid), !checking.contains(rid) else { return }
+        guard job.retryable, !sending.contains(rid) else { return }
+        // While nobody knows what became of it the phone looks again and again. The tap goes first.
+        if checking.remove(rid) != nil { working[rid]?.cancel() }
+        timers[rid]?.cancel()
+        timers[rid] = nil
         sending.insert(rid)
         var going = job
         var fields = previous.object
@@ -253,7 +290,7 @@ public final class NewChatJobs {
                 unknown["state"] = "unconfirmed"
                 unknown["can_submit"] = false
                 unknown["not_submitted"] = false
-                unknown["message"] = .string("继续发送的结果尚未确认，请核对结果：" + describe(error))
+                unknown["message"] = .string(Labels.pick("不知道这次发出去没有", english: "It’s not known whether that went out"))
                 pending = .object(unknown)
             }
             guard let self else { return }

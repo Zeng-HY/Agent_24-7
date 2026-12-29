@@ -5,7 +5,18 @@ import TeleplyState
 struct NewPlanSheet: View {
     let model: AppModel
     let owner: ChatKey
+    /// Where to is not settled yet: the panel asks.
+    let folders: () -> Void
     @State private var editing: NewChatPlan.Step?
+    @State private var writingGoal: Bool
+
+    init(model: AppModel, owner: ChatKey, folders: @escaping () -> Void) {
+        self.model = model
+        self.owner = owner
+        self.folders = folders
+        let draft = model.workspace.saved["first_message"].string()
+        _writingGoal = State(initialValue: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 
     private var workspace: WorkspaceModel { model.workspace }
     private var plan: NewChatPlan { workspace.newPlan }
@@ -26,7 +37,8 @@ struct NewPlanSheet: View {
             return L("有助手已不可用，请重新选择")
         }
         if let issue = workspace.newOptions.issue { return issue }
-        if folder.isEmpty && workspace.saved["new_folder"].string().isEmpty && !model.catalog.caps(owner.app).newProjectless { return L("请返回选择项目") }
+        if workspace.wish == nil && folder.isEmpty && workspace.saved["new_folder"].string().isEmpty
+            && !model.catalog.caps(owner.app).newProjectless { return L("请返回选择项目") }
         if extras > 0 && !model.catalog.isLegacy(owner.app) && !model.catalog.caps(owner.app).newAttachments {
             return L("此助手不支持附带材料，请返回检查")
         }
@@ -80,7 +92,16 @@ struct NewPlanSheet: View {
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("原始目标").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(verbatim: goal).font(.body).fixedSize(horizontal: false, vertical: true)
+            if writingGoal {
+                TextField("想做什么？", text: Binding(get: { goal }, set: { value in
+                    guard current, !workspace.busy else { return }
+                    workspace.edit("first_message", .string(value))
+                }), axis: .vertical)
+                .lineLimit(2...6)
+                .accessibilityIdentifier("plan.goal")
+            } else {
+                Text(verbatim: goal).font(.body).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
                 SourceMark(app: owner.app, size: 22, color: Look.markOnBlack(owner.app))
                 Text(verbatim: LF("主助手 · %@", lead))
@@ -138,7 +159,7 @@ struct NewPlanSheet: View {
     private var footer: some View {
         VStack(spacing: 10) {
             if let issue = obstacle ?? workspace.error {
-                Text(verbatim: L(issue)).font(.footnote).foregroundStyle(Palette.danger)
+                Text(verbatim: said(issue)).font(.footnote).foregroundStyle(Palette.danger)
             }
             Text(verbatim: LF("只发给 %@，分工是建议，不会自动外派。", lead))
                 .font(.footnote).foregroundStyle(Look.dim)
@@ -161,6 +182,10 @@ struct NewPlanSheet: View {
         .accessibilityIdentifier("plan.back")
         Button {
             guard current, obstacle == nil, !workspace.busy else { return }
+            guard workspace.wish == nil else {
+                plan.cancel()
+                return folders()
+            }
             if !model.fixture { RecentFolders.remember(owner.app, folder) }
             workspace.confirmPlan(for: owner, apps: model.freshApps)
         } label: {

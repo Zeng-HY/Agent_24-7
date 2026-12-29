@@ -23,7 +23,7 @@ public func agentColorValue(_ text: String) -> UInt32? {
 }
 
 /// One assistant's display name, in the phone's language (docs §三: zh, else en, else the id).
-public struct AgentName: Sendable, Equatable {
+public struct AgentName: Sendable, Equatable, Codable {
     public var zh: String
     public var en: String
 
@@ -43,7 +43,7 @@ public struct AgentName: Sendable, Equatable {
 
 /// The icon the computer describes (`{"kind": "builtin", "key": "generic"}` or `{"kind": "url", path, etag}`).
 /// Remote pictures are not downloaded yet (as on Android): every new assistant draws the generic mark.
-public struct AgentIcon: Sendable, Equatable {
+public struct AgentIcon: Sendable, Equatable, Codable {
     public var kind: String
     public var key: String
     public var path: String
@@ -59,7 +59,7 @@ public struct AgentIcon: Sendable, Equatable {
 
 /// What one assistant can do (docs §三: 能力位). The manifest's own value is the default; what changes during a turn
 /// comes from the control state's `capabilities_now` (Android AgentCapabilities).
-public struct AgentCapabilities: Sendable, Equatable {
+public struct AgentCapabilities: Sendable, Equatable, Codable {
     public static let defaultStatuses = ["running", "waiting", "idle", "unknown"]
 
     public var list: Bool
@@ -220,7 +220,7 @@ public func modeAvailable(_ caps: AgentCapabilities, layout: String, live: Bool)
 }
 
 /// How long the computer may take and how much it takes at once (docs §三: 运行参数).
-public struct AgentParams: Sendable, Equatable {
+public struct AgentParams: Sendable, Equatable, Codable {
     public var stateTimeoutS: Int
     public var sendTimeoutS: Int
     public var openTimeoutS: Int
@@ -244,7 +244,7 @@ public struct AgentParams: Sendable, Equatable {
 }
 
 /// The panel and words for conversations of one assistant (docs §三: `ui`).
-public struct AgentUi: Sendable, Equatable {
+public struct AgentUi: Sendable, Equatable, Codable {
     public var cardLayout: String
     public var waitingText: String
 
@@ -256,7 +256,7 @@ public struct AgentUi: Sendable, Equatable {
 
 /// One assistant as the computer describes it. Only [id] is required: every field falls back to a safe default, so a
 /// manifest missing one thing is still usable (a bad one is dropped as a whole by `parseAgentInfo`).
-public struct AgentInfo: Sendable, Equatable, Identifiable {
+public struct AgentInfo: Sendable, Equatable, Identifiable, Codable {
     /// The neutral grey of an assistant without a colour, light and dark (Android `#6B7280` / `#9CA3AF`).
     public static let genericColor = "#6B7280"
     public static let genericDarkColor = "#9CA3AF"

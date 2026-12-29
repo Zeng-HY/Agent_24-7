@@ -24,6 +24,7 @@ private struct MainRead: Equatable {
 
 /// The page the app opens on: a greeting, three conversations to go on with, and the box for a new one.
 struct MainPage: View {
+    @Namespace private var boxTransition
     let model: AppModel
     var inset: CGFloat = 0
     /// The list stands beside it (iPad): no button for it.
@@ -152,15 +153,18 @@ struct MainPage: View {
     private func open(_ entry: NewEntry) {
         let workspace = model.workspace
         guard !chrome.drawer, model.screen == .chats, !model.expired, model.pendingNew == nil, workspace.pane == nil else { return }
+        chrome.newBoxSource = still ? nil : boxTransition
         chrome.newEntry = entry
         model.startNew(app: model.app)
     }
+
+    private var needsFastInfo: Bool { live != nil && model.workspace.needsFastInfo }
 
     private func base(_ shown: MainDraft, width: CGFloat) -> some View {
         let pick = shown.pick
         let rail = pick.levels > 0 && pick.names.count > 1
         // In the order of `marks.words`. One that is not there keeps the place it had, and the dust need not go round it.
-        let there = [true, true, !pick.level(at: tracking).isEmpty, pick.offersFast]
+        let there = [true, true, !pick.level(at: tracking).isEmpty, pick.offersFast || pick.expectsFast || needsFastInfo]
         return VStack(spacing: 0) {
             modelRow(pick)
             if rail {
@@ -207,8 +211,9 @@ struct MainPage: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: LF("模型与推理强度：%@", name + " " + level)))
             .accessibilityIdentifier("main.model")
-            if pick.offersFast {
-                RailFastButton(label: "Fast", active: pick.fast, action: stage.tap { model.workspace.toggleNewFast() })
+            if pick.offersFast || pick.expectsFast || needsFastInfo {
+                NewFastButton(available: pick.offersFast || pick.expectsFast, active: pick.fast,
+                              action: stage.tap { model.workspace.toggleNewFast() })
                     .disabled(live == nil)
                     .mainMark($marks.words[3])
                     .padding(.trailing, -4)
@@ -254,6 +259,7 @@ struct MainPage: View {
             if opaque { Capsule().fill(Color(uiColor: .secondarySystemBackground)) }
             else { Color.clear.glassEffect(.regular, in: .capsule) }
         }
+        .matchedTransitionSource(id: "home.new.box", in: boxTransition)
         .mainMark($marks.box)
     }
 }
@@ -290,12 +296,11 @@ private struct SuggestionRow: View {
                     title(topic.item.app, topic.title, current.line, waiting: current.status == .waiting, unread: current.unread)
                     trailing(current)
                 case .job(let going):
-                    let total = going.total
-                    let part: CGFloat? = total > 0 ? CGFloat(going.done) / CGFloat(total) : nil
-                    mark(going.app).overlay { WorkRing(part: part, size: 49, line: 3) }
-                    title(going.app, going.name, going.line)
-                    if total > 0 { detail("\(min(going.done + 1, total))/\(total)") }
-                    else { minutes(going.started) }
+                    // Stopped short of the computer: its reason stands in the row, and nothing turns any more.
+                    let trouble = going.job?.trouble(catalog: model.catalog)
+                    mark(going.app).overlay { if trouble == nil { WorkRing(part: nil, size: 49, line: 3) } }
+                    title(going.app, going.name, going.job.map { said(newJobInline($0, catalog: model.catalog)) } ?? going.line, waiting: trouble != nil)
+                    if let trouble { StateSign(mark: trouble.failed ? .failed : .waiting).frame(minHeight: 24) }
                 }
             }
             .padding(.vertical, 10)
@@ -338,7 +343,7 @@ private struct SuggestionRow: View {
     @ViewBuilder private func trailing(_ topic: HomeTopic) -> some View {
         switch topic.status {
         case .waiting, .checking:
-            HomeIndicator(topic: topic, compact: true).frame(minHeight: 24).layoutPriority(1)
+            if let mark = topic.mark { StateSign(mark: mark).frame(minHeight: 24).layoutPriority(1) }
         case .running:
             if let plan = topic.record?.plan?.count, plan.total > 0 { detail(plan.short) }
             else { minutes(topic.record?.started ?? 0) }

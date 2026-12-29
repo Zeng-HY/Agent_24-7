@@ -648,7 +648,8 @@ public struct DeskChoices: Sendable, Equatable {
     public init(_ json: JSONValue) {
         models = json["model"]["options"].array.filter { !$0["value"].string().isEmpty }.map { one in
             var model = DeskModel(one["value"].string(), one["label"].string().isEmpty ? one["value"].string() : one["label"].string(),
-                                  efforts: DeskValue.list(one["efforts"]), effort: one["effort"].string(), speeds: DeskValue.list(one["speeds"]))
+                                  efforts: lowFirst(DeskValue.list(one["efforts"])) { $0.value }, effort: one["effort"].string(),
+                                  speeds: DeskValue.list(one["speeds"]))
             model.hint = one["hint"].string()
             return model
         }

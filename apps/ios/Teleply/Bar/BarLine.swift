@@ -24,9 +24,7 @@ func barLine(_ model: AppModel, _ stage: HoldStage) -> BarWords? {
         })
     }
     if let notice = model.notice {
-        let prefix = "没改成："
-        let text = notice.hasPrefix(prefix) ? L(prefix) + L(String(notice.dropFirst(prefix.count))) : L(notice)
-        return BarWords(text: text, danger: notice.hasPrefix(prefix))
+        return BarWords(text: said(notice), danger: notice.hasPrefix("没改成："))
     }
     guard let sent = model.sayBox.sent else { return nil }
     switch sent.target {

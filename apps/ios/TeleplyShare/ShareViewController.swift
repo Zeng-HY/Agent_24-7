@@ -1,169 +1,270 @@
+import os
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import TeleplyModel
+import TeleplyState
+#if DEBUG
+import TeleplyDemo
+#endif
 
-/// A local-only handoff. The extension never reads the user's login, chooses a
-/// computer or sends a message. Only the containing app can attach a staged file.
-@MainActor
+/// What the system opens for 遥应 in its share sheet. It takes the files out of the other app's hands and shows the page (SharePage); what
+/// becomes of them is in ShareModel. Requests are signed with the copy of the sign-in that the app left here (ShareVault).
 final class ShareViewController: UIViewController {
-    private let nameLabel = UILabel()
-    private let note = UILabel()
-    private let action = UIButton(type: .system)
-    private let cancel = UIButton(type: .system)
-    private let progress = UIProgressView(progressViewStyle: .default)
-    private var files: [(NSItemProvider, String)] = []
-    private var pending: Task<Void, Never>?
-    private var providerProgress: Progress?
-    private var saved = false
+    /// One file of the other app, in its order.
+    private struct Source {
+        let id: Int
+        let provider: NSItemProvider
+        let type: UTType
+        let name: String
+    }
+
+    private let share = ShareViewController.model()
+    private var waiting: [Source] = []
+    private var loads: [Int: Progress] = [:]
     private var closed = false
 
-    private func words(_ zh: String, _ en: String) -> String {
-        Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true ? zh : en
+    private static func model() -> ShareModel {
+        Labels.language = Locale.current.language.languageCode?.identifier == "en" ? "en" : "zh-Hans"
+        Hints.language = Labels.language
+        TeleplyClient.version = AppVersion.short
+        return ShareModel(container: MediaGroup.folder, vault: ShareVault()) { desk in
+            #if DEBUG
+            if desk.demo { return DemoTransport(world: DemoWorld(desk: DemoDesk(english: LaunchOptions.english))) }
+            #endif
+            return LoggedTransport.service()
+        }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        preferredContentSize = CGSize(width: 390, height: 295)
-        view.backgroundColor = .systemBackground
-        let title = UILabel()
-        title.font = .preferredFont(forTextStyle: .headline)
-        title.text = words("遥应", "Teleply")
-        cancel.setTitle(words("取消", "Cancel"), for: .normal)
-        cancel.addTarget(self, action: #selector(dismissHost), for: .touchUpInside)
-        let header = UIStackView(arrangedSubviews: [title, UIView(), cancel])
-        header.alignment = .center
-        header.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        nameLabel.font = .preferredFont(forTextStyle: .title3)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
-        nameLabel.numberOfLines = 2
-        note.font = .preferredFont(forTextStyle: .subheadline)
-        note.textColor = .secondaryLabel
-        note.numberOfLines = 0
-        [nameLabel, note, title].forEach { $0.adjustsFontForContentSizeCategory = true }
-        progress.progressTintColor = UIColor(red: 231/255, green: 191/255, blue: 67/255, alpha: 1)
-        progress.isHidden = true
-        var style = UIButton.Configuration.filled()
-        style.cornerStyle = .capsule
-        style.baseBackgroundColor = .black
-        style.baseForegroundColor = progress.progressTintColor
-        style.title = words("添加到遥应", "Add to Teleply")
-        style.image = UIImage(systemName: "paperclip")
-        style.imagePadding = 8
-        action.configuration = style
-        action.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
-        action.addTarget(self, action: #selector(save), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [header, nameLabel, note, progress, action])
-        stack.axis = .vertical
-        stack.spacing = 16
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let scroll = UIScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
-        scroll.addSubview(stack)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -22),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
-            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -44)
-        ])
-        let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
-        for provider in items.flatMap({ $0.attachments ?? [] }) {
-            let candidates = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.filter {
-                $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .directory) &&
-                (!$0.conforms(to: .plainText) || provider.suggestedName != nil)
-            }
-            let type = candidates.first { $0.conforms(to: .audio) || $0.conforms(to: .movie) }
-                ?? candidates.first { $0.preferredFilenameExtension != nil } ?? candidates.first
-            if let type { files.append((provider, type.identifier)) }
-            else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                files.append((provider, UTType.fileURL.identifier))
-            }
-        }
-        action.isEnabled = (1...MediaInbox.fileLimit).contains(files.count)
-        if files.isEmpty {
-            nameLabel.text = words("没有可添加的文件", "No files to add")
-            action.isHidden = true
-            return
-        }
-        let names = files.map { pair in
-            pair.0.suggestedName ?? UTType(pair.1)?.localizedDescription ?? words("文件", "File")
-        }
-        nameLabel.text = names.count == 1 ? names[0] : words("\(names.count) 个附件", "\(names.count) attachments")
-        note.text = action.isEnabled
-            ? words("添加后，打开遥应选择对话。", "Open Teleply to choose a conversation after adding.")
-            : words("每次最多 20 个附件。", "Choose up to 20 files at a time.")
+        preferredContentSize = CGSize(width: 540, height: 640)
+        view.backgroundColor = UIColor(NewPaper.color)
+        let page = SharePage(share: share, hold: { [weak self] in self?.hold() },
+                             guarded: { [weak self] in self?.isModalInPresentation = $0 }, close: { [weak self] in self?.close() })
+            // Here nobody else says so, and the gold bar rests until the page is in front.
+            .environment(\.scenePhase, .active)
+        let host = UIHostingController(rootView: page)
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(resume), name: .NSExtensionHostWillEnterForeground, object: nil)
+        share.begin()
+        take()
     }
 
-    private func copy(_ provider: NSItemProvider, type: String, into store: MediaInbox, folder: URL, index: Int) async throws {
-        let suggested = provider.suggestedName
-        defer { providerProgress = nil }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            providerProgress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
-                guard let url else { continuation.resume(throwing: error ?? MediaInbox.Failure.invalid); return }
-                do {
-                    // The provider can remove its file immediately after this callback.
-                    try store.copy(url, name: suggested, type: UTType(type), to: folder, index: index)
-                    continuation.resume()
-                } catch { continuation.resume(throwing: error) }
+    // MARK: The other app's files
+
+    private func take() {
+        let offered = (extensionContext?.inputItems ?? []).compactMap { $0 as? NSExtensionItem }.flatMap { $0.attachments ?? [] }
+        let kinds = offered.map { ($0, Self.kind($0)) }
+        // What they are, not what they are called.
+        note("\(offered.count): " + kinds.map { ($1?.identifier ?? "-") + ($0.suggestedName == nil ? "" : "+") }.joined(separator: " "))
+        let sources = kinds.compactMap { provider, type in type.map { (provider, $0) } }.enumerated().map { id, pair in
+            Source(id: id, provider: pair.0, type: pair.1, name: Self.name(pair.0, pair.1))
+        }
+        guard let (inbox, batch) = share.expect(sources.map(\.name)) else { return }
+        waiting = Array(sources.prefix(share.items.count))
+        // A few at a time: some apps have to fetch or pack every one of them first.
+        for _ in 0..<3 {
+            Task {
+                while !closed, !waiting.isEmpty { await load(waiting.removeFirst(), inbox, batch) }
             }
         }
     }
 
-    @objc private func save() {
-        if saved { dismissHost(); return }
-        guard !closed, pending == nil, action.isEnabled else { return }
-        action.isEnabled = false
-        isModalInPresentation = true
-        progress.isHidden = false
-        progress.progress = 0
-        pending = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                self.pending = nil
-                self.progress.isHidden = true
-                self.isModalInPresentation = false
-                self.action.isEnabled = true
-            }
+    /// What to ask for: the recording or film itself before the picture on it, a Live Photo's still, a file before its address. Nil: a link
+    /// or bare words.
+    private static func kind(_ provider: NSItemProvider) -> UTType? {
+        let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+        let files = types.filter {
+            $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .directory)
+                && (!$0.conforms(to: .plainText) || provider.suggestedName != nil)
+        }
+        if types.contains(.livePhoto), let still = files.first(where: { $0 != .livePhoto && $0.conforms(to: .image) }) { return still }
+        return files.first { $0.conforms(to: .audiovisualContent) } ?? files.first { $0.preferredFilenameExtension != nil } ?? files.first
+            ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? .fileURL : nil)
+    }
+
+    /// What it is called until it is here. 语音备忘录 does not say before.
+    private static func name(_ provider: NSItemProvider, _ type: UTType) -> String {
+        if let name = provider.suggestedName, !name.isEmpty { return name }
+        if type.conforms(to: .audio) { return Labels.pick("录音", english: "Recording") }
+        if type.conforms(to: .audiovisualContent) { return Labels.pick("视频", english: "Video") }
+        if type.conforms(to: .image) { return Labels.pick("图片", english: "Image") }
+        return Labels.pick("文件", english: "File")
+    }
+
+    private func load(_ source: Source, _ inbox: MediaInbox, _ batch: String) async {
+        let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName, name: source.name,
+                                   ending: source.type == .fileURL ? nil : source.type.preferredFilenameExtension)
+        var reason: any Error = MediaInbox.Failure.unreadable
+        ways: for way in ShareLanding.Way.allCases {
             do {
-                let inbox = try MediaInbox.open()
-                let folder = try inbox.begin(count: files.count)
-                defer { if !saved { inbox.discard(folder) } }
-                for (index, pair) in files.enumerated() {
-                    try Task.checkCancellation()
-                    try await copy(pair.0, type: pair.1, into: inbox, folder: folder, index: index)
-                    progress.setProgress(Float(index + 1) / Float(files.count), animated: true)
-                }
-                try Task.checkCancellation()
-                try inbox.finish(folder, count: files.count)
-                saved = true
-                cancel.isHidden = true
-                nameLabel.text = words("已添加", "Added")
-                note.text = words("打开遥应，选择对话后添加到草稿。", "Open Teleply and choose a conversation to attach to its draft.")
-                action.configuration?.title = words("完成", "Done")
-                action.configuration?.image = UIImage(systemName: "checkmark")
-            } catch MediaInbox.Failure.tooLarge {
-                note.text = words("单个文件不能超过 64 MB。", "Each file must be 64 MB or smaller.")
-            } catch MediaInbox.Failure.occupied {
-                note.text = words("请先到遥应处理待添加的附件。", "Open Teleply to review the pending files first.")
+                let file = try await fetch(source, way, landing)
+                loads[source.id] = nil
+                // The page gets far less memory than the app. Should it ever end for that, these are the last lines it leaves.
+                note("\(source.id) \(way) .\(file.pathExtension) \(os_proc_available_memory() / 1_048_576) MB")
+                keepNotes()
+                return share.arrived(source.id, file)
             } catch {
-                note.text = words("无法添加，请先下载原文件或从「文件」重新选取。", "Download the file first or select it in Files.")
+                loads[source.id] = nil
+                reason = error
+                let bridged = error as NSError
+                note("\(source.id) \(way) \(bridged.domain) \(bridged.code)")
+                if closed { return }
+                // It has been read, and asking in another way brings the same file.
+                switch error {
+                case MediaInbox.Failure.tooLarge, MediaInbox.Failure.empty: break ways
+                default: continue
+                }
+            }
+        }
+        share.lost(source.id, reason)
+        keepNotes()
+    }
+
+    /// The other app may take its file away as soon as a callback returns, so it is copied inside of it.
+    private func fetch(_ source: Source, _ way: ShareLanding.Way, _ landing: ShareLanding) async throws -> URL {
+        let type = source.type.identifier
+        return try await withCheckedThrowingContinuation { done in
+            switch way {
+            case .copy:
+                loads[source.id] = source.provider.loadFileRepresentation(forTypeIdentifier: type) { @Sendable file, error in
+                    done.resume(with: landing.take(file, error))
+                }
+            case .place:
+                loads[source.id] = source.provider.loadInPlaceFileRepresentation(forTypeIdentifier: type) { @Sendable file, _, error in
+                    done.resume(with: landing.read(file, error))
+                }
+            case .item:
+                source.provider.loadItem(forTypeIdentifier: type, options: nil) { @Sendable item, error in
+                    done.resume(with: landing.unpack(item, error))
+                }
             }
         }
     }
 
-    @objc private func dismissHost() {
+    // MARK: Its life
+
+    /// Asks the system for the time to finish what was begun, should the other app leave the screen meanwhile.
+    private func hold() {
+        guard let work = share.working else { return }
+        let done = DispatchSemaphore(value: 0)
+        Task {
+            await work.value
+            done.signal()
+            note("\(share.stage)")
+            keepNotes()
+        }
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "send") { @Sendable expired in
+            // Called a second time when the time is up: that lets the first call go.
+            if expired { done.signal() } else { done.wait() }
+        }
+    }
+
+    @objc private func resume() {
+        share.resume()
+    }
+
+    private func close() {
         guard !closed else { return }
-        closed = true
-        pending?.cancel()
-        providerProgress?.cancel()
-        if saved {
+        let finished = finish()
+        if finished {
             extensionContext?.completeRequest(returningItems: nil)
         } else {
             extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+        }
+    }
+
+    /// Pulled down: the system ends the request itself.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if !closed { _ = finish() }
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        note("memory")
+        keepNotes()
+    }
+
+    /// True: what was shared is on the computer or in the app.
+    private func finish() -> Bool {
+        closed = true
+        waiting = []
+        for load in loads.values { load.cancel() }
+        let finished: Bool
+        switch share.stage {
+        case .sent, .unsure, .kept: finished = true
+        case .open, .sending, .keeping: finished = false
+        }
+        if !finished { share.cancel() }
+        note("closed \(share.stage)")
+        keepNotes()
+        return finished
+    }
+
+    // MARK: 诊断记录
+
+    private func note(_ line: String) { DiagnosticsLog.shared.note("share " + line) }
+
+    private func keepNotes() { MediaGroup.notes = DiagnosticsLog.shared.recent.joined(separator: "\n") }
+}
+
+/// Where one file goes, for the callbacks that come from anywhere.
+nonisolated private struct ShareLanding: Sendable {
+    /// The ways to a file, tried one after the other: a copy made for us, the file where it lies, and whatever else the other app gives.
+    enum Way: CaseIterable, Sendable { case copy, place, item }
+
+    let inbox: MediaInbox
+    let batch: String
+    let id: Int
+    let suggested: String?
+    /// For something that comes without a file of its own.
+    let name: String
+    let ending: String?
+
+    func take(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
+        guard let file else { return .failure(error ?? MediaInbox.Failure.unreadable) }
+        do {
+            return .success(try inbox.copy(file, name: suggested, type: ending, to: batch, at: id))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func read(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
+        guard let file else { return take(nil, error) }
+        let allowed = file.startAccessingSecurityScopedResource()
+        defer { if allowed { file.stopAccessingSecurityScopedResource() } }
+        var refused: NSError?
+        var result: Result<URL, any Error>?
+        NSFileCoordinator().coordinate(readingItemAt: file, options: .withoutChanges, error: &refused) { result = take($0, nil) }
+        return result ?? .failure(refused ?? MediaInbox.Failure.unreadable)
+    }
+
+    func unpack(_ item: (any NSSecureCoding)?, _ error: (any Error)?) -> Result<URL, any Error> {
+        if let file = item as? URL { return read(file, error) }
+        let data: Data?
+        let kind: String?
+        if let picture = item as? UIImage {
+            data = picture.pngData()
+            kind = "png"
+        } else {
+            data = item as? Data
+            kind = ending
+        }
+        guard let data else { return take(nil, error) }
+        let near = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: near) }
+        do {
+            try data.write(to: near)
+            return .success(try inbox.copy(near, name: suggested ?? name, type: kind, to: batch, at: id))
+        } catch {
+            return .failure(error)
         }
     }
 }

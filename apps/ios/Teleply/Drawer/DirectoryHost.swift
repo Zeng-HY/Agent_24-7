@@ -88,7 +88,10 @@ struct DirectoryHost<Content: View>: View {
             }
             .onChange(of: proxy.size.width) { travel = nil; page.sliding = false }
             .onChange(of: model.homePlace) { travel = nil; page.sliding = false }
-            .onChange(of: model.conversation.key) { if chrome.drawer { chrome.closeDrawer() } }
+            // Not when a first message's page becomes its conversation behind it: nobody chose another one.
+            .onChange(of: model.conversation.key) { old, next in
+                if chrome.drawer, !model.grew(from: old, to: next) { chrome.closeDrawer() }
+            }
             .onDisappear {
                 travel = nil
                 page.sliding = false

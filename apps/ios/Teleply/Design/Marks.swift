@@ -156,7 +156,8 @@ struct NoticeToast: View {
     var body: some View {
         ZStack {
             if let text {
-                Text(LK(text))
+                let words = said(text)
+                Text(verbatim: words)
                     .smallBodyFont()
                     .foregroundStyle(Palette.page)
                     .multilineTextAlignment(.center)
@@ -168,7 +169,7 @@ struct NoticeToast: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .accessibilityAddTraits(.isStaticText)
                     .task(id: text) {
-                        AccessibilityNotification.Announcement(text).post()
+                        AccessibilityNotification.Announcement(words).post()
                         try? await Task.sleep(for: .seconds(4))
                         if !Task.isCancelled { dismiss() }
                     }
@@ -183,7 +184,7 @@ struct FailureDetails: View {
 
     var body: some View {
         DisclosureGroup("详细信息") {
-            Text(L(error))
+            Text(verbatim: said(error))
                 .noteFont()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

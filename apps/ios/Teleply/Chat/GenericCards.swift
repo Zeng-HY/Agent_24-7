@@ -53,7 +53,7 @@ struct GenericQuestionCard: View {
                     .foregroundStyle(Palette.muted)
             }
             if let error = model.workspace.error {
-                Text(L(error))
+                Text(verbatim: said(error))
                     .noteFont()
                     .foregroundStyle(Palette.danger)
             }

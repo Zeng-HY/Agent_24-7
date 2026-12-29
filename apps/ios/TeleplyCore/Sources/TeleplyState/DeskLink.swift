@@ -318,6 +318,7 @@ public final class DeskLink {
         }
         if offered != true { offered = true }
         if late { late = false }
+        let back = whole && down
         if whole {
             tries = 0
             downTimer?.cancel()
@@ -336,7 +337,7 @@ public final class DeskLink {
         }
         if whole {
             tell()
-            if run != book.run { follow() }
+            if run != book.run || back { follow() }
         }
         if let after = turnNow, let before, after.key == before.key, after != before { turned() }
         if changed { drawn() }

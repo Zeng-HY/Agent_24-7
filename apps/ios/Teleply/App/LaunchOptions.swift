@@ -1,8 +1,5 @@
 import Foundation
 import SwiftUI
-import Synchronization
-import TeleplyDemo
-import TeleplyModel
 
 /// Launch switches for the screenshot tour (plan: 云端检查). Only debug builds read them; a TestFlight build
 /// always talks to the real service and follows the 外观 setting.
@@ -89,13 +86,17 @@ enum LaunchOptions {
     /// The phone's language is English, for the words in those pictures.
     nonisolated static var english: Bool { Locale.preferredLanguages.first?.hasPrefix("en") == true }
 
-    /// How the app talks to the service: URLSession with connection recovery and per-request diagnostics; for the screenshots
-    /// a demo service that is down.
-    static func transport() -> any RelayTransport {
-        if unreachable { return DemoTransport(unreachable: true) }
-        let sessions = URLSessionTransport(log: .shared)
-        return FreshConnections(base: LoggedTransport(base: sessions, log: .shared), pools: sessions)
+    /// -TeleplyShareWalk <n>: the system's share sheet comes up with n sample recordings when a walk asks for it (ShareTour). 0: none.
+    /// -TeleplySharePictures: large photos instead.
+    nonisolated static var shareWalk: Int {
+        #if DEBUG
+        return UserDefaults.standard.integer(forKey: "TeleplyShareWalk")
+        #else
+        return 0
+        #endif
     }
+
+    nonisolated static var sharePictures: Bool { flag("-TeleplySharePictures") }
 
     /// -TeleplyAppearance light|dark overrides 外观 for the screenshots.
     static var colorScheme: ColorScheme? {
@@ -108,32 +109,6 @@ enum LaunchOptions {
         #else
         return nil
         #endif
-    }
-}
-
-/// The local demo's computer for this run of the app (开发者选项 → 本地示例): each opening starts a fresh one;
-/// 示例网络 changes how it answers, also for the one in use.
-nonisolated final class DemoHolder: Sendable {
-    static let shared = DemoHolder()
-    private let world = Mutex<DemoWorld?>(nil)
-    private let chosen = Mutex(DemoNetwork.instant)
-
-    func fresh() -> any RelayTransport {
-        let next = LaunchOptions.siteShots
-            ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
-            : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo,
-                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english, pace: LaunchOptions.unhurried ? 12 : 1))
-        next.network = chosen.withLock { $0 }
-        world.withLock { $0 = next }
-        return DemoTransport(world: next)
-    }
-
-    var network: DemoNetwork {
-        get { chosen.withLock { $0 } }
-        set {
-            chosen.withLock { $0 = newValue }
-            world.withLock { $0?.network = newValue }
-        }
     }
 }
 

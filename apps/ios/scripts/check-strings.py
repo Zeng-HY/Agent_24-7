@@ -7,6 +7,8 @@ String Catalog of its target (``Teleply/Resources/Localizable.xcstrings`` for th
 interpolations of a literal into format specifiers, so ``"还有 \(n) 个"`` is looked up
 as ``"还有 %lld 个"``; a literal written with ``String(format:)`` is already a key.
 
+A literal with its English beside it, ``Labels.pick("…", english: "…")``, needs no entry.
+
 Strings that are deliberately not translated (debug-only sections, the diagnostics
 export, demo content) go one per line in ``strings-allowlist.txt``, with the reason
 after `` # ``.  The file lives next to this script.
@@ -30,7 +32,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 IOS = os.path.dirname(HERE)
 TARGETS = [
     ("Teleply", os.path.join(IOS, "Teleply", "Resources", "Localizable.xcstrings")),
+    ("Shared/Controls", os.path.join(IOS, "Shared", "Controls", "Controls.xcstrings")),
     ("TeleplyIslandWidget", os.path.join(IOS, "TeleplyIslandWidget", "Localizable.xcstrings")),
+    # The page in the share sheet carries the app's catalog.
+    ("TeleplyShare", os.path.join(IOS, "Teleply", "Resources", "Localizable.xcstrings")),
 ]
 PACKAGE_ROOTS = [
     os.path.join(IOS, "TeleplyCore", "Sources", name)
@@ -263,6 +268,17 @@ def main() -> int:
     missing = []
     allowed_hits = 0
     scanned = 0
+    # Named tables belong to the controls and shortcut metadata only.
+    def translated(relative):
+        with open(os.path.join(IOS, relative), encoding="utf-8") as file:
+            table = json.load(file)["strings"]
+        english = {k: entry.get("localizations", {}).get("en", {}) for k, entry in table.items()}
+        # What Siri understands comes as a set of phrases, everything else as one text.
+        return {k for k, en in english.items()
+                if en.get("stringUnit", {}).get("value") or all(en.get("stringSet", {}).get("values") or [""])}
+
+    controls = translated("Shared/Controls/Controls.xcstrings")
+    shortcuts = translated("Teleply/Shortcuts/AppShortcuts.xcstrings")
     for target, catalog_path in TARGETS:
         if not os.path.exists(catalog_path):
             print("missing String Catalog: " + catalog_path, file=sys.stderr)
@@ -274,9 +290,19 @@ def main() -> int:
                 if not name.endswith(".swift"):
                     continue
                 path = os.path.join(dirpath, name)
+                source = open(path, encoding="utf-8").read().splitlines()
                 for line, body in literals(path):
                     scanned += 1
                     actual = unescape(body)
+                    if '", english: "' in source[line - 1]:
+                        continue
+                    if name in ("SystemKeys.swift", "TeleplyControls.swift", "TeleplyShortcuts.swift"):
+                        if actual in controls:
+                            continue
+                        if name == "TeleplyShortcuts.swift" and actual.replace(r"\(.applicationName)", "${applicationName}") in shortcuts:
+                            continue
+                        missing.append((os.path.relpath(path, IOS), line, actual))
+                        continue
                     if actual in catalog:
                         continue
                     if "\\(" in body and any(key_pattern(body).match(key) for key in catalog):

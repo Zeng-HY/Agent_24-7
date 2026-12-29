@@ -1,6 +1,96 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "控制中心": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control Center"
+          }
+        }
+      }
+    },
+    "长按控制中心的空白处，轻点“添加控制”，搜索“遥应”并选择操作。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold an empty area in Control Center, tap “Add a Control”, then search for Teleply and choose an action."
+          }
+        }
+      }
+    },
+    "操作按钮": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action Button"
+          }
+        }
+      }
+    },
+    "在支持操作按钮的 iPhone 上，打开“设置”中的“操作按钮”，切换到“控制”，然后选择遥应的操作。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On supported iPhones, go to Settings → Action Button, swipe to Controls, then choose a Teleply action."
+          }
+        }
+      }
+    },
+    "锁定屏幕": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock Screen"
+          }
+        }
+      }
+    },
+    "长按锁定屏幕，轻点“自定”，移除底部的一个控制，再轻点加号选择遥应。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold the Lock Screen, tap Customize, remove a control at the bottom, then tap + and choose Teleply."
+          }
+        }
+      }
+    },
+    "系统快捷操作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Controls"
+          }
+        }
+      }
+    },
+    "待处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        }
+      }
+    },
+    "最近对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent chats"
+          }
+        }
+      }
+    },
     "会议录音.wav": {
       "localizations": {
         "en": {
@@ -14847,6 +14937,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sending in 3 seconds"
+          }
+        }
+      }
+    },
+    "%lld 秒后发出去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending in %lld seconds"
           }
         }
       }
