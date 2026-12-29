@@ -32,7 +32,15 @@ film_stop() {
   done
   ls -lh "$RESULTS"/film.* || true
 }
-export -f film_start film_stop
+# One that must not hold up everything else: it gets a minute and a half.
+soon() {
+  "$@" >/dev/null 2>&1 &
+  local pid=$! n=0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 90 ]; do sleep 1; n=$((n + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then echo "Given up after 90 s: $*"; kill -KILL "$pid" 2>/dev/null || true; fi
+  wait "$pid" 2>/dev/null || true
+}
+export -f film_start film_stop soon
 export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
@@ -50,6 +58,9 @@ if sys.argv[3] == "1":
     change(old, old.replace("Debug", "Release") + "'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' ")
 # Built already, once for all walks on such a machine.
 change("\nxcodebuild build-for-testing -project", "\nls build/dd/Build/Products/*.xctestrun 2>/dev/null || xcodebuild build-for-testing -project")
+# On a phone that has just been started once more these two never came back (12-29).
+for verb in ("launch", "terminate"):
+    change(f'xcrun simctl {verb} "$udid" com.apple.Preferences >/dev/null || true', f'soon xcrun simctl {verb} "$udid" com.apple.Preferences')
 # The phone's own language, look and type size. Its language counts only after it was started once more.
 change(''' || true  # already booted is fine
     xcrun simctl bootstatus "$udid" -b
