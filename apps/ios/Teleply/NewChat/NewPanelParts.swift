@@ -58,7 +58,8 @@ struct NewSourceRow: View {
                 let selected = app == source
                 let title = Labels.sourceName(source, catalog: catalog)
                 Button {
-                    if !selected { choose(source) }
+                    // The press fades out; what is not its own changes from one frame to the next.
+                    if !selected { withTransaction(Transaction(animation: nil)) { choose(source) } }
                 } label: {
                     HStack(spacing: 6) {
                         SourceMark(app: source, size: 19, color: selected ? .primary : .secondary)

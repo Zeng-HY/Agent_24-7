@@ -200,6 +200,55 @@ struct OpeningTests {
         #expect(model.jobs.jobs.map(\.text) == ["keep me"])
     }
 
+    /// The panel goes to another assistant from one frame to the next: what this phone kept of it was read before.
+    @Test func anotherAssistantStandsInThePanelAtOnce() async throws {
+        let model = await signedIn(FirstMessageTransport())
+        let work = model.workspace, first = model.app
+        let other = try #require(model.sideChatApps.first { $0 != first })
+        let key = ChatKey(scope: model.scope, device: DemoData.computerA, app: other, chat: "@new")
+        func keep(_ kind: String, _ value: JSONValue) async {
+            await model.services.store.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: kind, value: jsonText(value))
+        }
+        let lists: JSONValue = ["folders": ["items": [["path": "D:/kept", "name": "kept"]]]]
+        await keep("workspace", ["folder": "D:/kept", "uploads": [["local": "a", "status": "uploading"]]])
+        await keep("new_lists", lists)
+        model.startNew()
+        await model.applying?.value
+        #expect(work.pane == "new" && work.key?.app == first)
+        work.edit("first_message", "take me along")
+        work.readAhead(model.sideChatApps)
+        await work.ahead?.value
+        model.switchNewSource(to: other)
+        // Nothing has been waited for.
+        #expect(work.key == key && work.ready && work.pane == "new" && model.pendingNew == nil)
+        #expect(work.saved["first_message"] == "take me along" && work.saved["folder"] == "D:/kept" && work.newData == lists)
+        // The app was stopped in the middle of that one.
+        #expect(work.saved["uploads"][0]["status"] == "failed")
+        work.edit("uploads", [])
+        model.switchNewSource(to: first)
+        #expect(work.key?.app == first && work.ready && work.pane == "new" && work.saved["first_message"] == "take me along")
+        #expect(work.cache[key]?["first_message"] == "")
+        await work.settle()
+    }
+
+    /// Words that reach a draft while it is read ahead stay in it.
+    @Test func whatIsReadAheadTakesNothingBack() async throws {
+        let model = await signedIn(FirstMessageTransport())
+        let work = model.workspace, first = model.app
+        for app in model.sideChatApps where app != first {
+            let key = ChatKey(scope: model.scope, device: DemoData.computerA, app: app, chat: "@new")
+            work.readAhead([app])
+            await model.keepNew("spoken", key: key)
+            await work.ahead?.value
+            #expect(work.cache[key]?["first_message"] == "spoken")
+            work.readAhead([app])
+            await work.ahead?.value
+            #expect(work.cache[key]?["first_message"] == "spoken")
+            let written = await model.services.store.detail(scope: key.scope, device: key.device, app: app, chat: "@new", kind: "workspace")
+            #expect(written.map(jsonValue)?["first_message"] == "spoken")
+        }
+    }
+
     @Test func sendingAgainDoesNotWaitForALook() async throws {
         let transport = FirstMessageTransport()
         let gate = HistoryGate()

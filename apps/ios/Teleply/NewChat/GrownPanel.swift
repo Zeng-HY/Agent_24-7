@@ -19,10 +19,23 @@ final class PanelStand {
     fileprivate(set) var leaves = false
     /// Something in it is not to be pulled away: an open card, files on their way.
     var locked = false
+    /// Puts away the card that lies open in it. A tap beside the panel does that first.
+    @ObservationIgnored var shut: (() -> Void)?
     /// How tall its three parts are: files that have arrived, the rows, the foot.
     var strip: CGFloat = 0
-    var rows: CGFloat = 0
+    private(set) var rows: CGFloat = 0
     var foot: CGFloat = 0
+    /// When another assistant was tapped in it.
+    @ObservationIgnored private var turned: ContinuousClock.Instant?
+
+    func turns() { turned = .now }
+
+    /// Its rows are [tall] now. With the words in it the panel grows in the same moment, or they would be pushed down first; to the rows of
+    /// another assistant it goes, unless motions are to be [still].
+    func take(rows tall: CGFloat, still: Bool) {
+        let goes = stands && !still && turned.map { ContinuousClock.now - $0 < .seconds(1) } == true
+        if goes { withAnimation(Gilt.motion) { rows = tall } } else { rows = tall }
+    }
 }
 
 /// Over the pages as long as the workspace holds the draft of a new conversation open.
@@ -128,7 +141,7 @@ private struct GrownPanel: View {
                     Rectangle().fill(.black)
                         .opacity((scheme == .dark ? 0.27 : 0.19) * dim)
                         .contentShape(Rectangle())
-                        .onTapGesture { leave() }
+                        .onTapGesture { if let shut = stand.shut { shut() } else { leave() } }
                         .accessibilityHidden(true)
                     PanelRest(place: place, window: window.size, box: box?.offsetBy(dx: -window.minX, dy: -window.minY), part: part,
                               down: down, paper: paper, words: words, panel: panel)

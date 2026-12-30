@@ -78,7 +78,6 @@ public final class ShareModel {
     /// Goes up with every other assistant: what still runs for the one before counts no longer.
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var lifts: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var entering: Task<Void, Never>?
     @ObservationIgnored private let reader = ShareReader()
     /// Sending or 存到遥应, from the tap to its end.
     @ObservationIgnored public private(set) var working: Task<Void, Never>?
@@ -92,8 +91,6 @@ public final class ShareModel {
     @ObservationIgnored private var made: NewJob?
     /// The draft the message was made of.
     @ObservationIgnored private var before: JSONValue = [:]
-    /// Words on their way from one assistant's draft to another's.
-    private var carried = ""
 
     /// [container]: the folder both can reach.
     public init(container: URL?, vault: any CookieVault, pacer: any Pacer = RealPacer(), patience: Duration = .seconds(25),
@@ -144,7 +141,7 @@ public final class ShareModel {
     /// The order of the card's folders.
     public func turns(_ app: String) -> [String] { desk?.sides[app]?.turns ?? [] }
 
-    private func enter(_ app: String, wish: FolderWish? = nil) {
+    private func enter(_ app: String, words: String = "", wish: FolderWish? = nil) {
         guard let desk, let client else { return }
         turn += 1
         self.app = app
@@ -154,17 +151,12 @@ public final class ShareModel {
             workspace.cache[key] = desk.sides[app]?.draft ?? [:]
             workspace.lists[key] = desk.sides[app]?.lists ?? [:]
         }
+        // All of it is in memory, so the draft stands there at once and no row is empty between two assistants.
         workspace.bind(key, client: client, clientGeneration: 1, synthetic: false)
-        let turn = turn
-        entering = Task {
-            await workspace.read?.value
-            guard self.turn == turn, workspace.key == key else { return }
-            if !carried.isEmpty { workspace.edit("first_message", .string(carried)) }
-            carried = ""
-            workspace.panel("new")
-            if let wish { workspace.wishFolder(wish) }
-            for item in items { lift(item.id) }
-        }
+        if !words.isEmpty { workspace.edit("first_message", .string(words)) }
+        workspace.panel("new")
+        if let wish { workspace.wishFolder(wish) }
+        for item in items { lift(item.id) }
     }
 
     /// Another assistant: words, files and a folder chosen on purpose go along.
@@ -177,16 +169,13 @@ public final class ShareModel {
         // What went up belongs to the draft of the one before.
         halt()
         if !words.isEmpty { workspace.edit("first_message", "") }
-        carried = words
         note = nil
-        enter(next, wish: wish)
+        enter(next, words: words, wish: wish)
     }
 
     // MARK: The words and the files
 
-    public var words: String {
-        workspace.ready ? workspace.saved["first_message"].string() : carried
-    }
+    public var words: String { workspace.saved["first_message"].string() }
 
     public func write(_ words: String) {
         guard stage == .open else { return }

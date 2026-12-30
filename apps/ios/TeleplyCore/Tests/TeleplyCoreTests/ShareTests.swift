@@ -281,7 +281,8 @@ struct ShareTests {
         let next = try #require(share.apps.first { $0 != share.app }), first = share.app
         share.write("整理一下")
         share.choose(next)
-        #expect(share.app == next && share.words == "整理一下")
+        // From one frame to the next: no row is empty in between.
+        #expect(share.app == next && share.words == "整理一下" && share.workspace.ready && share.workspace.pane == "new")
         try await ready(share)
         #expect(share.words == "整理一下" && share.workspace.key?.app == next && share.workspace.saved["uploads"].array.count == 1)
         share.choose(first)

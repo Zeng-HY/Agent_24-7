@@ -131,6 +131,26 @@ final class PanelTour: WalkCase {
         }
     }
 
+    /// From one assistant to the next: the words go along, the keyboard never leaves them, and the foot stands on it each time.
+    @MainActor func testAnotherAssistant() {
+        let w = launch(unhurried: true, folders: true)
+        w.tap("main.box")
+        w.onTheKeyboard("from the box")
+        let field = w.labelled("首条消息")
+        var words = "Draft-33"
+        w.type(words, in: field)
+        for app in ["claude", "deepseek", "antigravity", "codex"] {
+            w.tap("new.source." + app)
+            // Typed at once, without a finger on the field: that needs the keyboard to have stayed.
+            field.typeText("-" + app)
+            words += "-" + app
+            w.onTheKeyboard("at " + app)
+            XCTAssertTrue((field.value as? String)?.hasPrefix(words) == true, "At \(app) the panel holds “\(field.value ?? "")”")
+            w.snap("panel-" + app)
+        }
+        w.closePanel()
+    }
+
     /// The gold bar belongs to the finger on it, and the panel has room for long words.
     @MainActor func testStaysInItsPlace() {
         let w = launch(unhurried: true)
@@ -158,8 +178,10 @@ final class PanelTour: WalkCase {
         w.tap("new.project")
         _ = w.ready("folder.card")
         w.snap("panel-ground-folders")
-        w.tap("folder.veil")
+        // Beside the panel, too, a tap puts the card away first and leaves the panel where it is.
+        w.point(w.app.frame.midX, 90).tap()
         w.gone("folder.card", "The card stayed without a keyboard")
+        w.onTheGround("after a tap beside the open folders")
         w.closePanel()
     }
 }

@@ -148,6 +148,8 @@ public final class WorkspaceModel {
     @ObservationIgnored var choiceRead: Task<Void, Never>?
     @ObservationIgnored var work: Task<Void, Never>?
     @ObservationIgnored var cache: [ChatKey: JSONValue] = [:]
+    /// The drafts of the assistants the panel can go to, being read.
+    @ObservationIgnored var ahead: Task<Void, Never>?
     @ObservationIgnored var demo: [ChatKey: JSONValue] = [:]
     /// Whether each workspace belongs to the local demo (kept in memory) or a real computer (kept in the store).
     @ObservationIgnored var modes: [ChatKey: Bool] = [:]
@@ -262,31 +264,18 @@ public final class WorkspaceModel {
         guard let next else { return }
         let sameDraft = modes[next] == synthetic
         modes[next] = synthetic
+        // A new conversation's draft that this phone holds in memory, lists and all, stands there at once: when the panel goes to another
+        // assistant, none of its rows is empty in between, and its words keep the keyboard.
+        if sameDraft, next.chat == "@new", let draft = cache[next], synthetic || lists[next] != nil {
+            read = nil
+            stand(next, draft)
+            return
+        }
         read = Task { [weak self] in
             guard let self else { return }
-            var stored: JSONValue
-            if synthetic {
-                try? await Task.sleep(for: .milliseconds(20))
-                stored = self.demo[next] ?? [:]
-            } else {
-                let text = await self.store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "workspace")
-                stored = text.map(jsonValue) ?? [:]
-            }
-            // An upload the app stopped in the middle of did not finish; it says so instead of waiting forever.
-            if stored["uploads"].array.contains(where: { ["uploading", "checking"].contains($0["status"].string()) }), case .object(var fields) = stored {
-                fields["uploads"] = .array(stored["uploads"].array.map { row in
-                    guard ["uploading", "checking"].contains(row["status"].string()), case .object(var upload) = row else { return row }
-                    upload["status"] = "failed"
-                    upload["error"] = "上传中断，请重新选择文件"
-                    return .object(upload)
-                })
-                stored = .object(fields)
-            }
+            var stored = await self.kept(next, synthetic: synthetic)
             // The sheet's lists of last time, so it opens with them; the computer's come in behind.
-            if next.chat == "@new", self.lists[next] == nil, !synthetic,
-               let text = await self.store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "new_lists") {
-                self.lists[next] = jsonValue(text)
-            }
+            if next.chat == "@new", !synthetic { await self.takeLists(next) }
             // Claude's model lists of last time, this conversation's and the computer's latest, for the model menu.
             if next.app == "claude" && !synthetic {
                 for (name, owner) in [(self.catalogKey(next), next), (self.lastCatalogKey(next), self.lastCatalog(next))] where self.catalogs[name] == nil {
@@ -301,13 +290,73 @@ public final class WorkspaceModel {
             if sameDraft, let latest = self.cache[next], next.chat == "@new" || latest.has("uploads") {
                 stored = latest
             }
-            self.cache[next] = stored
-            self.saved = stored
-            self.newData = self.lists[next] ?? [:]
-            self.ready = true
-            if let problem = self.importFailures.removeValue(forKey: next) { self.error = problem }
-            self.loadAgentChoices()
+            self.stand(next, stored)
         }
+    }
+
+    private func stand(_ next: ChatKey, _ stored: JSONValue) {
+        cache[next] = stored
+        saved = stored
+        newData = lists[next] ?? [:]
+        ready = true
+        if let problem = importFailures.removeValue(forKey: next) { error = problem }
+        loadAgentChoices()
+    }
+
+    /// What this phone wrote down of [next].
+    private func kept(_ next: ChatKey, synthetic: Bool) async -> JSONValue {
+        var stored: JSONValue
+        if synthetic {
+            stored = demo[next] ?? [:]
+        } else {
+            let text = await store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "workspace")
+            stored = text.map(jsonValue) ?? [:]
+        }
+        // An upload the app stopped in the middle of did not finish; it says so instead of waiting forever.
+        if stored["uploads"].array.contains(where: { ["uploading", "checking"].contains($0["status"].string()) }), case .object(var fields) = stored {
+            fields["uploads"] = .array(stored["uploads"].array.map { row in
+                guard ["uploading", "checking"].contains(row["status"].string()), case .object(var upload) = row else { return row }
+                upload["status"] = "failed"
+                upload["error"] = "上传中断，请重新选择文件"
+                return .object(upload)
+            })
+            stored = .object(fields)
+        }
+        return stored
+    }
+
+    /// The panel's lists as this phone wrote them down, unless they are in memory already.
+    private func takeLists(_ next: ChatKey) async {
+        guard lists[next] == nil,
+              let text = await store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "new_lists"),
+              lists[next] == nil else { return }
+        lists[next] = jsonValue(text)
+    }
+
+    /// The panel stands, and can go to any of [apps]: what this phone keeps of their drafts and lists is read before anybody asks for it.
+    public func readAhead(_ apps: [String]) {
+        guard let key, key.chat == "@new", ready else { return }
+        let synthetic = synthetic
+        ahead?.cancel()
+        ahead = Task { [weak self] in
+            for app in apps where app != key.app {
+                guard let self, !Task.isCancelled else { return }
+                await self.readAhead(ChatKey(scope: key.scope, device: key.device, app: app, chat: "@new"), synthetic: synthetic)
+            }
+        }
+    }
+
+    private func readAhead(_ next: ChatKey, synthetic: Bool) async {
+        func free() -> Bool { modes[next] == nil || modes[next] == synthetic }
+        guard free() else { return }
+        if !synthetic { await takeLists(next) }
+        if lists[next] == nil { lists[next] = [:] }
+        guard cache[next] == nil else { return }
+        let draft = await kept(next, synthetic: synthetic)
+        // It may have been opened or written to meanwhile.
+        guard cache[next] == nil, free() else { return }
+        modes[next] = synthetic
+        cache[next] = draft
     }
 
     func loadAgentChoices() {

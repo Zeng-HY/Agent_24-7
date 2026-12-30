@@ -38,6 +38,7 @@ struct NewChatSheet: View {
     @State private var retainedBy = ""
     @FocusState private var typing: Bool
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.accessibilityReduceMotion) private var still
 
     /// On a phone that lies down everything stands closer together, or the gold bar would lie under the buttons.
     private var low: Bool { height == .compact }
@@ -49,6 +50,8 @@ struct NewChatSheet: View {
         stand?.leaves == true ? nil : entering.flatMap { stands || !$0.waits(inSheet: stand == nil) ? $0 : nil }
     }
     private var held: Bool { attachments.busy || pick.shown }
+    /// The assistants it can go to, once it has come to rest: nothing is to be worked out while it moves.
+    private var others: [String] { ready && stands ? model.sideChatApps : [] }
     /// Everything but the words rests while the message goes out and while a question about the permission stands open. A field that is
     /// switched off lets go of the keyboard, and the panel would move away with it: under the finger, or in its last moment (12-30). What
     /// is typed while the message goes out the draft does not take.
@@ -100,7 +103,7 @@ struct NewChatSheet: View {
             .padding(.horizontal, NewPaper.side)
             .padding(.top, 24)
             .padding(.bottom, 8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.rows = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.take(rows: $0, still: still) }
         }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
@@ -119,6 +122,8 @@ struct NewChatSheet: View {
         .modifier(AttachmentPresenter(model: model, session: attachments))
         .interactiveDismissDisabled(held)
         .onChange(of: held, initial: true) { stand?.locked = held }
+        .onChange(of: pick.shown, initial: true) { tellCard() }
+        .onChange(of: others, initial: true) { workspace.readAhead(others) }
         .onChange(of: workspace.key) { confirming = nil; pick.drop() }
         .onChange(of: workspace.newData) { recheckPermission() }
         .onChange(of: ready ? chrome.newEntry : nil, initial: true) { _, entry in
@@ -162,6 +167,11 @@ struct NewChatSheet: View {
         )) {
             if let owner = workspace.newPlan.reviewing { NewPlanSheet(model: model, owner: owner, folders: askFolder) }
         }
+    }
+
+    /// With the folders open a tap beside the panel puts those away, not the panel.
+    private func tellCard() {
+        if pick.shown { stand?.shut = { [pick] in pick.shut() } } else { stand?.shut = nil }
     }
 
     /// What comes from the computer meanwhile takes a question back only together with the permission it is about.
@@ -278,6 +288,7 @@ struct NewChatSheet: View {
             guard ready, !voice.active, workspace.picker == nil else { return }
             let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
             retainedBy = attached ? model.catalog.name(app) : ""
+            stand?.turns()
             model.switchNewSource(to: source)
         }
         .disabled(!ready || voice.active || attachments.busy || workspace.importingAttachments)

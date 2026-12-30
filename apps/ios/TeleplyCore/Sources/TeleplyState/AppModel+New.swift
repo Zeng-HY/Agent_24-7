@@ -107,27 +107,32 @@ extension AppModel {
     /// Once the workspace holds the new conversation's draft for the target: the project, the carried words or the
     /// restored draft go in, and the sheet opens.
     func applyPendingNew() {
-        guard pendingNew != nil else { return }
+        guard let target = pendingNew else { return }
+        // In the open panel, with everything at hand: the next frame shows the other assistant whole.
+        if target.switching, workspace.ready { return placeNew() }
         applying = Task { [weak self] in
-            guard let self else { return }
-            await self.workspace.read?.value
-            guard let target = self.pendingNew, let key = self.workspace.key, key.app == target.app, key.chat == "@new", self.workspace.ready else { return }
-            if let restore = target.restore, self.workspace.restoreNew(restore) {
-                self.jobs.drop(restore)
-            }
-            if !target.folder.isEmpty || target.projectless {
-                self.workspace.chooseFolder(target.folder, projectless: target.projectless && target.app != "deepseek")
-            }
-            if !target.text.isEmpty {
-                let draft = self.workspace.saved["first_message"].string()
-                let kept = draft.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-                self.workspace.edit("first_message", .string(kept.isEmpty ? target.text : kept + "\n" + target.text))
-            }
-            if target.open { self.workspace.panel("new") } else { self.workspace.prepareNew() }
-            // Once the computer is asked for its folders: nothing is called missing on the word of an older list.
-            if let wish = target.wish { self.workspace.wishFolder(wish) }
-            self.pendingNew = nil
+            await self?.workspace.read?.value
+            self?.placeNew()
         }
+    }
+
+    private func placeNew() {
+        guard let target = pendingNew, let key = workspace.key, key.app == target.app, key.chat == "@new", workspace.ready else { return }
+        if let restore = target.restore, workspace.restoreNew(restore) {
+            jobs.drop(restore)
+        }
+        if !target.folder.isEmpty || target.projectless {
+            workspace.chooseFolder(target.folder, projectless: target.projectless && target.app != "deepseek")
+        }
+        if !target.text.isEmpty {
+            let draft = workspace.saved["first_message"].string()
+            let kept = draft.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+            workspace.edit("first_message", .string(kept.isEmpty ? target.text : kept + "\n" + target.text))
+        }
+        if target.open { workspace.panel("new") } else { workspace.prepareNew() }
+        // Once the computer is asked for its folders: nothing is called missing on the word of an older list.
+        if let wish = target.wish { workspace.wishFolder(wish) }
+        pendingNew = nil
     }
 
     /// The sheet went away (dragged down or ✕): its draft stays.
