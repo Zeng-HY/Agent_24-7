@@ -75,6 +75,34 @@ soon() {
   if kill -0 "$pid" 2>/dev/null; then echo "Given up after 90 s: $*"; kill -KILL "$pid" 2>/dev/null || true; fi
   wait "$pid" 2>/dev/null || true
 }
+# Starts the phone, in its own language: that counts only after it was started once more. One that does not come up (12-30: "Waiting on
+# System App" for an hour and a quarter) is started again, and from the second time on as a new one.
+up() {
+  local pid n hung=0
+  for _ in 1 2 3 4 5 6; do
+    xcrun simctl bootstatus "$1" -b &
+    pid=$!; n=0
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 600 ]; do sleep 2; n=$((n + 2)); done
+    if kill -0 "$pid" 2>/dev/null; then
+      hung=$((hung + 1))
+      echo "The phone did not come up in ten minutes, time $hung."
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      soon xcrun simctl shutdown "$1"
+      if [ "$hung" -ge 2 ]; then soon xcrun simctl erase "$1"; fi
+      continue
+    fi
+    if ! wait "$pid"; then sleep 5; continue; fi
+    case " ${SYSTEM:-} " in
+      *" zh "*) if [ "$(xcrun simctl spawn "$1" defaults read -g AppleLocale 2>/dev/null || true)" = zh_CN ]; then return 0; fi ;;
+      *) return 0 ;;
+    esac
+    xcrun simctl spawn "$1" defaults write -g AppleLanguages -array zh-Hans
+    xcrun simctl spawn "$1" defaults write -g AppleLocale -string zh_CN
+    xcrun simctl shutdown "$1"
+  done
+  return 1
+}
 # What the phone does by itself after its first start (widgets, health, news, photos) and whoever carries the system's log only get what the
 # walk leaves over. On the Intel machines they took more than half of it, and the app stood still for many seconds (12-29).
 calm() {
@@ -93,7 +121,7 @@ quiet() {
   done
   echo "Quiet after $((n * 5)) s: $sum %"
 }
-export -f film_start film_stop soon share_log left_out photos_log quiet
+export -f film_start film_stop soon up share_log left_out photos_log quiet
 export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
@@ -118,17 +146,11 @@ change("\nxcodebuild build-for-testing -project", "\nls build/dd/Build/Products/
 # On a phone that has just been started once more these two never came back (12-29).
 for verb in ("launch", "terminate"):
     change(f'xcrun simctl {verb} "$udid" com.apple.Preferences >/dev/null || true', f'soon xcrun simctl {verb} "$udid" com.apple.Preferences')
-# The phone's own language, look and type size. Its language counts only after it was started once more.
+# The phone's own language, look and type size.
 change(''' || true  # already booted is fine
     xcrun simctl bootstatus "$udid" -b
 ''', ''' || true  # already booted is fine
-    xcrun simctl bootstatus "$udid" -b
-    case " ${SYSTEM:-} " in *" zh "*)
-      xcrun simctl spawn "$udid" defaults write -g AppleLanguages -array zh-Hans
-      xcrun simctl spawn "$udid" defaults write -g AppleLocale -string zh_CN
-      xcrun simctl shutdown "$udid"
-      xcrun simctl bootstatus "$udid" -b ;;
-    esac
+    up "$udid"
     case " ${SYSTEM:-} " in *" dark "*) xcrun simctl ui "$udid" appearance dark ;; esac
     case " ${SYSTEM:-} " in *" large "*) xcrun simctl ui "$udid" content_size accessibility-large ;; esac
 ''')
@@ -185,7 +207,7 @@ walk || status=$?
 film_stop
 [ "$status" -eq 0 ] || { share_log booted; left_out booted; photos_log booted; }
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
-if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios/build/shots/walk.log 2>/dev/null; then
+if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing\|never finished bootstrapping" apps/ios/build/shots/walk.log 2>/dev/null; then
   echo "The tester did not come up. Once more."
   rm -rf apps/ios/build/shots-*.xcresult apps/ios/build/shots-*.xcresult.zip
   xcrun simctl shutdown all 2>/dev/null || true
