@@ -93,13 +93,15 @@ struct SharePage: View {
                 if share.barrier == nil {
                     NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
                         .disabled(!available || resting)
-                    NewModelControl(workspace: workspace, showing: $choosing).disabled(resting)
+                    NewModelControl(workspace: workspace, showing: $choosing, tight: tight).disabled(resting)
+                        .padding(.top, NewPaper.squeeze(tight))
                 }
             }
             .overlay { cancelSurface }
             if permits {
                 NewPermissionControl(workspace: workspace, confirming: $confirming)
                     .disabled(!available)
+                    .padding(.top, NewPaper.squeeze(tight))
             }
         }
         .padding(.horizontal, NewPaper.side)
@@ -107,12 +109,17 @@ struct SharePage: View {
     }
 
     private var permits: Bool { share.barrier == nil && ready && !(share.app == "claude" && workspace.newOptions.mode == "plan") }
-    /// The rows under long words stand close together, as in the app's panel (NewChatSheet).
+    /// The rows under long words stand close together, as in the app's panel (NewChatSheet). The bar above takes some of the room here, so
+    /// files and four lines are too much for an assistant without a permission, too.
     private var crowded: Bool {
-        !low && permits && !workspace.newOptions.permissionRows.isEmpty
-            && NewPaper.lines(in: written, of: oneLine) > (share.items.isEmpty ? 4.5 : 2.5)
+        guard !low, share.barrier == nil, ready else { return false }
+        let lines = NewPaper.lines(in: written, of: oneLine), files = !share.items.isEmpty
+        return allows ? lines > (files ? 2.5 : 4.5) : files && lines > 3.5
     }
+    /// It has a permission to choose.
+    private var allows: Bool { permits && !workspace.newOptions.permissionRows.isEmpty }
     private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
+    private var tight: Bool { crowded && allows && !share.items.isEmpty && NewPaper.lines(in: written, of: oneLine) > 3.5 }
 
     private var page: some View {
         ScrollView {

@@ -24,6 +24,10 @@ struct NewPaper: View {
     /// How many lines of the message are in sight in a box [tall] high, one line being [line] high and six points between two of them.
     static func lines(in tall: CGFloat, of line: CGFloat) -> CGFloat { (tall + 6) / (line + 6) }
 
+    /// With four lines and files the last row reached to the button that sends, although nothing was left between the rows (12-30). Then the
+    /// rows of the model and of the permission begin a little inside the ones above them: they are taller than what is seen of them.
+    static func squeeze(_ tight: Bool) -> CGFloat { tight ? -4 : 0 }
+
     @Environment(\.plainPaper) private var plain
     @Environment(\.colorScheme) private var scheme
 

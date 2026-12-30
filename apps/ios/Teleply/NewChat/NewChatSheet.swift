@@ -81,6 +81,8 @@ struct NewChatSheet: View {
         !low && permits && !options.permissionRows.isEmpty && NewPaper.lines(in: written, of: oneLine) > (attached ? 2.5 : 4.5)
     }
     private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
+    /// With files and a fourth line that is not enough yet (NewPaper.squeeze).
+    private var tight: Bool { crowded && attached && NewPaper.lines(in: written, of: oneLine) > 3.5 }
     /// Wanted, and not found among the computer's folders yet.
     private var wish: FolderWish? { ready ? workspace.wish : nil }
     private var folders: [NewFolder] {
@@ -105,12 +107,14 @@ struct NewChatSheet: View {
                     message.padding(.top, crowded ? 12 : 0)
                     notices.disabled(resting)
                     folderRow.disabled(resting)
-                    NewModelControl(workspace: workspace, showing: $choosing).disabled(resting)
+                    NewModelControl(workspace: workspace, showing: $choosing, tight: tight).disabled(resting)
+                        .padding(.top, NewPaper.squeeze(tight))
                 }
                 .overlay { cancelSurface }
                 if permits {
                     NewPermissionControl(workspace: workspace, confirming: $confirming)
                         .disabled(!available)
+                        .padding(.top, NewPaper.squeeze(tight))
                 }
             }
             .padding(.horizontal, NewPaper.side)

@@ -5,13 +5,15 @@ import TeleplyState
 struct NewModelControl: View {
     let workspace: WorkspaceModel
     @Binding var showing: Bool
+    /// There is no room left between the model and its level (NewPaper.squeeze).
+    var tight = false
     @State private var tracking: Int?
     private var options: NewChatOptions { workspace.newOptions }
 
     var body: some View {
         let pick = workspace.newPick
         let level = pick.level(at: tracking)
-        VStack(spacing: 8) {
+        VStack(spacing: tight ? 0 : 8) {
             if !pick.title.isEmpty {
                 HStack(spacing: 8) {
                     Button { showing = true } label: {

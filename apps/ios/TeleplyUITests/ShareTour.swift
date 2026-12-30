@@ -149,9 +149,15 @@ final class ShareTour: WalkCase {
             }
             Thread.sleep(forTimeInterval: 4)
             w.gone("new.permission.confirm", "The question stayed")
-            for _ in 0..<3 where !w.labelled("权限：全自动").exists {
-                risky.tap()
-                risky.tap()
+            // The question stands for four seconds, and on a tired machine two taps of the tester are seven apart (12-30): every other time
+            // both come in one go.
+            for turn in 0..<4 where !w.labelled("权限：全自动").exists {
+                if turn % 2 == 0 {
+                    risky.tap()
+                    risky.tap()
+                } else {
+                    risky.doubleTap()
+                }
                 Thread.sleep(forTimeInterval: 1)
             }
             XCTAssertTrue(w.labelled("权限：全自动").exists, "The second tap did not settle it")

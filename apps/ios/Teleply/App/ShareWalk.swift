@@ -77,8 +77,9 @@ enum ShareWalk {
     }
 }
 
-/// An app that is asked by the sheet what it gives: the address of a recording, and what that is.
-private final class ShareSource: NSObject, UIActivityItemSource {
+/// An app that is asked by the sheet what it gives: the address of a recording, and what that is. The sheet also asks from elsewhere than
+/// the main thread, while that waits for it (12-30).
+nonisolated private final class ShareSource: NSObject, UIActivityItemSource, Sendable {
     private let file: URL
 
     init(_ file: URL) { self.file = file }

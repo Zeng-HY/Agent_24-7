@@ -41,6 +41,32 @@ final class DeskTour: WalkCase {
         w.snap("inbox-attached")
     }
 
+    /// Files that waited go into a new conversation. Under them and many lines every row of the panel is still in sight.
+    @MainActor func testInboxIntoThePanel() {
+        let w = launch("inbox", unhurried: true)
+        _ = w.ready("incoming.files")
+        w.tap("main.box")
+        w.onTheKeyboard("from the box")
+        // The files belong to the assistant they were given to.
+        w.tap("new.source.antigravity")
+        w.settle()
+        w.tap("incoming.attach")
+        XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 15), "The files still wait")
+        XCTAssertTrue(w.words("会议录音").waitForExistence(timeout: 10), "The files are not in the panel")
+        let field = w.labelled("首条消息")
+        w.type("Draft-61", in: field)
+        w.onTheKeyboard("with files")
+        w.inSight("one line and files")
+        for line in 2...6 {
+            field.typeText("\nDraft-6\(line)")
+            w.settle()
+            w.onTheKeyboard("\(line) lines and files")
+            w.inSight("\(line) lines and files")
+            if line != 5 { w.snap("panel-files-\(line)") }
+        }
+        w.closePanel()
+    }
+
     /// What somebody who only looks round is told stands under the head, not over it.
     @MainActor func testExampleNote() {
         let w = launch("example", unhurried: true)

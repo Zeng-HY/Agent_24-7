@@ -123,32 +123,6 @@ final class GiltPhotoTests: XCTestCase {
 
     @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws { try pickTwo(new: false) }
 
-    /// An experiment: the first photos after each start of the app, again and again.
-    @MainActor func testFirstTimeAgain() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
-        for round in 1...7 {
-            let app = emptyEditor()
-            continueAfterFailure = true
-            plus(app).tap()
-            let photos = photoMenu(app)
-            guard photos.waitForExistence(timeout: 20) else { XCTFail("No menu in round \(round)"); continue }
-            print("ROUND \(round): the item \(photos.frame), enabled \(photos.isEnabled)")
-            photos.tap()
-            let asked = Date()
-            if wayOut(app, within: 11) == nil {
-                print("ROUND \(round): nothing came, first look")
-                snapshot("first-\(round)")
-                print("TREE \(round):", app.debugDescription.prefix(14000))
-                if wayOut(app, within: 25) == nil {
-                    snapshot("second-\(round)")
-                    XCTFail("Nothing came in round \(round)")
-                    continue
-                }
-            }
-            print("ROUND \(round): it came after \(Date().timeIntervalSince(asked))")
-        }
-    }
-
     /// The plus right of the microphone, in the panel of a new conversation.
     @MainActor func testPhotosGoIntoANewConversation() throws { try pickTwo(new: true) }
 
