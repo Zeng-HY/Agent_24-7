@@ -19,8 +19,8 @@ struct SharePage: View {
     @State private var memo = FolderMemo()
     @State private var choosing = false
     @State private var confirming: JSONValue?
-    /// The height between the head and the foot, and the foot's own.
-    @State private var room: CGFloat = 0
+    /// The height between the head and the foot, below zero until it is known, and the foot's own.
+    @State private var room: CGFloat = -1
     @State private var footing: CGFloat = 70
     @FocusState private var typing: Bool
     @Environment(\.plainPaper) private var plain
@@ -77,11 +77,13 @@ struct SharePage: View {
                         .disabled(!ready || resting)
                 }
                 message
-                notices.disabled(resting)
-                // The free room lies between the words and what stands near the thumb, as in the app's panel.
+                notices.disabled(resting).fixedSize(horizontal: false, vertical: true)
+                // The free room lies between the words and what stands near the thumb, as in the app's panel. It gets what the others
+                // leave, not an equal share.
                 Color.clear.frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity).contentShape(Rectangle())
                     .onTapGesture { if workspace.ready { typing = true } }
                     .accessibilityHidden(true)
+                    .layoutPriority(-1)
                 if share.barrier == nil {
                     NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
                         .disabled(!available || resting)
@@ -101,9 +103,8 @@ struct SharePage: View {
     private var permits: Bool { share.barrier == nil && ready && !(share.app == "claude" && workspace.newOptions.mode == "plan") }
 
     private var page: some View {
-        let left = share.items.count == 5
-        return ScrollView {
-            rows.frame(minHeight: room, alignment: .top)
+        ScrollView {
+            rows.frame(minHeight: max(0, room), alignment: .top)
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
@@ -111,23 +112,17 @@ struct SharePage: View {
         // The foot hangs on the same height as the rows, so that both go with the keyboard as one. Left to the system it was at the bottom
         // at once every other time, or the rows were (12-30).
         .overlay(alignment: .top) {
-            if !left {
             foot.overlay { cancelSurface }
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footing = $0 }
-                .padding(.top, room)
-                .opacity(room > 0 ? 1 : 0)
-            }
+                .padding(.top, max(0, room))
+                .opacity(room < 0 ? 0 : 1)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             head.overlay { cancelSurface }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if left {
-                foot.overlay { cancelSurface }
-            } else {
-                Color.clear.frame(height: footing).allowsHitTesting(false).accessibilityHidden(true)
-            }
+            Color.clear.frame(height: footing).allowsHitTesting(false).accessibilityHidden(true)
         }
         .accessibilityHidden(pick.shown)
         .overlay {
@@ -140,11 +135,7 @@ struct SharePage: View {
 
     /// A keyboard that comes takes along what follows it here. One that goes does not, and what follows it needs a movement of its own.
     private func fit(_ old: CGFloat, _ new: CGFloat) {
-        #if DEBUG
-        DiagnosticsLog.shared.note("share room \(old) \(new) at \(Date().timeIntervalSince1970)")
-        MediaGroup.notes = DiagnosticsLog.shared.recent.joined(separator: "\n")
-        #endif
-        if old > 0, new > old + 40 || share.items.count == 6 && new < old - 40 {
+        if old > 0, new > old + 40 {
             withAnimation(.smooth(duration: 0.3)) { room = new }
         } else {
             room = new
@@ -257,19 +248,15 @@ struct SharePage: View {
         guard share.canSend else { return }
         // Nothing goes out before it is settled where to.
         guard workspace.wish == nil else { return askFolder() }
-        letGo()
+        typing = false
         share.send()
         hold()
-    }
-
-    private func letGo() {
-        if share.items.count == 5 { withAnimation(.smooth(duration: 0.3)) { typing = false } } else { typing = false }
     }
 
     private func askFolder() {
         guard available, !pick.shown else { return }
         pick.returns = typing
-        letGo()
+        typing = false
         confirming = nil
         pick.open(workspace.wish?.missing == true ? .ask : .list)
     }
@@ -282,7 +269,9 @@ struct SharePage: View {
             if share.barrier == nil || workspace.ready { field.disabled(!open) }
             if !share.items.isEmpty { tiles.disabled(resting) }
         }
-        // No taller than it has to be: with the keyboard up the last row would lie half under the button that sends (12-30).
+        // As tall as it has to be. Taller, and with the keyboard up the last row would lie half under the button that sends; pressed
+        // together, and the files would stand on the words (12-30).
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(.horizontal, 4)
     }
@@ -295,8 +284,6 @@ struct SharePage: View {
             .lineSpacing(6)
             .tint(Gilt.gold)
             .lineLimit(2...6)
-            // It shares the height with the free room below, and would give up its second line while that room is still there.
-            .fixedSize(horizontal: false, vertical: true)
             .focused($typing)
             .disabled(!workspace.ready)
             .accessibilityLabel(Text("首条消息"))

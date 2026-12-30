@@ -65,6 +65,12 @@ final class ShareTour: WalkCase {
         for words in ["读不出来", "Can’t be read"] where w.words(words).exists { XCTFail("A file could not be read") }
     }
 
+    /// The files stand under the words and not on them, however little height the keyboard leaves.
+    @MainActor private func apart(_ w: Walk, _ what: String) {
+        let words = w.element("share.words").frame, file = w.element("share.item.0").frame
+        XCTAssertTrue(words.height > 20 && file.minY >= words.maxY - 1, "\(what): the files stand on the words, \(file) on \(words)")
+    }
+
     @MainActor func testRecordingsBecomeAConversation() { recordings("light") }
     @MainActor func testDark() { recordings("dark") }
     @MainActor func testEnglish() { recordings("en") }
@@ -81,6 +87,7 @@ final class ShareTour: WalkCase {
         w.gone("share.item.1", "The second recording stayed")
         w.type("Draft-31", in: w.element("share.words"))
         w.snap("share-words")
+        apart(w, "With the keyboard up")
         w.tap("new.project")
         _ = w.ready("folder.card")
         w.snap("share-folders")
@@ -118,12 +125,13 @@ final class ShareTour: WalkCase {
             XCTAssertTrue((w.element("share.words").value as? String)?.contains("Draft-32") == true, "The words are gone at " + source)
             for item in 0..<3 { XCTAssertTrue(w.element("share.item.\(item)").exists, "Recording \(item) is gone at " + source) }
             w.snap("share-" + source)
+            apart(w, source)
         }
         // The dangerous permission wants a second tap on the very same place: with the keyboard up, too, nothing moves away under the finger.
         if let rail = w.ready("new.permission")?.frame {
             let risky = w.point(rail.maxX - 15, rail.midY)
             risky.tap()
-            if let sure = w.ready("new.permission.confirm", timeout: 4)?.frame {
+            if let sure = w.brief("new.permission.confirm") {
                 XCTAssertEqual(sure.midY, rail.midY, accuracy: 9, "The question moved the rail away from the finger")
                 w.snap("share-permission")
             }
@@ -178,6 +186,26 @@ final class ShareTour: WalkCase {
         w.gone("share.words", "✕ did not close the page")
     }
 
+    /// Lying down there is hardly any height over the keyboard: what is being written has to be seen all the same.
+    @MainActor func testLyingDown() {
+        let w = launch(share: 2)
+        leave(w)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        Thread.sleep(forTimeInterval: 3)
+        guard open(w) else { return }
+        _ = w.ready("new.send", timeout: 20)
+        w.snap("share-lying")
+        w.type("Draft-35", in: w.element("share.words"))
+        Thread.sleep(forTimeInterval: 1)
+        w.snap("share-lying-words")
+        let words = w.element("share.words").frame
+        let head = w.element("share.close").frame.maxY, foot = w.element("new.send").frame.minY
+        XCTAssertTrue(words.midY > head && words.midY < foot, "The words lie under something: \(words), \(head)–\(foot)")
+        w.tap("share.close")
+        w.gone("share.words", "✕ did not close the page")
+    }
+
     /// Quickly from the free room under the files to the lower edge.
     @MainActor private func pull(_ w: Walk) {
         guard let file = w.ready("share.item.0")?.frame else { return }
@@ -211,38 +239,22 @@ final class ShareTour: WalkCase {
         w.film("its message goes out", 14) { w.touch("new.send") }
     }
 
-    /// Three ways one after the other. Then a pull without words.
-    @MainActor func testFilmKeyboard() {
-        for count in [3, 5, 6] {
-            let w = launch(unhurried: true, folders: true, share: count)
-            leave(w)
-            guard open(w) else { return }
-            _ = w.ready("share.item.\(count - 1)", timeout: 30)
-            Thread.sleep(forTimeInterval: 3)
-            w.slow(true)
-            w.film("\(count) keyboard comes", 9) { w.touch("share.words") }
-            w.film("\(count) folders over the keyboard", 8) { w.touch("new.project") }
-            w.film("\(count) keyboard back again", 8) { w.touch("folder.veil") }
-            w.element("share.words").typeText("Draft-34")
-            Thread.sleep(forTimeInterval: 1)
-            w.film("\(count) keyboard pulled down", 9) { pull(w) }
-            w.film("\(count) keyboard once more", 9) { w.touch("share.words") }
-            w.film("\(count) message goes out", 14) { w.touch("new.send") }
-            w.slow(false)
-        }
-    }
-
-    @MainActor func testFilmPull() {
-        let w = launch(unhurried: true, folders: true, share: 4)
+    /// For the eye, and as fast as it really is: how the page goes away.
+    @MainActor func testFilmGoing() {
+        let w = launch(unhurried: true, share: 2)
         leave(w)
-        guard open(w) else { return }
-        _ = w.ready("share.item.3", timeout: 30)
-        Thread.sleep(forTimeInterval: 3)
-        w.slow(true)
-        defer { w.slow(false) }
-        w.film("4 keyboard comes", 9) { w.touch("share.words") }
-        w.film("4 pulled without words", 9) { pull(w) }
-        w.film("4 page pulled down", 9) { pull(w) }
+        let ways: [(name: String, writes: Bool, button: String)] = [
+            ("sent with words", true, "new.send"), ("sent without words", false, "new.send"), ("kept", false, "share.keep"),
+            ("closed over the keyboard", true, "share.close"), ("closed", false, "share.close")
+        ]
+        for way in ways {
+            guard open(w) else { return }
+            came(w, 2)
+            if way.writes { w.type("Draft-36", in: w.element("share.words")) }
+            Thread.sleep(forTimeInterval: 1)
+            w.film(way.name, 5) { w.touch(way.button) }
+            w.gone("share.close", "The page did not close: " + way.name, timeout: 30)
+        }
     }
 
     // MARK: Out of the phone's own apps

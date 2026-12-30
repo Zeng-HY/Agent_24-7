@@ -304,8 +304,9 @@ private nonisolated struct PanelPlace: VectorArithmetic {
         // With the keyboard the paper goes down to the edges of the screen; the keys lie on it.
         let edge: CGFloat = keyboard > 0 ? 0 : 8
         let bottom = window.height - edge, inset = max(0, under - edge)
-        let tall = min(max(499, needs.rounded(.up)) + inset, bottom - max(free, 8))
-        let width = keyboard > 0 && window.width - 16 <= Self.widest ? window.width : min(window.width - 16, Self.widest)
+        // The very first time the window may still have no size at all.
+        let tall = max(0, min(max(499, needs.rounded(.up)) + inset, bottom - max(free, 8)))
+        let width = keyboard > 0 && window.width - 16 <= Self.widest ? window.width : max(0, min(window.width - 16, Self.widest))
         all[0] = bottom - tall
         all[1] = bottom
         all[2] = width
@@ -383,7 +384,7 @@ private struct PanelGrowth<Panel: View>: View, nonisolated Animatable {
                 panel
                     .safeAreaPadding(.bottom, place.inset)
                     .environment(\.panelKeyboard, place.keyboard)
-                    .frame(width: min(window.width - 16, PanelPlace.widest), height: tall)
+                    .frame(width: max(0, min(window.width - 16, PanelPlace.widest)), height: tall)
                     .geometryGroup()
                     // A field that cannot be seen at all does not take the keyboard.
                     .opacity(max(0.01, words))

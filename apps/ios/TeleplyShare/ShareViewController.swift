@@ -209,12 +209,23 @@ final class ShareViewController: UIViewController {
         share.resume()
     }
 
+    /// The system takes what is on the page away at once and lets the empty sheet go down. So the page fades into its paper just before.
     private func close() {
         guard !closed else { return }
-        if finish() {
-            extensionContext?.completeRequest(returningItems: nil)
-        } else {
-            extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+        let over = finish()
+        let paper = UIView(frame: view.bounds)
+        paper.backgroundColor = view.backgroundColor
+        paper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        paper.alpha = 0
+        view.addSubview(paper)
+        UIView.animate(withDuration: 0.16) {
+            paper.alpha = 1
+        } completion: { _ in
+            if over {
+                self.extensionContext?.completeRequest(returningItems: nil)
+            } else {
+                self.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+            }
         }
     }
 

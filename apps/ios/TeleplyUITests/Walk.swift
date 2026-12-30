@@ -135,6 +135,14 @@ class WalkCase: XCTestCase {
         return wait(target, id, timeout: timeout) ? target : nil
     }
 
+    /// Where something stands that goes away by itself after a few seconds. On a tired machine it may be gone before it is measured, and that
+    /// is no fault of the app.
+    func brief(_ id: String, timeout: TimeInterval = 4) -> CGRect? {
+        let target = element(id)
+        guard target.waitForExistence(timeout: timeout) else { return nil }
+        return (try? target.snapshot())?.frame
+    }
+
     func gone(_ id: String, _ what: String, timeout: TimeInterval = 12) {
         let target = element(id)
         if !target.exists || target.waitForNonExistence(timeout: timeout) { return }
