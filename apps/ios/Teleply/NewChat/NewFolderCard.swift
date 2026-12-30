@@ -97,6 +97,7 @@ private struct NewFolderRow: View {
             HStack(spacing: 14) {
                 Image(systemName: fresh ? "folder.badge.plus" : "folder")
                     .foregroundStyle(.secondary).frame(width: 21)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 Text(verbatim: name)
                     .foregroundStyle(hint ? Color.secondary : Color.primary)
                     .lineLimit(1).truncationMode(.middle)
@@ -443,6 +444,7 @@ struct NewFolderCard: View {
             if search {
                 HStack(spacing: 14) {
                     Image(systemName: "magnifyingglass").foregroundStyle(HomeInk.dim).frame(width: 21)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     TextField("", text: $words, prompt: Text(verbatim: Labels.pick("找文件夹", english: "Find a folder")))
                         .focused($field, equals: .find)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -513,6 +515,7 @@ struct NewFolderCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: "folder.badge.plus").foregroundStyle(HomeInk.dim).frame(width: 21)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 TextField("", text: $name, prompt: Text(verbatim: Labels.pick("文件夹名字", english: "Folder name")))
                     .focused($field, equals: .name)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -580,6 +583,7 @@ private struct FolderLine: View {
                     if let symbol { Image(systemName: symbol).foregroundStyle(HomeInk.dim) } else { Color.clear }
                 }
                 .frame(width: 21)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     Text(verbatim: label).fontWeight(chosen ? .semibold : .regular)
                         .foregroundStyle(faint ? HomeInk.dim : HomeInk.text)

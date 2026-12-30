@@ -210,21 +210,23 @@ final class ShareViewController: UIViewController {
     }
 
     /// The system takes what is on the page away at once and lets the empty sheet go down. So the page fades into its paper just before.
+    /// A keyboard goes before that, too: with it still up the whole sheet was gone for a moment and came back half way down (12-30).
     private func close() {
         guard !closed else { return }
-        let over = finish()
+        let over = finish(), typed = view.holdsKeyboard
+        view.endEditing(true)
         let paper = UIView(frame: view.bounds)
         paper.backgroundColor = view.backgroundColor
         paper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         paper.alpha = 0
         view.addSubview(paper)
-        UIView.animate(withDuration: 0.16) {
-            paper.alpha = 1
-        } completion: { _ in
+        UIView.animate(withDuration: 0.16) { paper.alpha = 1 }
+        Task {
+            try? await Task.sleep(for: .milliseconds(typed ? 340 : 170))
             if over {
-                self.extensionContext?.completeRequest(returningItems: nil)
+                extensionContext?.completeRequest(returningItems: nil)
             } else {
-                self.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+                extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
             }
         }
     }
@@ -258,6 +260,11 @@ final class ShareViewController: UIViewController {
     private func note(_ line: String) { DiagnosticsLog.shared.note("share " + line) }
 
     private func keepNotes() { MediaGroup.notes = DiagnosticsLog.shared.recent.joined(separator: "\n") }
+}
+
+private extension UIView {
+    /// Somebody writes in it.
+    var holdsKeyboard: Bool { isFirstResponder || subviews.contains { $0.holdsKeyboard } }
 }
 
 /// The answer to one question for a file. Only the first one counts; a later one is not even looked at.

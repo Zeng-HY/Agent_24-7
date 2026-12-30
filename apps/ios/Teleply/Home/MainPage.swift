@@ -33,6 +33,7 @@ struct MainPage: View {
     @Environment(HoldStage.self) private var stage
     @Environment(Chrome.self) private var chrome
     @Environment(MadeOpening.self) private var opening
+    @Environment(IncomingMedia.self) private var inbox
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.scenePhase) private var scenePhase
@@ -70,6 +71,7 @@ struct MainPage: View {
                 .coordinateSpace(.named("main"))
                 .frame(maxWidth: .infinity)
             }
+            .animation(still ? nil : Gilt.motion, value: inbox.first?.id)
         }
         .background(HomeInk.paper.ignoresSafeArea())
         .ignoresSafeArea(.keyboard, edges: page.typing == .main ? [] : .bottom)
@@ -102,6 +104,12 @@ struct MainPage: View {
         .padding(.horizontal, 18)
         .padding(.leading, inset)
         HomeNotes(model: model)
+        if model.onlyExample {
+            NoteBar(text: "这是示例，装好电脑端就能连你自己的电脑", tone: .info, action: "去登录", onAction: model.leaveDemoForLogin)
+                .accessibilityIdentifier("home.example")
+        }
+        // Not away: the page behind the panel must not move.
+        IncomingStrip(model: model, place: .main).opacity(model.panelUp ? 0 : 1)
     }
 
     private var middle: some View {

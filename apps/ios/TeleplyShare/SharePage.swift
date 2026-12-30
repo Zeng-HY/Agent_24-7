@@ -24,7 +24,10 @@ struct SharePage: View {
     @State private var footing: CGFloat = 70
     @FocusState private var typing: Bool
     @Environment(\.plainPaper) private var plain
+    @Environment(\.verticalSizeClass) private var height
 
+    /// A phone that lies down (NewChatSheet).
+    private var low: Bool { height == .compact }
     private var workspace: WorkspaceModel { share.workspace }
     private var open: Bool { share.stage == .open }
     private var ready: Bool { workspace.key?.app == share.app && workspace.ready && workspace.pane == "new" }
@@ -71,7 +74,7 @@ struct SharePage: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: low ? 4 : 12) {
                 if share.barrier == nil {
                     NewSourceRow(apps: share.apps, app: share.app, catalog: share.catalog) { share.choose($0) }
                         .disabled(!ready || resting)
@@ -96,7 +99,7 @@ struct SharePage: View {
                     .disabled(!available)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, NewPaper.side)
         .padding(.vertical, 8)
     }
 
@@ -273,17 +276,18 @@ struct SharePage: View {
         // together, and the files would stand on the words (12-30).
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, NewPaper.indent)
     }
 
     private var words: Binding<String> { Binding(get: { share.words }, set: { share.write($0) }) }
+    private var lines: ClosedRange<Int> { low ? 1...6 : 2...6 }
 
     private var field: some View {
         TextField("", text: words, prompt: Text("想做什么？"), axis: .vertical)
             .font(.title3)
             .lineSpacing(6)
             .tint(Gilt.gold)
-            .lineLimit(2...6)
+            .lineLimit(lines)
             .focused($typing)
             .disabled(!workspace.ready)
             .accessibilityLabel(Text("首条消息"))
@@ -298,10 +302,12 @@ struct SharePage: View {
                 HStack(spacing: 6) {
                     ForEach(share.items) { tile($0) }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, NewPaper.side)
                 .padding(.top, 4)
             }
             .scrollIndicators(.hidden)
+            // It begins where the other controls do and goes out under the page's edge (AttachmentTiles).
+            .padding(.horizontal, -NewPaper.side - NewPaper.indent)
             // What does not come along may lie beyond the edge.
             .onChange(of: failing) { _, next in
                 if let next { withAnimation(Gilt.motion) { row.scrollTo(next, anchor: .center) } }

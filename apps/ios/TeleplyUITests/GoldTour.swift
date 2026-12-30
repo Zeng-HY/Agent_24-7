@@ -662,6 +662,8 @@ final class GoldTour: WalkCase {
         _ = w.wait(w.app.buttons["Mini"].firstMatch, "the table of models", timeout: 15)
         w.pickModel("Standard", open: true)
         w.snap("panel")
+        let bar = w.element("new.effort").frame, send = w.element("new.send").frame
+        XCTAssertTrue(bar.height > 20 && bar.maxY <= send.minY + 1, "Lying down, the gold bar is under the buttons: \(bar), \(send)")
         w.closePanel()
         _ = w.hittable(w.element("main.box"), "the box after the panel, lying down")
     }

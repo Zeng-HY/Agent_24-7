@@ -1762,6 +1762,8 @@ final class VoiceInput {
 /// guess in grey.
 struct VoiceLive: View {
     let voice: VoiceInput
+    /// As far in as the words of the text box whose place it takes.
+    var edge: CGFloat = 10
 
     var body: some View {
         ScrollView {
@@ -1779,7 +1781,7 @@ struct VoiceLive: View {
         .defaultScrollAnchor(.bottom)
         .frame(minHeight: 28, maxHeight: 180)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, edge)
         .padding(.vertical, 8)
         .accessibilityLabel(Text(voice.heard + voice.partial))
     }
@@ -2039,6 +2041,7 @@ struct MicButton: View {
 struct VoicePillLine: View {
     let voice: VoiceInput
     let pill: VoicePill
+    var edge: CGFloat = 10
 
     var body: some View {
         // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
@@ -2054,7 +2057,7 @@ struct VoicePillLine: View {
                     .buttonStyle(PillStyle(kind: .text, minHeight: 32))
             }
         }
-        .padding(.leading, 10)
+        .padding(.leading, edge)
         .padding(.trailing, 2)
         .padding(.top, 2)
         .task(id: pill.serial) {
@@ -2091,8 +2094,8 @@ struct DraftVoiceControls: View {
             return key()
         }
         VStack(alignment: .leading, spacing: 0) {
-            if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill) }
-            if voice.active { VoiceLive(voice: voice) }
+            if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill, edge: 0) }
+            if voice.active { VoiceLive(voice: voice, edge: 0) }
             HStack(spacing: 0) {
                 if voice.active { VoiceBar(voice: voice).padding(.trailing, 8) }
                 MicButton(model: model, voice: voice, cursor: {

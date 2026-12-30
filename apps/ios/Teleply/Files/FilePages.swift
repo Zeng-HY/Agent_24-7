@@ -40,7 +40,6 @@ struct FilesSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError {
                         Text(L(error))
                             .noteFont()
@@ -100,6 +99,7 @@ struct FilesSheet: View {
             .navigationTitle("对话文件")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ReadingMark(busy: workspace.paneBusy)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }
@@ -473,7 +473,6 @@ struct DiffPage: View {
                         .foregroundStyle(Palette.muted)
                         .textSelection(.enabled)
                 }
-                if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                 if let error = workspace.paneError {
                     Text(L(error))
                         .noteFont()
@@ -490,6 +489,7 @@ struct DiffPage: View {
                         .buttonStyle(PillStyle())
                         .disabled(workspace.paneBusy)
                 }
+                if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
             }
             // A wide column does not stretch the diff's lines the whole way across.
             .frame(maxWidth: 1000, alignment: .leading)

@@ -37,7 +37,10 @@ struct NewChatSheet: View {
     @State private var confirming: JSONValue?
     @State private var retainedBy = ""
     @FocusState private var typing: Bool
+    @Environment(\.verticalSizeClass) private var height
 
+    /// On a phone that lies down everything stands closer together, or the gold bar would lie under the buttons.
+    private var low: Bool { height == .compact }
     private var workspace: WorkspaceModel { model.workspace }
     /// The panel has come to rest: a page or a menu can open over it.
     private var stands: Bool { stand?.stands ?? appeared }
@@ -81,7 +84,7 @@ struct NewChatSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: low ? 4 : 12) {
                     sources.disabled(resting)
                     message
                     notices.disabled(resting)
@@ -94,7 +97,7 @@ struct NewChatSheet: View {
                         .disabled(!available)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, NewPaper.side)
             .padding(.top, 24)
             .padding(.bottom, 8)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.rows = $0 }
@@ -292,19 +295,21 @@ struct NewChatSheet: View {
     private var message: some View {
         let key = workspace.key
         let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
+        let lines: ClosedRange<Int> = low ? 1...6 : 2...6
+        let least: CGFloat = attached ? 0 : low ? 36 : 92
         return VStack(alignment: .leading, spacing: 4) {
             TextField("", text: draft, prompt: Text("想做什么？"), axis: .vertical)
                 .font(.title3)
                 .lineSpacing(6)
                 .tint(Gilt.gold)
-                .lineLimit(2...6)
+                .lineLimit(lines)
                 .focused($typing)
                 .disabled(!ready || voice.active)
                 .accessibilityLabel(Text("首条消息"))
-                .frame(maxWidth: .infinity, minHeight: attached ? 0 : 92, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: least, alignment: .topLeading)
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
             if ready {
-                AttachmentTiles(workspace: workspace, saved: saved).disabled(resting)
+                AttachmentTiles(workspace: workspace, saved: saved, wide: true).disabled(resting)
                 if let key {
                     DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder, currentKey: {
                         guard workspace.key == key, workspace.pane == "new", workspace.ready, !workspace.busy else { return nil }
@@ -316,8 +321,8 @@ struct NewChatSheet: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
-        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: low ? 84 : 140, alignment: .topLeading)
+        .padding(.horizontal, NewPaper.indent)
         .attachmentDrop(model: model, app: app, onNew: true)
     }
 

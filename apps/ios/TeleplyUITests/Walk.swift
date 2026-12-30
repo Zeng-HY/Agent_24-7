@@ -60,6 +60,7 @@ class WalkCase: XCTestCase {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
         }
         if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
+        if variant == "example" { arguments.append("-TeleplyExampleNote") }
         if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments = arguments

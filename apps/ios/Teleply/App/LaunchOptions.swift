@@ -24,6 +24,9 @@ enum LaunchOptions {
         recordingDemo || usesDemo || unreachable || globalShots || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
     }
 
+    /// -TeleplyExampleNote: the walks see what somebody who only looks round is told, too.
+    static var exampleNote: Bool { flag("-TeleplyExampleNote") }
+
     /// -TeleplyRecordingDemo, or TELEPLY_RECORDING_DEMO=1 in the environment: PreviewRecording sets both (build
     /// 6b0ea5f1's Chinese take came up as an ordinary first launch, introduction and all).
     nonisolated static var recordingDemo: Bool {

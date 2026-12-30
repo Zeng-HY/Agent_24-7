@@ -115,7 +115,8 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if model.fixture && model.recording == nil && !LaunchOptions.skipsGuidance {
+            // The new main page has it under its head (MainPage).
+            if model.onlyExample && !(newLook && page == .workspace) {
                 HStack {
                     Text("这是示例，装好电脑端就能连你自己的电脑").font(.footnote)
                     Spacer()
@@ -270,7 +271,8 @@ private struct WorkspaceView: View {
         .modifier(MadePresentation(model: model))
         .modifier(NotificationGuide(model: model))
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !newShown.wrappedValue { IncomingStrip(model: model, newChat: false) }
+            // The new pages have them under their heads: from out here they lay over the way to the list (12-30).
+            if !newLook, !newShown.wrappedValue { IncomingStrip(model: model, place: model.screen == .reading ? .conversation : .main) }
         }
         .modifier(NewPanelHost(model: model, shown: newShown))
     }
@@ -377,13 +379,20 @@ private struct WorkspaceView: View {
 
     /// Up while the workspace holds the panel open, and while a source switch inside it binds another source.
     private var newShown: Binding<Bool> {
-        Binding(get: { model.workspace.pane == "new" || model.pendingNew?.switching == true },
+        Binding(get: { model.panelUp },
                 set: { shown in
                     guard !shown else { return }
                     model.workspace.close()
                     model.consumeNew()
                 })
     }
+}
+
+extension AppModel {
+    /// Somebody only looks round, without a computer.
+    var onlyExample: Bool { fixture && recording == nil && (!LaunchOptions.skipsGuidance || LaunchOptions.exampleNote) }
+    /// The panel of a new conversation is up, and has the files that wait in it.
+    var panelUp: Bool { workspace.pane == "new" || pendingNew?.switching == true }
 }
 
 /// The right column with no conversation open: a quiet place, not a blank page.

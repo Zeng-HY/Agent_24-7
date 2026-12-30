@@ -196,6 +196,8 @@ final class ShareTour: WalkCase {
         guard open(w) else { return }
         _ = w.ready("new.send", timeout: 20)
         w.snap("share-lying")
+        let bar = w.element("new.effort").frame, send = w.element("new.send").frame
+        XCTAssertTrue(bar.height > 20 && bar.midY < send.minY, "The gold bar lies under the buttons: \(bar), \(send)")
         w.type("Draft-35", in: w.element("share.words"))
         Thread.sleep(forTimeInterval: 1)
         w.snap("share-lying-words")

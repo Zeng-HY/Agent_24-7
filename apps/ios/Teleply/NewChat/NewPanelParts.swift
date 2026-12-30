@@ -17,6 +17,9 @@ extension EnvironmentValues {
 /// Behind the whole panel, the keyboard and every height it takes. The system's sheet owns the backdrop, the shadow and the corners.
 struct NewPaper: View {
     static let color = Look.pair(0xFAFAF9, 0x22211F)
+    /// How far its rows stand from its edge, and how much further in the words of the message do.
+    static let side: CGFloat = 20
+    static let indent: CGFloat = 4
 
     @Environment(\.plainPaper) private var plain
     @Environment(\.colorScheme) private var scheme

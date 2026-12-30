@@ -21,15 +21,29 @@ final class DeskTour: WalkCase {
 
     @MainActor func testInboxRequiresADestination() {
         let w = launch("inbox", unhurried: true, failFast: true)
-        _ = w.ready("incoming.files")
+        guard let files = w.ready("incoming.files")?.frame else { return }
         XCTAssertFalse(w.element("incoming.attach").exists)
         w.snap("inbox-main")
-        w.tap("main.suggestion.2")
+        XCTAssertGreaterThanOrEqual(files.minY, w.element("home.directory").frame.maxY - 1, "The files lie over the way to the list")
+        w.tap("main.box")
         _ = w.ready("incoming.attach", timeout: 15)
+        w.snap("inbox-panel")
+        w.closePanel()
+        w.tap("main.suggestion.2")
+        guard let there = w.ready("incoming.attach", timeout: 15)?.frame else { return }
+        XCTAssertGreaterThanOrEqual(there.minY, w.element("page.directory").frame.maxY - 1, "The files lie over the conversation's head")
         w.snap("inbox")
         w.tap("incoming.attach")
         XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 15))
         w.snap("inbox-attached")
+    }
+
+    /// What somebody who only looks round is told stands under the head, not over it.
+    @MainActor func testExampleNote() {
+        let w = launch("example", unhurried: true)
+        guard let note = w.ready("home.example")?.frame else { return }
+        w.snap("example")
+        XCTAssertGreaterThanOrEqual(note.minY, w.element("home.directory").frame.maxY - 1, "The note lies over the way to the list")
     }
 
     @MainActor func testResultPDFWithoutAListing() {

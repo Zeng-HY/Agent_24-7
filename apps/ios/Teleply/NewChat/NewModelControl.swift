@@ -206,6 +206,7 @@ struct NewPermissionControl: View {
                 } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 21)
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                         words(label)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

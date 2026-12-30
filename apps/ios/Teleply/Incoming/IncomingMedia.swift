@@ -148,9 +148,13 @@ final class IncomingMedia {
     }
 }
 
+/// Files that wait for a conversation, under the head of every page that can take them or leads to one. They look like the attachment they
+/// become.
 struct IncomingStrip: View {
+    enum Place { case main, conversation, new }
+
     let model: AppModel
-    let newChat: Bool
+    let place: Place
     @Environment(IncomingMedia.self) private var inbox
     @State private var removing = false
 
@@ -159,31 +163,29 @@ struct IncomingStrip: View {
               !model.expired, model.fixture == inbox.isDemo, let key = model.workspace.key, key.app == model.app,
               key.device == model.device?.id, key.scope == model.scope else { return nil }
         guard model.canAttachFiles(to: key), !model.workspace.importingAttachments else { return nil }
-        if newChat { return key.chat == "@new" && model.workspace.pane == "new" ? key : nil }
+        if place == .new { return key.chat == "@new" && model.workspace.pane == "new" ? key : nil }
         return model.screen == .reading && model.workspace.pane == nil && model.conversation.key == key &&
             model.chat?.id == key.chat ? key : nil
     }
 
     var body: some View {
         if model.fixture == inbox.isDemo, !model.expired, let batch = inbox.first {
+            let name = batch.files.first?.lastPathComponent ?? ""
             HStack(spacing: 10) {
-                Image(systemName: "paperclip")
+                FileTypeIcon(name: name, size: 24).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: batch.files.first?.lastPathComponent ?? "")
-                        .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                    if batch.files.count > 1 { Text(verbatim: "+\(batch.files.count - 1)").font(.caption) }
-                    if !newChat && model.screen != .reading {
-                        Text("选择对话或新建").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        let title = newChat ? L("新建对话") : (model.chat?.title ?? L("对话"))
-                        Text(verbatim: [model.device?.label, model.catalog.name(model.app), title]
-                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(verbatim: name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        if batch.files.count > 1 {
+                            Text(verbatim: "+\(batch.files.count - 1)").font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                        }
                     }
+                    // Elsewhere the page itself says where they would go.
+                    if place == .main { Text("选择对话或新建").font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
                 if inbox.busy { ProgressView() }
-                else if newChat || model.screen == .reading {
+                else if place != .main {
                     let owner = destination
                     Button("添加到草稿") {
                         if let owner, destination == owner { inbox.attach(batch, to: owner, model: model) }
@@ -193,23 +195,27 @@ struct IncomingStrip: View {
                     .accessibilityIdentifier("incoming.attach")
                 }
                 Button { removing = true } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(Text("移除")).disabled(inbox.busy)
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("移除")).disabled(inbox.busy)
+                .confirmationDialog("移除待添加的附件？", isPresented: $removing) {
+                    Button("移除", role: .destructive) { inbox.discard(batch) }
+                    Button("取消", role: .cancel) {}
+                }
             }
-            .padding(.leading, 15).padding(.trailing, 3).padding(.vertical, 5)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, 14).padding(.top, newChat ? 14 : 4)
+            .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 14).padding(.top, place == .new ? 14 : 4)
             .accessibilityElement(children: .contain).accessibilityIdentifier("incoming.files")
-            .confirmationDialog("移除待添加的附件？", isPresented: $removing) {
-                Button("移除", role: .destructive) { inbox.discard(batch) }
-                Button("取消", role: .cancel) {}
-            }
         }
         if let text = inbox.issue {
             Button { inbox.issue = nil } label: {
-                Label(text, systemImage: "exclamationmark.triangle").font(.footnote)
-                    .padding(.horizontal, 16).frame(minHeight: 44)
+                Label(text, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
     }
 }

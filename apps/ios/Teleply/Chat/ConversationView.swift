@@ -510,6 +510,7 @@ struct ConversationView: View {
             } else if connection.contains("中断") || connection.contains("失效") {
                 NoteBar(text: connection, tone: .connection)
             }
+            if newLook { IncomingStrip(model: model, place: .conversation).opacity(model.panelUp ? 0 : 1) }
         }
     }
 

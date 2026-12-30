@@ -418,6 +418,9 @@ struct AttachmentTiles: View {
     let workspace: WorkspaceModel
     let saved: JSONValue
     var control: JSONValue = .null
+    /// In the wide panel of a new conversation the row begins where the other controls do and goes out under the panel's edge. In the
+    /// composer's card it ends with the card.
+    var wide = false
     @State private var looking: URL?
 
     private struct ImageWarning {
@@ -480,9 +483,10 @@ struct AttachmentTiles: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, wide ? NewPaper.side : 6)
                     .padding(.top, 4)
                 }
+                .padding(.horizontal, wide ? -NewPaper.side - NewPaper.indent : 0)
                 .quickLookPreview($looking)
             }
         }
@@ -511,6 +515,18 @@ struct AttachmentTiles: View {
     }
 }
 
+/// Something is being read. The sign for it stands at the left of the title's line, where it moves nothing below.
+struct ReadingMark: ToolbarContent {
+    let busy: Bool
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if busy { ProgressView() }
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+}
+
 /// The one page a picker pushes: the computer file the workspace holds.
 private struct PickedFile: Hashable {}
 
@@ -531,7 +547,6 @@ struct PickerSheet: View {
         NavigationStack(path: filePath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if workspace.paneBusy && workspace.picker != "file" { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError, workspace.picker != "file" {
                         Text(L(error))
                             .noteFont()
@@ -550,6 +565,7 @@ struct PickerSheet: View {
             .navigationTitle(LK(name == "remote" ? "从电脑选择文件" : name == "skill" ? "引用技能" : "引用对话"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ReadingMark(busy: workspace.paneBusy && workspace.picker != "file")
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }

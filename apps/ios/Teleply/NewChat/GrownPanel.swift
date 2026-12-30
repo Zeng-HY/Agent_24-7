@@ -45,7 +45,7 @@ struct NewPanelHost: ViewModifier {
         } else {
             content.sheet(isPresented: $shown) {
                 NewChatSheet(model: model)
-                    .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
+                    .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, place: .new) }
             }
         }
     }
@@ -121,7 +121,7 @@ private struct GrownPanel: View {
     private var panel: some View {
         NewChatSheet(model: model)
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) { IncomingStrip(model: model, newChat: true) }
+                VStack(spacing: 0) { IncomingStrip(model: model, place: .new) }
                     .frame(maxWidth: .infinity)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand.strip = $0 }
             }
