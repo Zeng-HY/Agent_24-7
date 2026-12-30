@@ -214,6 +214,22 @@ if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing\|never fi
   status=0
   walk || status=$?
 fi
+# A phone that runs, and the tester does not know it (12-30, iOS 27.2): first its list is read anew, then another phone is taken.
+for again in list phone; do
+  if [ "$status" -eq 0 ] || ! grep -q "Unable to find a device matching" apps/ios/build/shots/walk.log 2>/dev/null; then break; fi
+  echo "The tester does not know this phone. Once more, another $again."
+  film_stop
+  rm -rf apps/ios/build/shots-*.xcresult apps/ios/build/shots-*.xcresult.zip
+  xcrun simctl shutdown all 2>/dev/null || true
+  if [ "$again" = list ]; then
+    sudo killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+    sleep 15
+  else
+    case "${SHOT_RUNTIMES:-}" in iOS-27*) export SHOT_RUNTIMES=iOS-27-0 ;; esac
+  fi
+  status=0
+  walk || status=$?
+done
 film_stop
 kill "$watcher" "$sharer" "$calmer" 2>/dev/null || true
 sudo chown -R "$(id -un)" "$results" 2>/dev/null || true

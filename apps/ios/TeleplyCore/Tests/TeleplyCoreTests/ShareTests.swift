@@ -417,6 +417,44 @@ struct ShareTests {
         #expect(folder.jobs().isEmpty)
     }
 
+    /// It takes a moment to fade. A film showed every file say in that moment that it goes up, over its own name (12-30).
+    @Test func itGoesAsItStands() async throws {
+        await phone().leaveDesk()
+        let transport = FirstMessageTransport(world: world), gate = Gate()
+        transport.answer("/api/files/upload") { _ in
+            await gate.wait()
+            return nil
+        }
+        let share = try await page(["a.jpg", "b.m4a"])
+        try await ready(share)
+        // The picture's small copy, which only a phone draws.
+        let key = try #require(share.workspace.key), row = try #require(share.items[0].row)
+        share.workspace.updateUpload(key, row) { $0["preview"] = "small.jpg" }
+        let small = WorkspaceModel.photoFolder.appendingPathComponent("small.jpg")
+        #expect(share.preview(share.items[0]) == small && share.preview(share.items[1]) == nil)
+        // Another assistant: everything goes up once more, and the picture stays to be seen.
+        share.choose("claude")
+        #expect(share.state(share.items[0]) == .going && share.preview(share.items[0]) == small)
+        try await ready(share)
+        #expect(share.preview(share.items[0]) == small)
+        share.cancel()
+        #expect(share.items.map { share.state($0) } == [.ready, .ready] && share.preview(share.items[0]) == small)
+        #expect(share.workspace.saved["uploads"].array.isEmpty && batches.isEmpty)
+
+        // One still on its way says so to the end, and one that failed that it did.
+        let other = try await page(["c.m4a"], transport)
+        try await until("it goes up") { other.items.first?.row != nil }
+        other.cancel()
+        #expect(other.items.map { other.state($0) } == [.going])
+        let third = try await page(["d.m4a"])
+        third.lost(0, URLError(.cannotOpenFile))
+        #expect(third.items.map { third.state($0) } == [.failed])
+        let words = third.items[0].problem, said = third.said
+        third.cancel()
+        #expect(third.items.map { third.state($0) } == [.failed] && third.items[0].problem == words && third.said == said)
+        await gate.open()
+    }
+
     @Test func whatCannotComeAlongSaysSo() async throws {
         await phone().leaveDesk()
         let share = ShareModel(container: place, vault: vault, pacer: BriskPacer(), grace: .milliseconds(50)) { _ in DemoTransport(world: world) }

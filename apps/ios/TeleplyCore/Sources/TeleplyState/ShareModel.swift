@@ -43,6 +43,10 @@ public final class ShareModel {
         var reason: String?
         /// Trying again would not help: it has to be taken out.
         var stuck = false
+        /// A picture's small copy while nothing of it is on its way up: its tile keeps its face.
+        var face: URL?
+        /// What its tile said when the page was closed. The page fades as it stands.
+        var last: ItemState?
     }
 
     public enum ItemState: Sendable { case going, ready, failed }
@@ -245,6 +249,7 @@ public final class ShareModel {
     }
 
     public func state(_ item: Item) -> ItemState {
+        if let last = item.last { return last }
         if item.problem != nil { return .failed }
         if barrier != nil || stage == .keeping || stage == .kept { return item.file == nil ? .going : .ready }
         guard let row = item.row else { return .going }
@@ -253,9 +258,9 @@ public final class ShareModel {
 
     /// A picture's small copy, for its tile.
     public func preview(_ item: Item) -> URL? {
-        guard let row = item.row else { return nil }
+        guard let row = item.row else { return item.face }
         let name = workspace.saved["uploads"].array.first { $0["local"].string() == row }?["preview"].string() ?? ""
-        return name.isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(name)
+        return name.isEmpty ? item.face : WorkspaceModel.photoFolder.appendingPathComponent(name)
     }
 
     /// Puts one file up under the draft's number. What does not get through is tried twice more, after a while.
@@ -288,6 +293,7 @@ public final class ShareModel {
                 guard let at = current(id, turn) else { return }
                 let line = workspace.saved["uploads"].array.first { $0["local"].string() == row } ?? [:]
                 guard line["status"].string() != "ready" else { return }
+                items[at].face = preview(items[at])
                 workspace.removeUpload(row)
                 workspace.error = nil
                 items[at].row = nil
@@ -316,13 +322,17 @@ public final class ShareModel {
         items[at].stuck = stuck
     }
 
-    /// Nothing goes up any more, and what did counts no longer. The files stay.
-    private func halt() {
+    /// Nothing goes up any more, and what did counts no longer. The files stay, and a picture's tile keeps its face. With [closing] the page
+    /// is on its way out: it takes a moment to fade, and nothing on it changes any more.
+    private func halt(closing: Bool = false) {
         turn += 1
         for lift in lifts.values { lift.cancel() }
         lifts = [:]
         for at in items.indices {
+            items[at].face = preview(items[at])
+            if closing { items[at].last = state(items[at]) }
             if let row = items[at].row { workspace.removeUpload(row) }
+            guard !closing else { continue }
             items[at].row = nil
             if !items[at].stuck {
                 items[at].problem = nil
@@ -567,7 +577,7 @@ public final class ShareModel {
         let last = stage
         working?.cancel()
         looking?.cancel()
-        halt()
+        halt(closing: true)
         jobs.setForeground(false)
         guard let batch, let inbox else { return }
         calm()

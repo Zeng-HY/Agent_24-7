@@ -72,10 +72,12 @@ struct AttachmentTile: View {
         .background(failed ? Palette.stopFill : Palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(status.map { LF("%@，%@", name, L($0)) } ?? name))
-        // Drawn small from the preview, away from the screen.
+        // Drawn small from the preview, away from the screen. Another one takes the place of the last only once it is drawn.
         .task(id: preview) {
-            thumbnail = nil
-            guard let preview else { return }
+            guard let preview else {
+                thumbnail = nil
+                return
+            }
             let image = await UIImage(contentsOfFile: preview.path)?.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
             if !Task.isCancelled { thumbnail = image }
         }
