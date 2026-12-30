@@ -162,7 +162,8 @@ private struct AskCapsule: View {
     let still: Bool
 
     var body: some View {
-        AtMost(width: ask.phase == .counting ? min(372, place.width - 24) : min(320, place.width - 40)) {
+        // With the words it covers the two round buttons at the head of a page as a whole, on the widest phone too.
+        AtMost(width: ask.phase == .counting ? min(416, place.width - 24) : min(320, place.width - 40)) {
             HStack(spacing: 6) {
                 if ask.phase.listening || ask.phase == .reading || ask.phase == .counting { cross }
                 middle

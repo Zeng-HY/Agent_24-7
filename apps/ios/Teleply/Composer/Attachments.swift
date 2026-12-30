@@ -362,7 +362,8 @@ struct AttachButton: View {
                 session.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: onNew)
             } label: {
                 Image(systemName: "plus")
-                    .scaledFont(19, .medium)
+                    // As large as the microphone beside it, which does not grow with the type.
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(onBlack ? Color.primary : Palette.muted)
                     .padding(.leading, lead ?? 0)
                     .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44, alignment: lead == nil ? .center : .leading)

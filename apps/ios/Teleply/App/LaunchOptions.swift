@@ -90,6 +90,12 @@ enum LaunchOptions {
     /// -TeleplyStillDust: the gold bar and its dust draw one frame and rest, as with 减弱动态效果, for the simulated finger.
     nonisolated static var stillDust: Bool { flag("-TeleplyStillDust") }
 
+    /// -TeleplyDeafPanel: SwiftUI does not tell the panel of a new conversation of the keyboard, so that it has to find it by itself.
+    nonisolated static var deafPanel: Bool { flag("-TeleplyDeafPanel") }
+
+    /// -TeleplyPagesSlide: an experiment.
+    nonisolated static var pagesSlide: Bool { flag("-TeleplyPagesSlide") }
+
     /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
     static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
 

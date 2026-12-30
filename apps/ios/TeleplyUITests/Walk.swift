@@ -30,9 +30,10 @@ class WalkCase: XCTestCase {
     /// [share]: so many files are at hand for the system's share sheet; [pictures]: photos instead of recordings.
     /// [mixed]: they are handed over in every way another app may choose, not only as files.
     /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
+    /// [deaf]: SwiftUI says nothing of the keyboard to the panel of a new conversation.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0) -> Walk {
+                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0, deaf: Bool = false, slides: Bool = false) -> Walk {
         continueAfterFailure = !failFast
         // The walk before this one may have left it lying down.
         if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
@@ -56,6 +57,8 @@ class WalkCase: XCTestCase {
         if pictures { arguments.append("-TeleplySharePictures") }
         if mixed { arguments.append("-TeleplyShareMixed") }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
+        if deaf { arguments.append("-TeleplyDeafPanel") }
+        if slides { arguments.append("-TeleplyPagesSlide") }
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
         }

@@ -200,6 +200,38 @@ final class WindowTour: WalkCase {
         w.snap("not-sent-solved")
     }
 
+    /// The same question answered with another folder: the message goes back into the panel, with the folders open over it.
+    @MainActor func testAnotherFolderAfterSending() {
+        let words = "把这些照片按日期分开"
+        let w = launch(unhurried: true, folders: true)
+        w.tap("main.box")
+        w.tap("new.project")
+        let find = w.element("folder.find")
+        if find.exists { w.type("旅行", in: find) }
+        w.tap("folder:旅行照片")
+        w.gone("folder.card", "The card stayed")
+        w.type(words, in: w.labelled("首条消息"))
+        w.tapElement(w.onPanel("创建并发送"), "send")
+        guard w.ready("new.trouble", timeout: 20) != nil else { return }
+        w.tap("new.answer.folder")
+        guard w.ready("folder.card", timeout: 20) != nil else { return }
+        w.settle()
+        w.snap("not-sent-folders")
+        w.gone("page.title", "The page of the message stayed under the panel")
+        w.tap("folder:工作")
+        w.gone("folder.card", "The card stayed after the choice")
+        XCTAssertEqual(w.element("new.project").value as? String, "工作")
+        w.onTheGround("with the message back in it")
+        let field = w.labelled("首条消息")
+        XCTAssertEqual(field.value as? String, words)
+        w.tapElement(field, "the words")
+        w.onTheKeyboard("with the message back in it")
+        w.snap("not-sent-again")
+        w.tapElement(w.onPanel("创建并发送"), "send")
+        _ = w.wait(w.element("page.window"), "the conversation in the other folder", timeout: 25)
+        w.gone("new.trouble", "The question came back")
+    }
+
     // MARK: Other looks
 
     @MainActor private func looks(_ variant: String) {

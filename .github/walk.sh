@@ -95,7 +95,9 @@ def change(old, new):
 # Otherwise a test that fails is tried once more: these machines stand still for up to two minutes, and the whole walk would have to be
 # asked for again. The first failure stays in the log and is read.
 change('"${tests[@]}" -collect-test-diagnostics never',
-       '"${tests[@]}" ' + ("" if sys.argv[2] == "1" else "-retry-tests-on-failure ") + '-test-iterations 2 -collect-test-diagnostics never')
+       '"${tests[@]}" ' + ("" if sys.argv[2] == "1" else "-retry-tests-on-failure ") + '-test-iterations 2 -collect-test-diagnostics never '
+       # A machine that hung in the middle of a test held the whole walk until its hour and a half were over (12-30).
+       '-test-timeouts-enabled YES -default-test-execution-time-allowance 1500 -maximum-test-execution-time-allowance 1500')
 # The app as the phones get it (whole module, optimised), only with the switches of the sample left in.
 if sys.argv[3] == "1":
     old = "xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug "

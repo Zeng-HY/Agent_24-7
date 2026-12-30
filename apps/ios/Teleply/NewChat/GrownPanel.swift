@@ -29,6 +29,7 @@ final class PanelStand {
 struct NewPanelHost: ViewModifier {
     let model: AppModel
     @Binding var shown: Bool
+    @Environment(Chrome.self) private var chrome
     @State private var covered = false
 
     func body(content: Content) -> some View {
@@ -42,6 +43,16 @@ struct NewPanelHost: ViewModifier {
                         .presentationBackground(.clear)
                 }
                 .onChange(of: shown, initial: true) { if shown { cover(true) } }
+                .onAppear {
+                    // The main page stands there at once, and the conversation fades over it. It used to slide away under the panel, and
+                    // SwiftUI then missed the keyboard: half of the panel stood behind the keys (12-30).
+                    model.leavePage = { [chrome] change in
+                        if LaunchOptions.pagesSlide { return change() }
+                        // A list on its way off the page is motion enough.
+                        if !chrome.overPage { LastPicture.fade() }
+                        Self.quietly(change)
+                    }
+                }
         } else {
             content.sheet(isPresented: $shown) {
                 NewChatSheet(model: model)
@@ -50,11 +61,32 @@ struct NewPanelHost: ViewModifier {
         }
     }
 
-    /// At once: the only motion is the panel's own.
-    private func cover(_ on: Bool) {
+    /// The only motion is the panel's own.
+    private func cover(_ on: Bool) { Self.quietly { covered = on } }
+
+    private static func quietly(_ change: () -> Void) {
         var quiet = Transaction()
         quiet.disablesAnimations = true
-        withTransaction(quiet) { covered = on }
+        withTransaction(quiet, change)
+    }
+}
+
+/// All that a window shows until now, as a picture that fades over what comes. The keyboard lies in a window of its own and moves by itself.
+private enum LastPicture {
+    static func fade(in one: UIWindow? = nil) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = one ?? scenes.first(where: { $0.activationState == .foregroundActive })?.keyWindow,
+              let picture = window.snapshotView(afterScreenUpdates: false) else { return }
+        picture.frame = window.bounds
+        picture.isUserInteractionEnabled = false
+        window.addSubview(picture)
+        Task {
+            // The page under it is only being built now. A motion that began before that would be half over when it is first seen.
+            try? await Task.sleep(for: .milliseconds(34))
+            UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { picture.alpha = 0 } completion: { _ in
+                picture.removeFromSuperview()
+            }
+        }
     }
 }
 
@@ -76,6 +108,8 @@ private struct GrownPanel: View {
     @State private var part: CGFloat = 0
     /// How far a finger holds it down.
     @State private var down: CGFloat = 0
+    /// The height of a keyboard SwiftUI has not told the panel of. 0: it has, or there is none.
+    @State private var missed: CGFloat = 0
     @State private var dim = 0.0
     @State private var paper = 0.0
     @State private var words = 0.0
@@ -88,8 +122,8 @@ private struct GrownPanel: View {
             let safe = free.frame(in: .global)
             GeometryReader { all in
                 let window = all.frame(in: .global)
-                let place = anchor.place(PanelPlace(window.size, top: safe.minY - window.minY, low: safe.maxY - window.minY, needs: needs),
-                                         stays: stand.leaves)
+                let under = anchor.under(window.maxY - safe.maxY, missed: missed)
+                let place = anchor.place(PanelPlace(window.size, top: safe.minY - window.minY, under: under, needs: needs), stays: stand.leaves)
                 ZStack(alignment: .topLeading) {
                     Rectangle().fill(.black)
                         .opacity((scheme == .dark ? 0.27 : 0.19) * dim)
@@ -113,8 +147,39 @@ private struct GrownPanel: View {
         .onChange(of: shown) {
             if shown { come() } else { vanish() }
         }
-        .onDisappear { chrome.newMoves = false }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            anchor.hear(note)
+            // What it has missed it may go on missing.
+            if missed > 0 { withAnimation(Self.keys) { missed = anchor.said ?? 0 } }
+            compare()
+        }
+        .onDisappear {
+            chrome.newMoves = false
+            anchor.comparing?.cancel()
+        }
     }
+
+    /// The panel goes up and down with the keyboard by what SwiftUI says of it. When SwiftUI misses one, half of the panel stands behind the
+    /// keys. So a moment after each change the system is asked as well, in the two ways there are, and both have to know of it.
+    private func compare() {
+        anchor.comparing?.cancel()
+        anchor.comparing = Task {
+            for wait in [50, 150, 300, 500, 1000] {
+                do { try await Task.sleep(for: .milliseconds(wait)) } catch { return }
+                // A page over the panel has a keyboard of its own.
+                guard !anchor.covered else { continue }
+                let guide = anchor.guide, keys = min(anchor.said ?? guide, guide)
+                let late = anchor.told < keys - 20 ? keys : 0
+                #if DEBUG
+                anchor.write(late)
+                #endif
+                if late != missed { withAnimation(Self.keys) { missed = late } }
+            }
+        }
+    }
+
+    /// The keyboard's own motion.
+    private static let keys = Animation.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500, initialVelocity: 0)
 
     private var needs: CGFloat { stand.strip + stand.rows + stand.foot }
 
@@ -173,6 +238,7 @@ private struct GrownPanel: View {
         guard shown else { return vanish() }
         begin(out: false)
         anchor.hidden = false
+        _ = anchor.guide
         let mine = turn
         withAnimation(.linear(duration: still ? 0.15 : 0.3)) { dim = 1 }
         withAnimation(.linear(duration: still ? 0.15 : 0.08)) { paper = 1 }
@@ -184,6 +250,7 @@ private struct GrownPanel: View {
             guard turn == mine else { return }
             chrome.newMoves = false
             stand.stands = true
+            compare()
         }
     }
 
@@ -217,7 +284,7 @@ private struct GrownPanel: View {
     private func vanish() {
         guard !stand.leaves else { return }
         begin(out: true)
-        anchor.fade()
+        LastPicture.fade(in: anchor.view?.window)
         anchor.hidden = true
         dismissHomeKeyboard()
         gone()
@@ -239,7 +306,53 @@ private struct GrownPanel: View {
 /// The panel's place in the window, for what only UIKit can do.
 private final class PanelAnchor {
     weak var view: UIView?
+    var comparing: Task<Void, Never>?
+    /// What SwiftUI says the keyboard or the home indicator takes from below.
+    private(set) var told: CGFloat = 0
+    /// Where the keyboard comes to rest on the screen, as the system said last. Nil: it has said nothing since the panel came.
+    private var end: CGRect?
     private var last: PanelPlace?
+    #if DEBUG
+    private var written = ""
+
+    /// For the walks: whether SwiftUI and the system agree.
+    func write(_ late: CGFloat) {
+        let line = "KEYS SwiftUI \(Int(told)), said \(said.map { String(Int($0)) } ?? "nothing"), guide \(Int(guide)), made up \(Int(late))"
+        if line != written { Stalls.note(line) }
+        written = line
+    }
+    #endif
+
+    /// How much of the window stays free under the panel's rows.
+    func under(_ told: CGFloat, missed: CGFloat) -> CGFloat {
+        self.told = told
+        #if DEBUG
+        if LaunchOptions.deafPanel { self.told = min(told, view?.window?.safeAreaInsets.bottom ?? 0) }
+        #endif
+        return max(self.told, missed)
+    }
+
+    func hear(_ note: Notification) { end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect }
+
+    /// How much of the window the keyboard takes from below by what the system has said.
+    var said: CGFloat? {
+        guard let end, let window = view?.window, let screen = window.windowScene?.screen else { return nil }
+        return end.height > 0 ? max(0, window.bounds.maxY - window.convert(end, from: screen.coordinateSpace).minY) : 0
+    }
+
+    /// The same by the window's guide for it, which the system keeps from the first time on that somebody asks for it. Without a keyboard it
+    /// is as high as the home indicator's strip.
+    var guide: CGFloat { view?.window?.keyboardLayoutGuide.layoutFrame.height ?? 0 }
+
+    /// The page over the pages that the panel lies in.
+    private var page: UIViewController? {
+        var one: UIResponder? = view
+        while let next = one?.next, !(one is UIViewController) { one = next }
+        return one as? UIViewController
+    }
+
+    /// Something lies over the panel: a page of the system, a menu, a question.
+    var covered: Bool { page?.presentedViewController != nil }
 
     /// Where the panel rests. On its way out it [stays] what it was: the keyboard goes at the same time, and would take it along.
     func place(_ now: PanelPlace, stays: Bool) -> PanelPlace {
@@ -251,26 +364,7 @@ private final class PanelAnchor {
     /// Nothing of the page over the pages is to be seen: the system lets it slide down over the next page, veil and all, even when it is
     /// asked to take it away at once (12-30).
     var hidden = false {
-        didSet {
-            var one: UIResponder? = view
-            while let next = one?.next, !(one is UIViewController) { one = next }
-            (one as? UIViewController)?.view.alpha = hidden ? 0 : 1
-        }
-    }
-
-    /// All that the window shows until now, as a picture that fades. The keyboard lies in a window of its own and goes down by itself.
-    func fade() {
-        guard let window = view?.window, let picture = window.snapshotView(afterScreenUpdates: false) else { return }
-        picture.frame = window.bounds
-        picture.isUserInteractionEnabled = false
-        window.addSubview(picture)
-        Task {
-            // The page under it is only being built now. A motion that began before that would be half over when it is first seen.
-            try? await Task.sleep(for: .milliseconds(34))
-            UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { picture.alpha = 0 } completion: { _ in
-                picture.removeFromSuperview()
-            }
-        }
+        didSet { page?.view.alpha = hidden ? 0 : 1 }
     }
 }
 
@@ -298,9 +392,10 @@ private nonisolated struct PanelPlace: VectorArithmetic {
     var inset: CGFloat { all[3] }
     var keyboard: CGFloat { all[4] }
 
-    /// [top], [low]: the window's free part. [needs]: the height of what stands in the panel.
-    init(_ window: CGSize, top free: CGFloat, low: CGFloat, needs: CGFloat) {
-        let under = max(0, window.height - low), keyboard = under > 100 ? under : 0
+    /// [top]: where the window's free part begins. [under]: what the keyboard or the home indicator takes from below. [needs]: the height of
+    /// what stands in the panel.
+    init(_ window: CGSize, top free: CGFloat, under: CGFloat, needs: CGFloat) {
+        let under = max(0, under), keyboard = under > 100 ? under : 0
         // With the keyboard the paper goes down to the edges of the screen; the keys lie on it.
         let edge: CGFloat = keyboard > 0 ? 0 : 8
         let bottom = window.height - edge, inset = max(0, under - edge)

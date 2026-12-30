@@ -61,6 +61,93 @@ final class PanelTour: WalkCase {
         closed("pulled down at its head")
     }
 
+    /// Over an open conversation: by the key, out of the words on its page, by the words of a spoken question, and by a project held in the
+    /// list. The conversation used to slide away under the panel, which then stood behind the keyboard (12-30).
+    @MainActor func testFromAConversation() {
+        let spoken = "查一下周六上午去苏州的高铁"
+        let w = launch(voice: spoken, unhurried: true, folders: true, countdown: 60)
+        func page() {
+            w.tapElement(w.row("claude:paper"), "a conversation")
+            _ = w.ready("page.title", timeout: 15)
+            w.settle()
+        }
+        page()
+        w.key("newChat")
+        w.onTheKeyboard("by the key")
+        w.gone("page.title", "The conversation is still there")
+        w.snap("panel-from-page")
+        w.closePanel()
+        w.stillMain("The panel over a conversation")
+        // What was being written there stays there.
+        let draft = "Draft-33"
+        page()
+        w.tap("page.bar.text")
+        w.type(draft, in: w.labelled("输入消息"))
+        w.key("newChat")
+        w.onTheKeyboard("out of the words on a page")
+        let field = w.labelled("首条消息")
+        XCTAssertFalse((field.value as? String)?.contains(draft) == true, "The words of the page came along into the panel")
+        w.closePanel()
+        page()
+        let kept = w.app.descendants(matching: .any).matching(NSPredicate(format: "value == %@ OR label == %@", draft, draft)).firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 15), "The words of the page are gone")
+        w.key("voice")
+        guard w.ready("voice.listening", timeout: 15) != nil else { return }
+        Thread.sleep(forTimeInterval: 1.6)
+        w.key("voice")
+        w.tap("voice.words")
+        w.onTheKeyboard("by the words of a spoken question")
+        XCTAssertTrue((field.value as? String)?.contains(spoken) == true, "The panel holds “\(field.value ?? "")”")
+        w.snap("panel-from-page-words")
+        w.closePanel()
+        page()
+        w.openList()
+        let home = w.app.buttons["家里"].firstMatch
+        for _ in 0..<4 where !w.inList(home) { w.drag(from: w.at(0.4, 0.7), dy: -220) }
+        guard w.hittable(home, "the project 家里") else { return }
+        home.press(forDuration: 0.8)
+        w.onTheKeyboard("by a project held in the list")
+        XCTAssertEqual(w.element("new.project").value as? String, "家里")
+        w.snap("panel-from-page-project")
+        w.closePanel()
+    }
+
+    @MainActor func testExperimentSlidingPage() {
+        let w = launch(unhurried: true, slides: true)
+        for round in 1...3 {
+            w.tapElement(w.row("claude:paper"), "a conversation")
+            _ = w.ready("page.title", timeout: 15)
+            w.settle()
+            if round == 2 {
+                w.tap("page.window")
+                _ = w.ready("page.details.open")
+            }
+            w.key("newChat")
+            w.onTheKeyboard("while the page slides away, round \(round)")
+            w.snap("panel-slides-\(round)")
+            w.closePanel()
+        }
+    }
+
+    /// SwiftUI says nothing of the keyboard: the panel asks the system itself, and goes up and down with it.
+    @MainActor func testFindsTheKeyboardItself() {
+        let w = launch(unhurried: true, deaf: true)
+        for round in 1...2 {
+            w.tap("main.box")
+            w.onTheKeyboard("unheard, round \(round)")
+            w.tap("new.project")
+            _ = w.ready("folder.card")
+            _ = w.app.keyboards.firstMatch.waitForNonExistence(timeout: 15)
+            w.settle()
+            w.onTheGround("unheard, under the folders, round \(round)")
+            w.tap("folder.veil")
+            w.gone("folder.card", "The card stayed")
+            w.onTheKeyboard("unheard, after the folders, round \(round)")
+            w.closePanel()
+            w.noKeyboard("Closing the panel, round \(round)")
+        }
+    }
+
     /// The gold bar belongs to the finger on it, and the panel has room for long words.
     @MainActor func testStaysInItsPlace() {
         let w = launch(unhurried: true)

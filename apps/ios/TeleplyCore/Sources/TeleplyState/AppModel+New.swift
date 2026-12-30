@@ -37,7 +37,7 @@ extension AppModel {
         // From a conversation: a read of it still under way must not bring its page back over the list.
         if fromReading { cancelWork() }
         let switched = target != app && isValidAgentId(target)
-        if switched {
+        if switched && !fromReading {
             app = target
             clearReading()
         }
@@ -49,8 +49,11 @@ extension AppModel {
             return
         }
         if fromReading {
-            screen = .chats
-            clearReading()
+            leavePage {
+                if switched { self.app = target }
+                self.screen = .chats
+                self.clearReading()
+            }
         }
         pendingNew = NewTarget(app: target, folder: keepFolder ? folder : "", projectless: keepFolder && projectless, text: text,
                                switching: switching, restore: restore, open: open, wish: wish)
@@ -253,7 +256,7 @@ extension AppModel {
             notice = Labels.pick("新对话里还有没发的草稿，先发掉或清空", english: "The new conversation still holds an unsent draft. Send or clear it first")
             return false
         }
-        if chat?.id == job.preview { back() }
+        if chat?.id == job.preview { leavePage { back() } }
         startNew(app: job.app, restore: job)
         return true
     }

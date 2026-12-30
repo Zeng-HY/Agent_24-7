@@ -30,6 +30,33 @@ final class MotionTour: WalkCase {
         w.film("message goes out", 14) { w.onPanel("创建并发送").tap() }
     }
 
+    /// Asked for in the middle of a conversation: its page fades under the panel, which goes into the box of the main page. And out of the
+    /// list over a page, which slides away meanwhile.
+    @MainActor func testPanelOverAPage() {
+        let w = launch(unhurried: true, folders: true)
+        func page() {
+            w.tapElement(w.row("claude:paper"), "a conversation")
+            _ = w.ready("page.title", timeout: 15)
+            w.settle()
+        }
+        page()
+        w.slow(true)
+        defer { w.slow(false) }
+        w.film("panel over a page", 10) { w.key("newChat") }
+        w.film("panel into the box", 10) {
+            guard let source = w.ready("new.source.codex")?.frame else { return }
+            w.point(source.midX, source.minY - 16).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.96))
+        }
+        w.slow(false)
+        page()
+        w.openList()
+        let home = w.app.buttons["家里"].firstMatch
+        for _ in 0..<4 where !w.inList(home) { w.drag(from: w.at(0.4, 0.7), dy: -220) }
+        guard w.hittable(home, "the project 家里") else { return }
+        w.slow(true)
+        w.film("panel out of the list", 12) { home.press(forDuration: 0.8) }
+    }
+
     /// The window at the right, by its button and by a finger, and the list on the left.
     @MainActor func testWindow() {
         let w = launch(unhurried: true, family: true, levels: true)
