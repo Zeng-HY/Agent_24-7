@@ -10,7 +10,9 @@ enum ShareWalk {
         let pictures = LaunchOptions.sharePictures
         guard let files = try? (1...max(1, LaunchOptions.shareWalk)).map({ try pictures ? picture($0) : recording($0) }) else { return }
         let sheet: UIActivityViewController
-        if LaunchOptions.shareMixed {
+        if LaunchOptions.shareSaid {
+            sheet = UIActivityViewController(activityItems: files.map { ShareSource($0) }, applicationActivities: nil)
+        } else if LaunchOptions.shareMixed {
             let providers = files.enumerated().map { index, file in provider(index, file, pictures ? "public.jpeg" : "com.apple.m4a-audio") }
             sheet = UIActivityViewController(activityItemsConfiguration: UIActivityItemsConfiguration(itemProviders: providers))
         } else {
@@ -24,12 +26,13 @@ enum ShareWalk {
         top.present(sheet, animated: true)
     }
 
-    /// The three ways an app may take: the file itself, nothing but its address, what is in it. One is missing here: a file that is only
-    /// written when somebody asks for it. The system takes its copy of such a one away before a page like ours can open it, however it is
-    /// asked for (12-30, all of its ways tried on iOS 26.2).
+    /// The ways an app may take: the file itself, nothing but its address, what is in it, its address under the name of a recording. One is
+    /// missing here: a file that is only written when somebody asks for it. The system takes its copy of such a one away before a page like
+    /// ours can open it, however it is asked for (12-30, all of its ways tried on iOS 26.2).
     private static func provider(_ index: Int, _ file: URL, _ type: String) -> NSItemProvider {
-        if index % 3 == 0, let whole = NSItemProvider(contentsOf: file) { return whole }
-        if index % 3 == 1 { return NSItemProvider(item: file as NSURL, typeIdentifier: UTType.fileURL.identifier) }
+        if index % 4 == 0, let whole = NSItemProvider(contentsOf: file) { return whole }
+        if index % 4 == 1 { return NSItemProvider(item: file as NSURL, typeIdentifier: UTType.fileURL.identifier) }
+        if index % 4 == 3 { return NSItemProvider(item: file as NSURL, typeIdentifier: type) }
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: type, visibility: .all) { done in
             done(try? Data(contentsOf: file), nil)
@@ -71,6 +74,21 @@ enum ShareWalk {
         let url = try place(number, "IMG_00\(number).JPG")
         try data.write(to: url)
         return url
+    }
+}
+
+/// An app that is asked by the sheet what it gives: the address of a recording, and what that is.
+private final class ShareSource: NSObject, UIActivityItemSource {
+    private let file: URL
+
+    init(_ file: URL) { self.file = file }
+
+    func activityViewControllerPlaceholderItem(_ sheet: UIActivityViewController) -> Any { file }
+
+    func activityViewController(_ sheet: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? { file }
+
+    func activityViewController(_ sheet: UIActivityViewController, dataTypeIdentifierForActivityType type: UIActivity.ActivityType?) -> String {
+        "com.apple.m4a-audio"
     }
 }
 #endif

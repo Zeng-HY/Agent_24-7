@@ -159,6 +159,20 @@ final class ShareTour: WalkCase {
         w.gone("share.words", "✕ did not close the page")
     }
 
+    /// Some apps hand over no file but where it lies, and call that a recording. The recording has to come, not the line about it: what came,
+    /// and how large it is, stands in share-notes.txt.
+    @MainActor func testAddressesOfRecordings() {
+        for said in [false, true] {
+            let w = launch(share: 4, mixed: !said, said: said)
+            leave(w)
+            guard open(w) else { return }
+            came(w, 4)
+            w.snap(said ? "share-said" : "share-addresses")
+            w.tap("share.close")
+            w.gone("share.words", "✕ did not close the page")
+        }
+    }
+
     /// Before the app was ever left the page knows nothing: it keeps the files. Afterwards 存到遥应 is there too.
     @MainActor func testKeptForLater() {
         let w = launch(share: 2)

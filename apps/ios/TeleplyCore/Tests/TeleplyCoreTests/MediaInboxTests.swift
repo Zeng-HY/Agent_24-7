@@ -47,6 +47,21 @@ struct MediaInboxTests {
         #expect(throws: MediaInbox.Failure.empty) { try inbox.finish(id) }
     }
 
+    /// Some apps hand out where a recording lies in its place, plainly or in the system's own writing.
+    @Test func anAddressIsNoRecording() throws {
+        let line = "file:///private/var/mobile/Containers/Shared/AppGroup/1/Recordings/%E4%BC%9A%E8%AE%AE%201.m4a"
+        #expect(MediaInbox.isAddress(try file("a.m4a", line)))
+        let list = try file("b.m4a")
+        try PropertyListSerialization.data(fromPropertyList: [line, "", [String: String]()] as [Any], format: .binary, options: 0).write(to: list)
+        #expect(MediaInbox.isAddress(list))
+        try PropertyListSerialization.data(fromPropertyList: ["sound", "\(line.count)"], format: .binary, options: 0).write(to: list)
+        #expect(!MediaInbox.isAddress(list))
+        #expect(!MediaInbox.isAddress(try file("c.m4a")))
+        #expect(!MediaInbox.isAddress(try file("d.m4a", "ftypM4A " + line)))
+        #expect(!MediaInbox.isAddress(try file("e.m4a", line + String(repeating: " ", count: 4096))))
+        #expect(!MediaInbox.isAddress(place.appendingPathComponent("nothing.m4a")))
+    }
+
     @Test func theOldestWaitsInFront() throws {
         let inbox = try inbox()
         var ids: [String] = []

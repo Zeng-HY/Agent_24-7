@@ -112,23 +112,6 @@ final class PanelTour: WalkCase {
         w.closePanel()
     }
 
-    @MainActor func testExperimentSlidingPage() {
-        let w = launch(unhurried: true, slides: true)
-        for round in 1...3 {
-            w.tapElement(w.row("claude:paper"), "a conversation")
-            _ = w.ready("page.title", timeout: 15)
-            w.settle()
-            if round == 2 {
-                w.tap("page.window")
-                _ = w.ready("page.details.open")
-            }
-            w.key("newChat")
-            w.onTheKeyboard("while the page slides away, round \(round)")
-            w.snap("panel-slides-\(round)")
-            w.closePanel()
-        }
-    }
-
     /// SwiftUI says nothing of the keyboard: the panel asks the system itself, and goes up and down with it.
     @MainActor func testFindsTheKeyboardItself() {
         let w = launch(unhurried: true, deaf: true)

@@ -28,12 +28,13 @@ class WalkCase: XCTestCase {
     /// [folders]: one project of the sample has lost its folder, and another folder goes away when a message comes for it.
     /// [living]: the dust of the gold bar moves. It rests otherwise, so that the finger need not wait and pictures can be compared.
     /// [share]: so many files are at hand for the system's share sheet; [pictures]: photos instead of recordings.
-    /// [mixed]: they are handed over in every way another app may choose, not only as files.
+    /// [mixed]: they are handed over in every way another app may choose, not only as files; [said]: the sheet asks what they are.
     /// [countdown]: so many seconds the words of 语音提问 stand there before they go out.
     /// [deaf]: SwiftUI says nothing of the keyboard to the panel of a new conversation.
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
-                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, countdown: Int = 0, deaf: Bool = false, slides: Bool = false) -> Walk {
+                           share: Int = 0, pictures: Bool = false, mixed: Bool = false, said: Bool = false,
+                           countdown: Int = 0, deaf: Bool = false) -> Walk {
         continueAfterFailure = !failFast
         // The walk before this one may have left it lying down.
         if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
@@ -56,9 +57,9 @@ class WalkCase: XCTestCase {
         if share > 0 { arguments += ["-TeleplyShareWalk", String(share)] }
         if pictures { arguments.append("-TeleplySharePictures") }
         if mixed { arguments.append("-TeleplyShareMixed") }
+        if said { arguments.append("-TeleplyShareSaid") }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
         if deaf { arguments.append("-TeleplyDeafPanel") }
-        if slides { arguments.append("-TeleplyPagesSlide") }
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
         }

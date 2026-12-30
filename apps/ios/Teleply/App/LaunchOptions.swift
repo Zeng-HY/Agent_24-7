@@ -93,9 +93,6 @@ enum LaunchOptions {
     /// -TeleplyDeafPanel: SwiftUI does not tell the panel of a new conversation of the keyboard, so that it has to find it by itself.
     nonisolated static var deafPanel: Bool { flag("-TeleplyDeafPanel") }
 
-    /// -TeleplyPagesSlide: an experiment.
-    nonisolated static var pagesSlide: Bool { flag("-TeleplyPagesSlide") }
-
     /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
     static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
 
@@ -103,7 +100,8 @@ enum LaunchOptions {
     nonisolated static var english: Bool { Locale.preferredLanguages.first?.hasPrefix("en") == true }
 
     /// -TeleplyShareWalk <n>: the system's share sheet comes up with n sample recordings when a walk asks for it (ShareTour). 0: none.
-    /// -TeleplySharePictures: large photos instead. -TeleplyShareMixed: handed over in every way another app may choose.
+    /// -TeleplySharePictures: large photos instead. -TeleplyShareMixed: handed over in every way another app may choose. -TeleplyShareSaid:
+    /// the sheet asks what they are.
     nonisolated static var shareWalk: Int {
         #if DEBUG
         return UserDefaults.standard.integer(forKey: "TeleplyShareWalk")
@@ -114,6 +112,7 @@ enum LaunchOptions {
 
     nonisolated static var sharePictures: Bool { flag("-TeleplySharePictures") }
     nonisolated static var shareMixed: Bool { flag("-TeleplyShareMixed") }
+    nonisolated static var shareSaid: Bool { flag("-TeleplyShareSaid") }
 
     /// -TeleplyAppearance light|dark overrides 外观 for the screenshots.
     static var colorScheme: ColorScheme? {

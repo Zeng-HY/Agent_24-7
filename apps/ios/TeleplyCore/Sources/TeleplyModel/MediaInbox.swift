@@ -147,6 +147,14 @@ public struct MediaInbox: Sendable {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Not the thing itself but a few letters that say where it lies: an app may hand these out in its place, and nobody could open what
+    /// goes out then.
+    public static func isAddress(_ file: URL) -> Bool {
+        guard let size = try? size(file), size <= 4096, let data = try? Data(contentsOf: file) else { return false }
+        let start = Data("file://".utf8)
+        return data.starts(with: start) || data.starts(with: Data("bplist".utf8)) && data.range(of: start) != nil
+    }
+
     // MARK: Inside
 
     /// Only a file has one: no folder, and no link to something elsewhere.

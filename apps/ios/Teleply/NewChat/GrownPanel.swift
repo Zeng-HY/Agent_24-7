@@ -47,7 +47,6 @@ struct NewPanelHost: ViewModifier {
                     // The main page stands there at once, and the conversation fades over it. It used to slide away under the panel, and
                     // SwiftUI then missed the keyboard: half of the panel stood behind the keys (12-30).
                     model.leavePage = { [chrome] change in
-                        if LaunchOptions.pagesSlide { return change() }
                         // A list on its way off the page is motion enough.
                         if !chrome.overPage { LastPicture.fade() }
                         Self.quietly(change)

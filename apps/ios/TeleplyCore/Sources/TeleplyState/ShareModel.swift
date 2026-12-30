@@ -231,7 +231,7 @@ public final class ShareModel {
             items[at].reason = Labels.pick("「\(name)」是空的，带不上", english: "“\(name)” is empty and can’t come along.")
         default:
             items[at].problem = Labels.pick("读不出来", english: "Can’t be read")
-            items[at].reason = Labels.pick("「\(name)」读不出来，带不上", english: "“\(name)” can’t be read and can’t come along.")
+            items[at].reason = Labels.pick("「\(name)」读不出来，可以先存到「文件」，再从那里分享", english: "“\(name)” can’t be read. Save it to Files and share it from there.")
         }
     }
 

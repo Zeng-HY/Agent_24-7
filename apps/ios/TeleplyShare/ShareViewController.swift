@@ -15,7 +15,8 @@ final class ShareViewController: UIViewController {
     private struct Source {
         let id: Int
         let provider: NSItemProvider
-        let type: UTType
+        /// What to ask for, the best first.
+        let types: [UTType]
         let name: String
     }
 
@@ -59,12 +60,16 @@ final class ShareViewController: UIViewController {
 
     private func take() {
         let offered = (extensionContext?.inputItems ?? []).compactMap { $0 as? NSExtensionItem }.flatMap { $0.attachments ?? [] }
-        let kinds = offered.map { ($0, Self.kind($0)) }
+        let kinds = offered.map { ($0, Self.kinds($0)) }
         // What they are, not what they are called.
-        note("\(offered.count): " + kinds.map { ($1?.identifier ?? "-") + ($0.suggestedName == nil ? "" : "+") }.joined(separator: " "))
-        let wanted = kinds.compactMap { provider, type in type.map { (provider, $0) } }
+        let what = kinds.map { provider, types -> String in
+            let forms = types.isEmpty ? "-" : types.map(\.identifier).joined(separator: "/")
+            return provider.suggestedName == nil ? forms : forms + "+"
+        }
+        note("\(offered.count): " + what.joined(separator: " "))
+        let wanted = kinds.filter { !$0.1.isEmpty }
         let sources = wanted.enumerated().map { id, pair in
-            Source(id: id, provider: pair.0, type: pair.1, name: Self.name(pair.0, pair.1, wanted.count > 1 ? id + 1 : nil))
+            Source(id: id, provider: pair.0, types: pair.1, name: Self.name(pair.0, pair.1[0], wanted.count > 1 ? id + 1 : nil))
         }
         guard let (inbox, batch) = share.expect(sources.map(\.name)) else { return }
         waiting = Array(sources.prefix(share.items.count))
@@ -76,19 +81,26 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// What to ask for: the recording or film itself before the picture on it, a Live Photo's still, a file before its address. Nil: a link
+    /// What to ask for: the recording or film itself before the picture on it, a Live Photo's still, a file before its address. None: a link
     /// or bare words.
-    private static func kind(_ provider: NSItemProvider) -> UTType? {
+    private static func kinds(_ provider: NSItemProvider) -> [UTType] {
         let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
         let files = types.filter {
             $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .directory)
                 && (!$0.conforms(to: .plainText) || provider.suggestedName != nil)
         }
-        if types.contains(.livePhoto), let still = files.first(where: { $0 != .livePhoto && $0.conforms(to: .image) }) { return still }
+        let address = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? [UTType.fileURL] : []
+        let still = types.contains(.livePhoto) ? files.first { $0 != .livePhoto && $0.conforms(to: .image) } : nil
         // A recording in layers comes in a format of Apple's own too, which little else can open.
-        return files.first { $0.preferredFilenameExtension == "m4a" } ?? files.first { $0.conforms(to: .audiovisualContent) }
-            ?? files.first { $0.preferredFilenameExtension != nil } ?? files.first
-            ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? .fileURL : nil)
+        guard let best = still ?? files.first(where: { $0.preferredFilenameExtension == "m4a" })
+            ?? files.first(where: { $0.conforms(to: .audiovisualContent) }) ?? files.first(where: { $0.preferredFilenameExtension != nil })
+            ?? files.first else { return address }
+        // Should it not come: the same in another form, never the picture on a recording instead of the recording.
+        let forms = files.filter { form in
+            form != best && form != .livePhoto
+                && [UTType.image, .audiovisualContent].allSatisfy { form.conforms(to: $0) == best.conforms(to: $0) }
+        }
+        return [best] + forms + address
     }
 
     /// What it is called until it is here: 语音备忘录 does not say before. [number]: which of several it is.
@@ -104,35 +116,39 @@ final class ShareViewController: UIViewController {
 
     private func load(_ source: Source, _ inbox: MediaInbox, _ batch: String) async {
         var reason: any Error = MediaInbox.Failure.unreadable, called: String?
-        // Of a bare address a copy, or what is in it, is only the address once more (12-30).
-        let bare = source.type == .fileURL
-        let open: [ShareLanding.Way] = bare ? [.item] : ShareLanding.Way.allCases
-        ways: for way in open {
-            guard wants(source) else { return }
-            let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, suggested: source.provider.suggestedName ?? called,
-                                       name: source.name, ending: bare ? nil : source.type.preferredFilenameExtension, bare: bare)
-            do {
-                let file = try await fetch(source, way, landing)
-                loads[source.id] = nil
-                // The page gets far less memory than the app. Should it ever end for that, these are the last lines it leaves.
-                note("\(source.id) \(way) .\(file.pathExtension) \(os_proc_available_memory() / 1_048_576) MB")
-                keepNotes()
-                return share.arrived(source.id, file)
-            } catch {
-                loads[source.id] = nil
-                let turned = error as? ShareLanding.TurnedAway
-                reason = turned?.reason ?? error
-                called = turned?.name ?? called
-                let bridged = reason as NSError, cause = bridged.userInfo[NSUnderlyingErrorKey] as? NSError
-                note("\(source.id) \(way) \(bridged.domain) \(bridged.code)" + (cause.map { " \($0.domain) \($0.code)" } ?? ""))
-                #if DEBUG
-                if let turned { note(turned.place) }
-                keepNotes()
-                #endif
-                // It has been read, and asking in another way brings the same file.
-                switch reason {
-                case MediaInbox.Failure.tooLarge, MediaInbox.Failure.empty: break ways
-                default: continue
+        forms: for (at, type) in source.types.enumerated() {
+            // An app that did not answer at all has nothing to say about another form either.
+            if at > 0, (reason as? CocoaError)?.code == .userCancelled { break }
+            // Of a bare address a copy, or what is in it, is only the address once more (12-30).
+            let ways: [ShareLanding.Way] = type == .fileURL ? [.item] : at == 0 ? ShareLanding.Way.allCases : [.copy, .item]
+            for way in ways {
+                guard wants(source) else { return }
+                let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, type: type,
+                                           suggested: source.provider.suggestedName ?? called, name: source.name)
+                do {
+                    let file = try await fetch(source, type, way, landing)
+                    loads[source.id] = nil
+                    let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                    // The page gets far less memory than the app. Should it ever end for that, these are the last lines it leaves.
+                    note("\(source.id) \(at)\(way) .\(file.pathExtension) \(size) B, \(os_proc_available_memory() / 1_048_576) MB")
+                    keepNotes()
+                    return share.arrived(source.id, file)
+                } catch {
+                    loads[source.id] = nil
+                    let turned = error as? ShareLanding.TurnedAway
+                    reason = turned?.reason ?? error
+                    called = turned?.name ?? called
+                    let bridged = reason as NSError, cause = bridged.userInfo[NSUnderlyingErrorKey] as? NSError
+                    note("\(source.id) \(at)\(way) \(bridged.domain) \(bridged.code)" + (cause.map { " \($0.domain) \($0.code)" } ?? ""))
+                    #if DEBUG
+                    if let turned { note(turned.place) }
+                    keepNotes()
+                    #endif
+                    // It has been read, and asking in another way brings the same file.
+                    switch reason {
+                    case MediaInbox.Failure.tooLarge, MediaInbox.Failure.empty: break forms
+                    default: continue
+                    }
                 }
             }
         }
@@ -145,8 +161,8 @@ final class ShareViewController: UIViewController {
     private func wants(_ source: Source) -> Bool { !closed && share.items.contains { $0.id == source.id } }
 
     /// The other app may take its file away as soon as a callback returns, so it is copied inside of it.
-    private func fetch(_ source: Source, _ way: ShareLanding.Way, _ landing: ShareLanding) async throws -> URL {
-        let type = source.type.identifier, answer = ShareAnswer()
+    private func fetch(_ source: Source, _ kind: UTType, _ way: ShareLanding.Way, _ landing: ShareLanding) async throws -> URL {
+        let type = kind.identifier, answer = ShareAnswer()
         let watch = Task { await self.watch(source, answer) }
         defer { watch.cancel() }
         return try await withCheckedThrowingContinuation { done in
@@ -302,15 +318,24 @@ nonisolated private struct ShareLanding: Sendable {
     let inbox: MediaInbox
     let batch: String
     let id: Int
+    /// What the other app calls it.
+    let type: UTType
     let suggested: String?
     /// For something that comes without a file of its own.
     let name: String
-    let ending: String?
+
     /// The other app gives nothing but the address of its file.
-    let bare: Bool
+    private var bare: Bool { type == .fileURL }
+    private var ending: String? { bare ? nil : type.preferredFilenameExtension }
+
+    /// An address under the name of something else: a recording, say, that is only a line about where it lies. Words and lists may mean it.
+    private func hollow(_ file: URL) -> Bool {
+        !bare && !type.conforms(to: .text) && !type.conforms(to: .propertyList) && MediaInbox.isAddress(file)
+    }
 
     func take(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
         guard let file else { return .failure(error ?? MediaInbox.Failure.unreadable) }
+        guard !hollow(file) else { return .failure(MediaInbox.Failure.unreadable) }
         do {
             return .success(try inbox.copy(file, name: suggested, type: ending, to: batch, at: id))
         } catch {
@@ -345,6 +370,7 @@ nonisolated private struct ShareLanding: Sendable {
         defer { try? FileManager.default.removeItem(at: near) }
         do {
             try data.write(to: near)
+            guard !hollow(near) else { throw MediaInbox.Failure.unreadable }
             return .success(try inbox.copy(near, name: suggested ?? name, type: kind, to: batch, at: id))
         } catch {
             return .failure(error)

@@ -18,6 +18,7 @@ final class GiltPhotoTests: XCTestCase {
         app.launchArguments = ["-TeleplyDemo", "-TeleplyStillDust", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         // As in the other walks (Walk.swift): nothing of the system's log, and what holds the app up goes into a file.
         app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+        app.launchEnvironment["OS_ACTIVITY_MODE"] = "disable"
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             app.launchArguments += ["-TeleplyStalls", folder + "/stalls.txt"]
         }
@@ -49,41 +50,6 @@ final class GiltPhotoTests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(plus(app).waitForExistence(timeout: 20))
         return app
-    }
-
-    /// An experiment: does the picker come every time, from the phone's first minutes on?
-    @MainActor func testAgainAndAgain() {
-        let app = emptyEditor()
-        continueAfterFailure = true
-        // For comparison: a sheet of the app's own, out of the same menu.
-        plus(app).tap()
-        let computer = app.buttons["从电脑选择文件"].firstMatch
-        XCTAssertTrue(computer.waitForExistence(timeout: 20))
-        computer.tap()
-        let title = app.navigationBars["从电脑选择文件"].firstMatch
-        print("CONTROL: the app's own sheet \(title.waitForExistence(timeout: 30) ? "came" : "did not come")")
-        snapshot("again-own")
-        if title.exists { title.buttons.firstMatch.tap() }
-        Thread.sleep(forTimeInterval: 2)
-        for round in 1...8 {
-            guard plus(app).waitForExistence(timeout: 20) else { XCTFail("No plus in round \(round)"); break }
-            plus(app).tap()
-            guard photoMenu(app).waitForExistence(timeout: 20) else { XCTFail("No menu in round \(round)"); continue }
-            photoMenu(app).tap()
-            let asked = Date()
-            guard wayOut(app, within: 30) != nil else {
-                print("ROUND \(round): nothing came")
-                snapshot("again-\(round)")
-                XCTFail("Nothing came in round \(round)")
-                continue
-            }
-            print("ROUND \(round): it came after \(Date().timeIntervalSince(asked))")
-            Thread.sleep(forTimeInterval: 5)
-            guard let exit = wayOut(app, within: 5) else { XCTFail("No way out in round \(round)"); break }
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: exit.midX, dy: exit.midY)).tap()
-            let end = Date(timeIntervalSinceNow: 20)
-            while wayOut(app, within: 0) != nil, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
-        }
     }
 
     @MainActor func testEmptyEditorSurvivesPickingThenCancelAndReopen() {
