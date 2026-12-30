@@ -272,6 +272,7 @@ struct ConversationView: View {
     // Keep the presenter independent of timeline updates and keyboard/toolbar replacement.
     private var presentedPage: some View {
         let _ = drawn("page", model.conversation.key)
+        let _ = first("page")
         return transcript
         .modifier(PageLook(model: model, typing: $typing, details: $details))
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { confirmation.touched($0.location) })

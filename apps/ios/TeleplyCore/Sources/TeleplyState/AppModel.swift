@@ -1225,6 +1225,7 @@ public final class AppModel {
         if foreground, !newPage, let key { noticesPast([key.app + ":" + key.chat]) }
         placeUnsent()
         adoptShared()
+        if UserDefaults.standard.bool(forKey: "TeleplyEcho") { workspace.echo() }
     }
 
     /// The window grew into two columns (the list beside the conversation) or came back to one page. The layout is

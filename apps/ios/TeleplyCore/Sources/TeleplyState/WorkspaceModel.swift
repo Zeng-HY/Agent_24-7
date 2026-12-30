@@ -215,6 +215,8 @@ public final class WorkspaceModel {
         await writing?.value
     }
 
+    func echo() { withMutation(keyPath: \.key) {} }
+
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, synthetic: Bool) {
         if next == key && clientGeneration == self.clientGeneration { return }
         cancelFileLookup()

@@ -1,11 +1,20 @@
 import SwiftUI
 import TeleplyModel
 
+/// An experiment: the way that led to the first drawing of each part since the app began.
+@MainActor private var seen: Set<String> = []
+@MainActor @discardableResult func first(_ who: String) -> Int {
+    #if DEBUG
+    if seen.insert(who).inserted { Stalls.deep("FIRST \(who)") }
+    #endif
+    return 0
+}
+
 /// An experiment: which part of a page is drawn with which conversation, and when it is told of another one.
 @MainActor @discardableResult func drawn(_ who: String, _ key: ChatKey?) -> Int {
     #if DEBUG
     Stalls.note("PAGE \(Date().timeIntervalSince1970) \(who) drawn with \(key.map { $0.app + ":" + $0.chat } ?? "none")")
-    if who == "photos", key?.chat == "@new" { Stalls.deep("the photos of another conversation") }
+    if who == "photos", key?.chat == "@new" { Stalls.deep("STALE photos") }
     #endif
     return 0
 }

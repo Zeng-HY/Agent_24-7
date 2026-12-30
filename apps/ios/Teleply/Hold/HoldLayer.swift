@@ -12,6 +12,7 @@ struct HoldLayer: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let _ = model.screen == .reading ? first("the root") : 0
         surface
             .background { FingerWatch(stage: stage).allowsHitTesting(false).accessibilityHidden(true) }
             .onAppear {
@@ -38,7 +39,7 @@ struct HoldLayer: View {
                 stage.dismiss()
             }
             // Only what was begun on another page, however late this comes.
-            .onChange(of: HoldPage(model)) { old, new in told("hold \(old) \(new)", nil, nil); if stage.held?.page != HoldPage(model) { stage.dismiss() } }
+            .onChange(of: HoldPage(model)) { old, new in first("the hold is told"); told("hold \(old) \(new)", nil, nil); if stage.held?.page != HoldPage(model) { stage.dismiss() } }
             .task(id: model.device?.id) { await stage.ears.check(model) }
             .onChange(of: model.device?.id) { stage.reset() }
             .onChange(of: model.scope) {
