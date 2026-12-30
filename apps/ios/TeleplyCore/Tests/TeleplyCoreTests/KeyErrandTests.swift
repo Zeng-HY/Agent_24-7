@@ -135,6 +135,8 @@ struct KeyErrandTests {
         model.wakeBehind()
         let errand = KeyErrand(model)
         errand.prepare()
+        // The first asking has to be over before the words come, however busy the machine is.
+        for _ in 0..<500 where transport.times("/account/config") < 1 { try await Task.sleep(for: .milliseconds(10)) }
         try await Task.sleep(for: .milliseconds(300))
         let outcome = await errand.send("not lost")
         #expect(outcome == .kept(Labels.pick("没连上，先记在手机上", english: "No connection. Kept on this phone.")))

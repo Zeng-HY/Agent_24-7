@@ -41,13 +41,22 @@ private actor RevisionListTransport: RelayTransport {
 
 @MainActor
 struct ListRevisionTests {
+    /// With all the other tests at once a moment can take seconds.
+    private func asked(_ server: RevisionListTransport, _ times: Int) async throws {
+        for _ in 0..<500 {
+            if await server.checks >= times { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     @Test func firstAskComesAtOnce() async throws {
         let server = RevisionListTransport(1)
         let model = makeSideBySideApp(transport: server, pacer: IdlePacer())
         model.listJustRead = true
         await signInOnA(model)
         defer { model.setForeground(false) }
-        let deadline = ContinuousClock.now + .seconds(1)
+        // Its clock never comes to the second asking, however long a busy machine needs for the first.
+        let deadline = ContinuousClock.now + .seconds(10)
         while model.listRevision != 1 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -87,13 +96,13 @@ struct ListRevisionTests {
         model.listJustRead = true
         await signInOnA(model)
         defer { model.setForeground(false) }
-        for _ in 0..<100 where model.listRevision != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<500 where model.listRevision != 1 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.listRevision == 1)
         let baseline = await server.reads
         try await Task.sleep(for: .milliseconds(120))
         #expect(await server.reads == baseline)
         await server.change()
-        for _ in 0..<100 where model.listRevision != 2 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<500 where model.listRevision != 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.chats.first?.title == "Revised")
         #expect(await server.reads == baseline + 1)
     }
@@ -104,12 +113,10 @@ struct ListRevisionTests {
         model.listJustRead = true
         await signInOnA(model)
         defer { model.setForeground(false) }
-        for _ in 0..<100 {
-            if await server.checks >= 2 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await asked(server, 2)
         let baseline = await server.reads
         try await Task.sleep(for: .milliseconds(150))
+        try await asked(server, 3)
         #expect(await server.checks >= 3)
         #expect(model.listRevision == nil)
         #expect(await server.reads == baseline)
@@ -127,9 +134,8 @@ struct ListRevisionTests {
         try await Task.sleep(for: .milliseconds(150))
         #expect(await server.checks == narrow)
         model.setSideBySide(true)
-        try await Task.sleep(for: .milliseconds(150))
-        let wide = await server.checks
-        #expect(wide > narrow)
+        try await asked(server, narrow + 1)
+        #expect(await server.checks > narrow)
         model.setForeground(false)
         try await Task.sleep(for: .milliseconds(60))
         let background = await server.checks

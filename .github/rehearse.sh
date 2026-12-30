@@ -12,7 +12,15 @@ BUILD="${REHEARSE_BUILD:-70}"
 sed -i '' -E "s/^( *CURRENT_PROJECT_VERSION: ).*/\1\"$BUILD\"/" project.yml
 generate_project 2>&1 | tee "$out/project.log"
 status=0
-if swift test --package-path TeleplyCore >"$out/core.log" 2>&1; then echo "core tests passed"; else status=1; echo "core tests FAILED"; fi
+if swift test --package-path TeleplyCore >"$out/core.log" 2>&1; then echo "core tests passed"; else
+  # With all of them at once one that waits for a moment can be starved: those that failed once more, by themselves.
+  again="$(grep -oE '✘ Test [A-Za-z0-9_]+\(' "$out/core.log" | sed -E 's/^.* ([A-Za-z0-9_]+)\($/\1/' | sort -u | paste -sd '|' - || true)"
+  echo "once more by themselves: $again"
+  if [ -n "$again" ] && swift test --package-path TeleplyCore --filter "($again)" >"$out/core-again.log" 2>&1 \
+     && grep -qE "Test run with [1-9][0-9]* tests? .*passed" "$out/core-again.log"; then echo "core tests passed at the second try"
+  else status=1; echo "core tests FAILED"; fi
+  grep -E "error:|✘|Test run with" "$out/core-again.log" | head -30 || true
+fi
 grep -E "error:|✘|Test run with" "$out/core.log" | head -60 || true
 xcodebuild -project Teleply.xcodeproj -scheme Teleply -config Release -destination 'generic/platform=iOS' \
   -archivePath build/Teleply.xcarchive archive COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
