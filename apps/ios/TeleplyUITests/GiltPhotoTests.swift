@@ -16,34 +16,74 @@ final class GiltPhotoTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-TeleplyDemo", "-TeleplyStillDust", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        // As in the other walks (Walk.swift): nothing of the system's log, and what holds the app up goes into a file.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+        if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
+            app.launchArguments += ["-TeleplyStalls", folder + "/stalls.txt"]
+        }
         app.launch()
         func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
         func tap(_ element: XCUIElement) {
-            XCTAssertTrue(element.waitForExistence(timeout: 12))
+            XCTAssertTrue(element.waitForExistence(timeout: 20) || element.exists)
             element.tap()
         }
         tap(button("进入示例"))
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "家里的电脑")).firstMatch
-        if computer.waitForExistence(timeout: 3) { computer.tap() }
+        if computer.waitForExistence(timeout: 5) { computer.tap() }
         let all = app.descendants(matching: .any)
         if new {
             tap(all["main.box"].firstMatch)
-            XCTAssertTrue(all["new.source.codex"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(all["new.source.codex"].firstMatch.waitForExistence(timeout: 20))
             Thread.sleep(forTimeInterval: 1)
-            XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
+            XCTAssertTrue(plus(app).waitForExistence(timeout: 20))
             return app
         }
         tap(all["home.directory"].firstMatch)
         Thread.sleep(forTimeInterval: 0.6)
         tap(all["directory.recent.claude:paper"].firstMatch)
         let input = button("page.bar.text")
-        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        XCTAssertTrue(input.waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 0.6)
         input.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息"))
-            .firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
+            .firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(plus(app).waitForExistence(timeout: 20))
         return app
+    }
+
+    /// An experiment: does the picker come every time, from the phone's first minutes on?
+    @MainActor func testAgainAndAgain() {
+        let app = emptyEditor()
+        continueAfterFailure = true
+        // For comparison: a sheet of the app's own, out of the same menu.
+        plus(app).tap()
+        let computer = app.buttons["从电脑选择文件"].firstMatch
+        XCTAssertTrue(computer.waitForExistence(timeout: 20))
+        computer.tap()
+        let title = app.navigationBars["从电脑选择文件"].firstMatch
+        print("CONTROL: the app's own sheet \(title.waitForExistence(timeout: 30) ? "came" : "did not come")")
+        snapshot("again-own")
+        if title.exists { title.buttons.firstMatch.tap() }
+        Thread.sleep(forTimeInterval: 2)
+        for round in 1...8 {
+            guard plus(app).waitForExistence(timeout: 20) else { XCTFail("No plus in round \(round)"); break }
+            plus(app).tap()
+            guard photoMenu(app).waitForExistence(timeout: 20) else { XCTFail("No menu in round \(round)"); continue }
+            photoMenu(app).tap()
+            let asked = Date()
+            guard wayOut(app, within: 30) != nil else {
+                print("ROUND \(round): nothing came")
+                snapshot("again-\(round)")
+                XCTFail("Nothing came in round \(round)")
+                continue
+            }
+            print("ROUND \(round): it came after \(Date().timeIntervalSince(asked))")
+            Thread.sleep(forTimeInterval: 5)
+            guard let exit = wayOut(app, within: 5) else { XCTFail("No way out in round \(round)"); break }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: exit.midX, dy: exit.midY)).tap()
+            let end = Date(timeIntervalSinceNow: 20)
+            while wayOut(app, within: 0) != nil, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        }
     }
 
     @MainActor func testEmptyEditorSurvivesPickingThenCancelAndReopen() {
@@ -133,18 +173,18 @@ final class GiltPhotoTests: XCTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 60))
         // PhotosUI's remote grid exposes Photos as accessibility images, not necessarily cells.
         // Inspect a single immutable snapshot per pass: grid indices change as thumbnails load.
+        // While it loads, the keyboard of the text box still lies over it: two of the keys were taken for photos (12-30).
         let screen = app.frame
         var points: [CGPoint] = []
-        let deadline = Date().addingTimeInterval(45)
+        let deadline = Date().addingTimeInterval(90)
         while points.count < 2 && Date() < deadline {
             Thread.sleep(forTimeInterval: 1)
-            guard let root = try? app.snapshot() else { continue }
+            guard !app.keyboards.firstMatch.exists, let root = try? app.snapshot() else { continue }
             var pending = [root]
             points.removeAll()
             while let element = pending.popLast() {
                 pending.append(contentsOf: element.children.reversed())
-                guard element.elementType == .image || element.elementType == .cell ||
-                        element.elementType == .button || element.elementType == .other else { continue }
+                guard element.elementType == .image || element.elementType == .cell else { continue }
                 let rect = element.frame
                 guard rect.width >= screen.width * 0.18, rect.width <= screen.width * 0.53,
                       abs(rect.width - rect.height) < 12, rect.midY > 150,

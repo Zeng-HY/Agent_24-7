@@ -56,6 +56,17 @@ left_out() {
   while [ "$n" -lt 90 ] && kill -0 "$one" 2>/dev/null; do sleep 1; n=$((n + 1)); done
   kill -KILL "$one" 2>/dev/null || true
 }
+# What the system says about its photo picker (12-30: on a phone that had just been started none came). A minute and a half at most.
+photos_log() {
+  case "$WHAT" in photos*) ;; *) return 0 ;; esac
+  local one n=0
+  xcrun simctl spawn "$1" log show --last 60m --style compact \
+    --predicate '(process == "Teleply" AND (eventMessage CONTAINS[c] "picker" OR eventMessage CONTAINS[c] "attempt to present" OR eventMessage CONTAINS[c] "presentation" OR category CONTAINS[c] "picker" OR eventMessage CONTAINS[c] "viewservice")) OR ((process CONTAINS[c] "photospicker" OR process CONTAINS[c] "photosui") AND (messageType == error OR messageType == fault))' \
+    > "$RESULTS/photos-log.txt" 2>&1 &
+  one=$!
+  while [ "$n" -lt 90 ] && kill -0 "$one" 2>/dev/null; do sleep 1; n=$((n + 1)); done
+  kill -KILL "$one" 2>/dev/null || true
+}
 # One that must not hold up everything else: it gets a minute and a half.
 soon() {
   "$@" >/dev/null 2>&1 &
@@ -82,7 +93,7 @@ quiet() {
   done
   echo "Quiet after $((n * 5)) s: $sum %"
 }
-export -f film_start film_stop soon share_log left_out quiet
+export -f film_start film_stop soon share_log left_out photos_log quiet
 export RESULTS="$results"
 python3 - apps/ios/scripts/ci-check.sh "${TWICE:-0}" "${OPTIMISED:-0}" <<'PY'
 import pathlib, sys
@@ -123,7 +134,7 @@ change(''' || true  # already booted is fine
 ''')
 change('    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n',
        '    quiet\n    film_start "$udid"\n    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \\\n')
-change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    share_log "$udid"\n    left_out "$udid"\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
+change('    xcrun simctl shutdown "$udid" || true\n  done\ndone\n', '    film_stop\n    share_log "$udid"\n    left_out "$udid"\n    photos_log "$udid"\n    xcrun simctl shutdown "$udid" || true\n  done\ndone\n')
 p.write_text(t)
 PY
 # Whenever the walk stands still: what the machine does. Where the app itself stands is in stalls.txt (Platform/Stalls.swift).
@@ -172,7 +183,7 @@ calm &
 calmer=$!
 walk || status=$?
 film_stop
-[ "$status" -eq 0 ] || { share_log booted; left_out booted; }
+[ "$status" -eq 0 ] || { share_log booted; left_out booted; photos_log booted; }
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
 if [ "$status" -ne 0 ] && grep -q "Failed to initialize for UI testing" apps/ios/build/shots/walk.log 2>/dev/null; then
   echo "The tester did not come up. Once more."

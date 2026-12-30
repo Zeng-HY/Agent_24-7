@@ -193,12 +193,14 @@ struct ConversationView: View {
             nearBottom = bottom
             probe(bottom ? "near" : "far")
         }
-        // Probe only: the scroll view's own numbers, to see how it measures its bottom (11-17).
-        .onScrollGeometryChange(for: ProbeGeometry.self) { geometry in
-            ProbeGeometry(offset: Int(geometry.contentOffset.y), size: Int(geometry.contentSize.height),
-                          box: Int(geometry.containerSize.height), top: Int(geometry.contentInsets.top),
-                          bottom: Int(geometry.contentInsets.bottom), seenTop: Int(geometry.visibleRect.minY),
-                          seenBottom: Int(geometry.visibleRect.maxY))
+        // Probe only: the scroll view's own numbers, to see how it measures its bottom (11-17). Otherwise they stay the same, and nothing
+        // is asked for in every frame.
+        .onScrollGeometryChange(for: ProbeGeometry.self) { [probing] geometry in
+            guard probing else { return ProbeGeometry() }
+            return ProbeGeometry(offset: Int(geometry.contentOffset.y), size: Int(geometry.contentSize.height),
+                                 box: Int(geometry.containerSize.height), top: Int(geometry.contentInsets.top),
+                                 bottom: Int(geometry.contentInsets.bottom), seenTop: Int(geometry.visibleRect.minY),
+                                 seenBottom: Int(geometry.visibleRect.maxY))
         } action: { _, value in
             if probing { geo = value }
         }
