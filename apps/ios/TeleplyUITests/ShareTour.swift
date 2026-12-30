@@ -47,7 +47,8 @@ final class ShareTour: WalkCase {
             return false
         }
         ours.tap()
-        guard w.element("share.close").waitForExistence(timeout: 40) else {
+        // On a tired machine the system needed two minutes to start the page (12-30).
+        guard w.element("share.close").waitForExistence(timeout: 180) else {
             XCTFail("The page did not come up")
             print(w.app.debugDescription.prefix(30_000))
             return false
