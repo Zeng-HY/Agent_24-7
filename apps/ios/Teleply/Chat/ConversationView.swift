@@ -710,7 +710,11 @@ private struct PageLook: ViewModifier {
                 .modifier(DetailDrawer(model: model, open: $details))
                 .environment(\.phoneScheme, scheme)
                 .toolbar(.hidden, for: .navigationBar)
-                .onChange(of: model.conversation.key) { old, next in if !model.grew(from: old, to: next) { typing = false } }
+                .onChange(of: model.conversation.key) { old, next in
+                    Stalls.tell("page: the conversation changed from \(old?.chat ?? "-") to \(next?.chat ?? "-"), typing \(typing)")
+                    if !model.grew(from: old, to: next) { typing = false }
+                }
+                .onChange(of: typing) { Stalls.tell("page: typing \(typing)") }
                 .onChange(of: stage?.typed?.id, initial: true) { takeWords() }
                 .onChange(of: model.conversation.ready) { takeWords() }
         } else {

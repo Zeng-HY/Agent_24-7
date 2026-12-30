@@ -34,7 +34,7 @@ class WalkCase: XCTestCase {
     @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
                            family: Bool = false, levels: Bool = false, folders: Bool = false, living: Bool = false,
                            share: Int = 0, pictures: Bool = false, mixed: Bool = false, said: Bool = false,
-                           countdown: Int = 0, deaf: Bool = false) -> Walk {
+                           countdown: Int = 0, deaf: Bool = false, hiccup: Double = 0) -> Walk {
         continueAfterFailure = !failFast
         // The walk before this one may have left it lying down.
         if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
@@ -60,6 +60,7 @@ class WalkCase: XCTestCase {
         if said { arguments.append("-TeleplyShareSaid") }
         if countdown > 0 { arguments += ["-TeleplyCountdown", String(countdown)] }
         if deaf { arguments.append("-TeleplyDeafPanel") }
+        if hiccup > 0 { arguments += ["-TeleplyHiccup", String(hiccup)] }
         if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
             arguments += ["-TeleplyStalls", folder + "/stalls.txt"]
         }

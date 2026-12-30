@@ -525,6 +525,7 @@ struct ComposerCard: View {
         let chat = model.conversation
         return editorContent
         .onChange(of: chat.ready, initial: true) {
+            Stalls.tell("box: ready \(chat.ready), wants the keyboard \(focus)")
             if focus, chat.ready { focused = true }
         }
         .onChange(of: focused) {
@@ -540,7 +541,7 @@ struct ComposerCard: View {
         .onChange(of: attachments?.busy) { scheduleRest() }
         .onChange(of: model.workspace.picker == nil) { scheduleRest() }
         .onChange(of: voice.active || voice.pending || voice.pill != nil) { scheduleRest() }
-        .onDisappear { restTask?.cancel() }
+        .onDisappear { Stalls.tell("box: went"); restTask?.cancel() }
         .onChange(of: chat.focus) { focused = true }
         // A file or 本轮差异 goes over the page: the keyboard goes first, or it comes back over the card on return
         // (0.4.0 screenshots: the card stayed under the keyboard).

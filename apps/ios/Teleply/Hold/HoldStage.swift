@@ -223,6 +223,7 @@ final class HoldStage {
     func mayHold() -> Bool {
         guard active, !busy, held == nil, !spent, !dictating, let model, model.screen == .chats || model.screen == .reading else { return false }
         guard keyboard else { return true }
+        Stalls.tell("hold: puts the keyboard away")
         // With the keyboard up a long press puts it away, and that is all it does.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         spend()
@@ -232,6 +233,7 @@ final class HoldStage {
     func begin(_ target: HoldTarget, frame: CGRect, start: CGPoint) -> UUID? {
         guard active, !busy, held == nil, !spent, let model, model.screen == .chats || model.screen == .reading else { return nil }
         // Whatever ends this hold, also iOS asking for the microphone with the finger still down: its lift is no tap.
+        Stalls.tell("hold: begins \(target.id)")
         spend()
         permission?.cancel()
         note = nil

@@ -81,6 +81,94 @@ final class WindowTour: WalkCase {
         note("lost \(lost)")
     }
 
+    /// An experiment: the box of the conversation that stands there. True if it came and stayed.
+    @MainActor private func box(_ w: Walk, _ round: String, watch seconds: TimeInterval) -> Bool {
+        note("\(round) bar")
+        w.app.buttons["page.bar.text"].firstMatch.tap()
+        let box = w.labelled("输入消息")
+        let came = box.waitForExistence(timeout: 60)
+        note("\(round) box came \(came)")
+        let end = Date(timeIntervalSinceNow: seconds)
+        var stays = came
+        while stays, Date() < end {
+            Thread.sleep(forTimeInterval: 1)
+            stays = box.exists
+        }
+        note("\(round) box stays \(stays)")
+        if !stays { w.snap("box-lost-\(round)") }
+        return stays
+    }
+
+    /// An experiment: the first box after a start, with nothing done to it.
+    @MainActor func testBoxFirst() {
+        continueAfterFailure = true
+        var lost = 0
+        for round in 1...10 {
+            let w = launch(unhurried: true)
+            w.tapElement(w.row("claude:paper"), "claude:paper")
+            guard w.ready("page.bar.text", timeout: 30) != nil else { continue }
+            Thread.sleep(forTimeInterval: 0.6)
+            if !box(w, "first\(round)", watch: 8) { lost += 1 }
+        }
+        note("lost \(lost)")
+    }
+
+    /// An experiment: the same with the app held up while the keyboard comes.
+    @MainActor func testBoxHeldUp() {
+        continueAfterFailure = true
+        var lost = 0
+        for (round, seconds) in [15.0, 6, 15, 25, 10, 15, 40, 3].enumerated() {
+            let w = launch(unhurried: true, hiccup: seconds)
+            w.tapElement(w.row("claude:paper"), "claude:paper")
+            guard w.ready("page.bar.text", timeout: 30) != nil else { continue }
+            Thread.sleep(forTimeInterval: 0.6)
+            if !box(w, "held\(round)-\(Int(seconds))s", watch: 12) { lost += 1 }
+        }
+        note("lost \(lost)")
+    }
+
+    /// An experiment: from conversation to conversation out of the list, and the box of each at once.
+    @MainActor func testBoxRounds() {
+        continueAfterFailure = true
+        let w = launch(unhurried: true)
+        var lost = 0
+        for round in 1...16 {
+            w.tapElement(w.row(round % 2 == 0 ? "codex:cust" : "claude:paper"), "row")
+            guard w.ready("page.bar.text", timeout: 30) != nil else { continue }
+            Thread.sleep(forTimeInterval: [0.0, 0.3, 0.6, 1.2][round / 2 % 4])
+            if !box(w, "round\(round)", watch: 3) { lost += 1 }
+        }
+        note("lost \(lost)")
+    }
+
+    /// An experiment: a finger that stays on the button of the window for longer and longer, and on the bar.
+    @MainActor func testLongPresses() {
+        continueAfterFailure = true
+        let w = launch(unhurried: true, family: true, levels: true)
+        w.tapElement(w.row("claude:paper"), "claude:paper")
+        guard w.ready("page.window", timeout: 30) != nil else { return }
+        Thread.sleep(forTimeInterval: 1)
+        for seconds in [0.1, 0.5, 1, 2, 4, 6.5, 6.5] {
+            note("press \(seconds) window")
+            w.element("page.window").press(forDuration: seconds)
+            let there = w.element("page.details.open").waitForExistence(timeout: 12)
+            note("press \(seconds) there \(there)")
+            w.snap("press-\(Int(seconds * 10))")
+            if there {
+                w.tap("page.details.dismiss")
+                w.gone("page.details.open", "The window stayed")
+            }
+        }
+        for seconds in [0.2, 0.6, 6.0] {
+            note("press \(seconds) bar")
+            w.app.buttons["page.bar.text"].firstMatch.press(forDuration: seconds)
+            let there = w.labelled("输入消息").waitForExistence(timeout: 8)
+            note("press \(seconds) box \(there)")
+            w.snap("press-bar-\(Int(seconds * 10))")
+            if there { break }
+        }
+    }
+
     /// An experiment: conversations out of the list, and the window of each.
     @MainActor func testWindowFromTheList() {
         continueAfterFailure = true
