@@ -107,6 +107,7 @@ struct NewTroubleCard: View {
                     .fixedSize(horizontal: inRow, vertical: false)
                     .opacity(answer == .check && asking ? 0 : 1)
                     .overlay { if answer == .check && asking { ProgressView() } }
+                    .animation(nil, value: asking)
                     .foregroundStyle(first ? Color(uiColor: .systemBackground) : Color.primary)
                     .padding(.horizontal, 14)
                     .frame(maxWidth: .infinity, minHeight: 46)

@@ -23,8 +23,12 @@ final class ShareTour: WalkCase {
     @MainActor private func find(_ w: Walk, _ words: [String], _ seconds: TimeInterval) -> XCUIElement? {
         let all = w.app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", words))
         let end = Date(timeIntervalSinceNow: seconds)
+        // To ask whether something can be reached while it is not yet in its place is a failure of its own.
+        func stands(_ place: CGRect) -> Bool {
+            place.width > 1 && place.height > 1 && w.app.frame.contains(CGPoint(x: place.midX, y: place.midY))
+        }
         repeat {
-            if let one = all.allElementsBoundByIndex.last(where: { $0.exists && $0.isHittable }) { return one }
+            if let one = all.allElementsBoundByIndex.last(where: { $0.exists && stands($0.frame) && $0.isHittable }) { return one }
             Thread.sleep(forTimeInterval: 0.5)
         } while Date() < end
         return nil
@@ -127,8 +131,15 @@ final class ShareTour: WalkCase {
             w.snap("share-" + source)
             apart(w, source)
         }
+        // In the largest type the last row reaches under the gold arrow while the keyboard is up, and a tap there would send. It is pulled up.
+        if let rail = w.ready("new.permission")?.frame, rail.maxY > w.element("new.send").frame.minY,
+           w.element("new.send").frame.intersects(rail) {
+            let file = w.element("share.item.0").frame
+            w.drag(from: w.point(w.app.frame.midX, file.maxY + 14), dy: -120)
+        }
         // The dangerous permission wants a second tap on the very same place: with the keyboard up, too, nothing moves away under the finger.
         if let rail = w.ready("new.permission")?.frame {
+            XCTAssertFalse(rail.intersects(w.element("new.send").frame), "The permission cannot be pulled out from under the arrow")
             let risky = w.point(rail.maxX - 15, rail.midY)
             risky.tap()
             if let sure = w.brief("new.permission.confirm") {

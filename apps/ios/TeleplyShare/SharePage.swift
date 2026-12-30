@@ -239,6 +239,8 @@ struct SharePage: View {
                 if share.stage == .kept { Image(systemName: "checkmark") }
             }
             .foregroundStyle(color)
+            // The movement of the finger's press took the words along: they faded away under the tick (12-30).
+            .animation(nil, value: share.stage)
     }
 
     private func keep() {

@@ -15,6 +15,8 @@ final class VoiceCapsule {
     fileprivate private(set) var dark = false
     @ObservationIgnored private var window: CapsuleWindow?
     @ObservationIgnored private weak var main: UIWindow?
+    /// What a black shape has just grown to, until it takes touches there, too.
+    @ObservationIgnored private var grown: [String: CGRect] = [:]
 
     /// [main]: the app's own window, whenever it is there or has another size or look.
     func stand(over main: UIWindow) {
@@ -52,7 +54,23 @@ final class VoiceCapsule {
     }
 
     /// Nil: that one has gone. While one takes the place of another both are there for a moment.
-    fileprivate func shaped(_ id: String, _ shape: CGRect?) { window?.shapes[id] = shape }
+    /// [words]: with them the black gets as wide as the page, and its ✕ comes to lie over the way to the list. A finger that was on its way
+    /// there would throw the question away, so for a little while the page below still has the touches where the black was not before.
+    fileprivate func shaped(_ id: String, _ shape: CGRect?, words: Bool = false) {
+        guard words, let shape, window?.shapes[id]?.contains(shape) == false else {
+            grown[id] = nil
+            window?.shapes[id] = shape
+            return
+        }
+        let waits = grown[id] != nil
+        grown[id] = shape
+        guard !waits else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, let last = self.grown.removeValue(forKey: id) else { return }
+            self.window?.shapes[id] = last
+        }
+    }
 }
 
 private final class CapsuleWindow: UIWindow {
@@ -152,7 +170,7 @@ private struct AskCapsule: View {
             }
             .padding(6)
         }
-        .modifier(CapsuleBlack(id: ask.id, place: place))
+        .modifier(CapsuleBlack(id: ask.id, place: place, words: ask.phase == .counting))
         .contentShape(Rectangle())
         .onTapGesture { if ask.phase.over { QuickActionCoordinator.shared.follow(ask.id) } }
         .accessibilityElement(children: .contain)
@@ -311,6 +329,7 @@ private nonisolated struct AtMost: Layout {
 private struct CapsuleBlack: ViewModifier {
     let id: String
     let place: VoiceCapsule
+    var words = false
 
     func body(content: Content) -> some View {
         content
@@ -321,7 +340,7 @@ private struct CapsuleBlack: ViewModifier {
                     .fill(place.dark ? Look.buttonHeld : Look.black)
                     .shadow(color: .black.opacity(place.dark ? 0.5 : 0.24), radius: 14, y: 6)
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.shaped(id, $0) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.shaped(id, $0, words: words) }
             .onDisappear { place.shaped(id, nil) }
     }
 }

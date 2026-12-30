@@ -170,6 +170,7 @@ struct NewFoot: View {
             Button(action: send) {
                 Image(systemName: sending == .done ? "checkmark" : "arrow.up").opacity(sending == .busy ? 0 : 1)
                     .overlay { if sending == .busy { ProgressView() } }
+                    .animation(nil, value: sending)
             }
             .buttonStyle(NewSendStyle(gold: can || sending == .done))
             .keyboardShortcut(.return, modifiers: .command)

@@ -97,6 +97,8 @@ final class KeyTour: WalkCase {
         guard speak(w) else { return }
         w.key("voice")
         _ = w.ready("voice.words", timeout: 20)
+        // For a moment what the capsule has grown by still belongs to the page below.
+        Thread.sleep(forTimeInterval: 1.2)
         w.tap("voice.cancel")
         w.gone("voice.capsule", "✕ did not take the words away")
         w.stillMain("✕")
@@ -153,6 +155,8 @@ final class KeyTour: WalkCase {
             // Simulators from iOS 26.4 on run no button of a card, just as they refuse the keys in Shortcuts (KeyIntents).
             if #unavailable(iOS 26.4) { XCTFail("The gold button of the card did nothing") }
             w.tap("voice.send")
+            // With the words in it the capsule lies over the way to the list.
+            w.gone("voice.capsule", "The question did not go out", timeout: 30)
         }
         w.tap("home.directory")
         _ = w.wait(w.words("苏州"), "the conversation begun behind", timeout: 15)
