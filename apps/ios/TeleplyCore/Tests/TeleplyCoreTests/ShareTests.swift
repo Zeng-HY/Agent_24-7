@@ -425,9 +425,9 @@ struct ShareTests {
             await gate.wait()
             return nil
         }
-        let share = try await page(["a.jpg", "b.m4a"])
+        let share = try await page(["a.m4a", "b.m4a"])
         try await ready(share)
-        // The picture's small copy, which only a phone draws.
+        // A small copy as a picture has one. A made-up picture would do on Windows only: Apple's systems really read it.
         let key = try #require(share.workspace.key), row = try #require(share.items[0].row)
         share.workspace.updateUpload(key, row) { $0["preview"] = "small.jpg" }
         let small = WorkspaceModel.photoFolder.appendingPathComponent("small.jpg")
