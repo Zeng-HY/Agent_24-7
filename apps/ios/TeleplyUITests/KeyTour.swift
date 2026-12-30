@@ -139,11 +139,14 @@ final class KeyTour: WalkCase {
         Thread.sleep(forTimeInterval: 5)
         w.snap("voice-island")
         let island = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 33))
-        island.press(forDuration: 1.3)
-        Thread.sleep(forTimeInterval: 1)
-        w.snap("voice-island-open")
         // The card speaks the phone's language, whatever the app was told.
         let send = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["说完了，发送", "Send"])).firstMatch
+        // Once in a while a simulated phone does not answer the first hold (12-30).
+        for _ in 1...3 where !send.exists {
+            island.press(forDuration: 1.3)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        w.snap("voice-island-open")
         if w.wait(send, "the gold button of the card") { send.tap() }
         Thread.sleep(forTimeInterval: 1.2)
         w.snap("voice-island-sending")

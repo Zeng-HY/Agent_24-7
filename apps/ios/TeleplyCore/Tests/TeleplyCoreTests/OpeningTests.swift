@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 import Testing
 @testable import TeleplyDemo
@@ -32,6 +33,27 @@ private final class SlowPageTransport: RelayStreamingTransport {
 /// A conversation on its way to the screen, and a page that becomes one.
 @MainActor
 struct OpeningTests {
+    /// SwiftUI draws the new page in the middle of the change of the draft's owner. What that page reads there is still the owner before,
+    /// and only a later change makes it read again.
+    @Test func whoReadsInTheMiddleOfTheChangeIsToldOnceMore() async throws {
+        let model = makeSideBySideApp(transport: SlowPageTransport())
+        await signInOnA(model)
+        let first = try demoChat(model)
+        let read = Mutex<[String?]>([])
+        @Sendable func watch() {
+            MainActor.assumeIsolated {
+                withObservationTracking {
+                    let chat = model.workspace.key?.chat
+                    read.withLock { $0.append(chat) }
+                } onChange: { if read.withLock({ $0.count }) < 9 { watch() } }
+            }
+        }
+        watch()
+        model.open(first)
+        await model.settle()
+        #expect(model.workspace.key?.chat == first.id && read.withLock { $0.last } == first.id)
+    }
+
     private func until(_ done: () async -> Bool) async {
         for _ in 0..<500 where !(await done()) { try? await Task.sleep(for: .milliseconds(10)) }
     }

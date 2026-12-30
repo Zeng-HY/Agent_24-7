@@ -1,28 +1,4 @@
 import SwiftUI
-import TeleplyModel
-
-/// An experiment: the way that led to the first drawing of each part since the app began.
-@MainActor private var seen: Set<String> = []
-@MainActor @discardableResult func first(_ who: String) -> Int {
-    #if DEBUG
-    if seen.insert(who).inserted { Stalls.deep("FIRST \(who)") }
-    #endif
-    return 0
-}
-
-/// An experiment: which part of a page is drawn with which conversation, and when it is told of another one.
-@MainActor @discardableResult func drawn(_ who: String, _ key: ChatKey?) -> Int {
-    #if DEBUG
-    Stalls.note("PAGE \(Date().timeIntervalSince1970) \(who) drawn with \(key.map { $0.app + ":" + $0.chat } ?? "none")")
-    if who == "photos", key?.chat == "@new" { Stalls.deep("STALE photos") }
-    #endif
-    return 0
-}
-@MainActor func told(_ who: String, _ old: ChatKey?, _ new: ChatKey?, _ more: String = "") {
-    #if DEBUG
-    Stalls.note("PAGE \(Date().timeIntervalSince1970) \(who) TOLD \(old.map { $0.app + ":" + $0.chat } ?? "none") -> \(new.map { $0.app + ":" + $0.chat } ?? "none") \(more)")
-    #endif
-}
 
 extension View {
     /// `onChange(of:initial:)` for a value put together from many that change one right after the other. From one frame to the next SwiftUI
@@ -41,7 +17,7 @@ private struct Following<Value: Equatable>: ViewModifier {
     func body(content: Content) -> some View {
         // A body is always drawn anew; only what should come after it may be left out.
         let _ = place.expect(value, action)
-        content.onChange(of: value, initial: true) { _, new in place.take(new) }
+        content.onChange(of: value, initial: true) { place.take() }
     }
 }
 
@@ -59,18 +35,20 @@ private struct Following<Value: Equatable>: ViewModifier {
         Task { look() }
     }
 
-    func take(_ value: Value) {
-        let old = taken ?? value
-        taken = value
-        action?(old, value)
+    /// SwiftUI may also call late, with a value that is no longer true. What counts is the one drawn last.
+    func take() {
+        guard let newest else { return }
+        let old = taken ?? newest
+        taken = newest
+        action?(old, newest)
     }
 
     private func look() {
         looking = false
-        guard let newest, newest != taken else { return }
+        guard newest != taken else { return }
         #if DEBUG
         Stalls.note("LATE \(Date().timeIntervalSince1970) \(Value.self)")
         #endif
-        take(newest)
+        take()
     }
 }

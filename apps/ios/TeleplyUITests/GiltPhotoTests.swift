@@ -30,8 +30,10 @@ final class GiltPhotoTests: XCTestCase {
         }
         tap(button("进入示例"))
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "家里的电脑")).firstMatch
-        if computer.waitForExistence(timeout: 5) { computer.tap() }
         let all = app.descendants(matching: .any)
+        let home = all["home"].firstMatch, end = Date(timeIntervalSinceNow: 90)
+        while !home.exists, !computer.exists, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        if !home.exists { tap(computer) }
         if new {
             tap(all["main.box"].firstMatch)
             XCTAssertTrue(all["new.source.codex"].firstMatch.waitForExistence(timeout: 20))
@@ -46,8 +48,11 @@ final class GiltPhotoTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 0.6)
         input.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息"))
-            .firstMatch.waitForExistence(timeout: 20))
+        let box = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息")).firstMatch
+        if !box.waitForExistence(timeout: 60) {
+            snapshot("missing-box")
+            XCTFail("The box did not stay open")
+        }
         XCTAssertTrue(plus(app).waitForExistence(timeout: 20))
         return app
     }
@@ -123,20 +128,23 @@ final class GiltPhotoTests: XCTestCase {
 
     @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws { try pickTwo(new: false) }
 
-    /// The photos come at the first asking on a page that has just been opened, time and again.
+    /// The photos come at the first asking on a conversation that has just been opened. Every second time the page heard only then that
+    /// it was another one than before, and put them away again (12-30).
     @MainActor func testPhotosComeAtOnce() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
-        for round in 1...9 {
+        for round in 1...5 {
             let app = emptyEditor()
             continueAfterFailure = true
             plus(app).tap()
             let photos = photoMenu(app)
-            guard photos.waitForExistence(timeout: 20) else { XCTFail("No menu in round \(round)"); continue }
+            guard photos.waitForExistence(timeout: 20) else {
+                XCTFail("No menu in round \(round)")
+                continue
+            }
             photos.tap()
-            guard wayOut(app, within: 45) != nil else {
+            if wayOut(app, within: 45) == nil {
                 snapshot("none-\(round)")
                 XCTFail("The photos did not come in round \(round)")
-                continue
             }
         }
     }

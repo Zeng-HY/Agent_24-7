@@ -75,9 +75,10 @@ class WalkCase: XCTestCase {
         guard walk.wait(login, enter, timeout: 40) else { return walk }
         walk.tapElement(login, enter)
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", english ? "Home PC" : "家里的电脑")).firstMatch
-        if !walk.element("home").exists && (computer.exists || computer.waitForExistence(timeout: 20)) {
-            walk.tapElement(computer, "computer")
-        }
+        // Whichever comes first. A tired machine took 22 s over the list of computers, and the walk went on without one (12-30).
+        let end = Date(timeIntervalSinceNow: 90)
+        while !walk.element("home").exists, !computer.exists, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        if !walk.element("home").exists { walk.tapElement(computer, "computer") }
         _ = walk.ready("home", timeout: 30)
         _ = walk.ready("main.suggestion.0", timeout: 40)
         if UIDevice.current.userInterfaceIdiom == .phone, walk.listStands { XCTFail("The list stands open at the start") }

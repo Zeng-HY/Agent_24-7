@@ -1193,6 +1193,7 @@ public final class AppModel {
     /// the workspace holds the new conversation's draft ("@new"). A new conversation's page has no state yet:
     /// drafts only.
     public func live() {
+        let place = (conversation.key, workspace.key)
         let owner = device.map { ChatKey(scope: scope, device: $0.id, app: "@desk", chat: "all") }
         if owner != homeOwner {
             sayBox.clear()
@@ -1225,7 +1226,16 @@ public final class AppModel {
         if foreground, !newPage, let key { noticesPast([key.app + ":" + key.chat]) }
         placeUnsent()
         adoptShared()
-        if UserDefaults.standard.bool(forKey: "TeleplyEcho") { workspace.echo() }
+        // SwiftUI can draw a new page in the middle of one of these changes, just before the new value stands. What is drawn there keeps
+        // the old one, and nobody tells it (12-30: the plus of a conversation belonged to the draft of the main page, and its photos went
+        // away as they came). So everything is said once more: now, and after the reads that began here have said the first thing.
+        guard place != (conversation.key, workspace.key) else { return }
+        conversation.tellAgain()
+        workspace.tellAgain()
+        Task {
+            conversation.tellAgain()
+            workspace.tellAgain()
+        }
     }
 
     /// The window grew into two columns (the list beside the conversation) or came back to one page. The layout is

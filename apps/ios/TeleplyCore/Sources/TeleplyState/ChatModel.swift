@@ -211,6 +211,14 @@ public final class ChatModel {
 
     // MARK: Binding and the live side
 
+    /// See AppModel.live().
+    func tellAgain() {
+        withMutation(keyPath: \.key) {}
+        withMutation(keyPath: \.ready) {}
+        withMutation(keyPath: \.draft) {}
+        withMutation(keyPath: \.control) {}
+    }
+
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, active: Bool, synthetic: Bool,
               onFrame: @escaping (LiveFrame, ChatKey) -> Void) {
         if next == key && clientGeneration == self.clientGeneration && active == foreground && synthetic == self.synthetic { return }

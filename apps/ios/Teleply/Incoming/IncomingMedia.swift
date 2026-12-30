@@ -209,6 +209,7 @@ struct IncomingStrip: View {
             .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .padding(.horizontal, 14).padding(.top, place == .new ? 14 : 4)
             .accessibilityElement(children: .contain).accessibilityIdentifier("incoming.files")
+            .offset(y: lower)
         }
         if let text = inbox.issue {
             Button { inbox.issue = nil } label: {
@@ -216,6 +217,10 @@ struct IncomingStrip: View {
                     .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .offset(y: lower)
         }
     }
+
+    /// The rows of a new conversation begin with air of their own. Part of it belongs above the files, or they would touch the grabber.
+    private var lower: CGFloat { place == .new ? 10 : 0 }
 }

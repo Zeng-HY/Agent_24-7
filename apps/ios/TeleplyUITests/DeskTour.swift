@@ -17,42 +17,6 @@ final class DeskTour: WalkCase {
         _ = w.ready("page.made.0", timeout: 15)
     }
 
-    /// An experiment: conversations opened from the list and from the main page, as it is and with the echo.
-    @MainActor func testOpenings() {
-        continueAfterFailure = true
-        for round in 0..<16 {
-            let app = XCUIApplication(), echo = round % 4 >= 2, list = round % 2 == 0
-            app.launchArguments = ["-TeleplyDemo", "-TeleplyStillDust", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
-                                   "-TeleplyEcho", echo ? "YES" : "NO"]
-            app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
-            app.launchEnvironment["OS_ACTIVITY_MODE"] = "disable"
-            if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
-                app.launchArguments += ["-TeleplyStalls", folder + "/stalls.txt"]
-            }
-            app.launch()
-            print("ROUND \(round) \(list ? "list" : "main") echo \(echo) at \(Date().timeIntervalSince1970)")
-            let enter = app.buttons["进入示例"].firstMatch
-            guard enter.waitForExistence(timeout: 40) else { XCTFail("No start in round \(round)"); continue }
-            enter.tap()
-            let all = app.descendants(matching: .any)
-            let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "家里的电脑")).firstMatch
-            if !all["home"].firstMatch.exists, computer.waitForExistence(timeout: 20) { computer.tap() }
-            guard all["main.suggestion.2"].firstMatch.waitForExistence(timeout: 60) else { XCTFail("No main page in round \(round)"); continue }
-            Thread.sleep(forTimeInterval: 1)
-            if list {
-                all["home.directory"].firstMatch.tap()
-                Thread.sleep(forTimeInterval: 0.6)
-                let row = all["directory.recent.claude:paper"].firstMatch
-                guard row.waitForExistence(timeout: 30) else { XCTFail("No row in round \(round)"); continue }
-                row.tap()
-            } else {
-                all["main.suggestion.2"].firstMatch.tap()
-            }
-            XCTAssertTrue(all["page.title"].firstMatch.waitForExistence(timeout: 60), "No conversation in round \(round)")
-            Thread.sleep(forTimeInterval: 4)
-        }
-    }
-
     // MARK: Files
 
     @MainActor func testInboxRequiresADestination() {
@@ -64,6 +28,9 @@ final class DeskTour: WalkCase {
         w.tap("main.box")
         _ = w.ready("incoming.attach", timeout: 15)
         w.snap("inbox-panel")
+        let into = w.element("incoming.attach").frame
+        XCTAssertGreaterThanOrEqual(into.minY, w.element("new.close").frame.maxY + 8, "The files touch the grabber")
+        XCTAssertLessThanOrEqual(into.maxY, w.element("new.source.codex").frame.minY - 14, "The files touch the assistants")
         w.closePanel()
         w.tap("main.suggestion.2")
         guard let there = w.ready("incoming.attach", timeout: 15)?.frame else { return }

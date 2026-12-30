@@ -215,7 +215,12 @@ public final class WorkspaceModel {
         await writing?.value
     }
 
-    func echo() { withMutation(keyPath: \.key) {} }
+    /// See AppModel.live().
+    func tellAgain() {
+        withMutation(keyPath: \.key) {}
+        withMutation(keyPath: \.ready) {}
+        withMutation(keyPath: \.saved) {}
+    }
 
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, synthetic: Bool) {
         if next == key && clientGeneration == self.clientGeneration { return }

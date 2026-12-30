@@ -146,7 +146,6 @@ final class AttachmentSession {
         // The image shortcut must not fall back to a video-only picker at the image limit.
         let limit = source == .images ? min(left, workspace.remainingAttachments) : workspace.remainingAttachments
         place = (key, model.desk.bindingID)
-        drawn("asked for", key)
         shown = Batch(key: key, source: source, limit: limit, videosOnly: left <= 0)
     }
 
@@ -257,7 +256,6 @@ private struct PhotoSelection: UIViewControllerRepresentable {
         options.selection = .ordered
         options.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: options)
-        drawn("picker made", nil)
         picker.delegate = context.coordinator
         return picker
     }
@@ -277,7 +275,6 @@ struct AttachmentPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         let batch = session.shown
-        drawn("photos", model.workspace.key)
         return content
             .environment(session)
             .fullScreenCover(item: Binding(get: { session.shown }, set: { next in
@@ -299,8 +296,8 @@ struct AttachmentPresenter: ViewModifier {
                     }.ignoresSafeArea()
                 }
             }
-            .onChange(of: model.workspace.key) { old, new in told("photos", old, new, "shown \(session.shown != nil)"); session.leaveIfGone(model) }
-            .onChange(of: model.desk.bindingID) { old, new in told("photos' binding \(old) \(new)", nil, nil, "shown \(session.shown != nil)"); session.leaveIfGone(model) }
+            .onChange(of: model.workspace.key) { session.leaveIfGone(model) }
+            .onChange(of: model.desk.bindingID) { session.leaveIfGone(model) }
     }
 }
 

@@ -33,7 +33,6 @@ struct InputArea: View {
         let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
         content(chat, rec, lost)
             .onChange(of: chat.key) { old, next in
-                told("input", old, next)
                 folded = false
                 if !model.grew(from: old, to: next) { quiet = false }
             }
@@ -529,6 +528,9 @@ struct ComposerCard: View {
             if focus, chat.ready { focused = true }
         }
         .onChange(of: focused) {
+            #if DEBUG
+            Stalls.note("BOX \(Date().timeIntervalSince1970) \(focused ? "has" : "lost") the keyboard")
+            #endif
             scheduleRest()
             keys?(focused)
         }
@@ -603,6 +605,9 @@ struct ComposerCard: View {
                   model.workspace.picker == nil else { return }
             let saved: JSONValue = model.workspace.saved
             guard saved["uploads"].array.isEmpty, saved["references"].array.isEmpty else { return }
+            #if DEBUG
+            Stalls.note("BOX \(Date().timeIntervalSince1970) folds")
+            #endif
             rested()
         }
     }
