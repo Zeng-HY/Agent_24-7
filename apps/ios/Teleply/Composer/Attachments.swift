@@ -87,9 +87,28 @@ nonisolated private func stageDocument(_ url: URL) throws -> URL {
     return try answer.get()
 }
 
+/// An experiment: what stands over the pages, and what has just happened.
+@MainActor func pickerNote(_ what: String) {
+    #if DEBUG
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    var chains = [String]()
+    for window in scenes.flatMap(\.windows) {
+        var names = [String](), one = window.rootViewController
+        while let next = one?.presentedViewController {
+            names.append(String(String(describing: type(of: next)).prefix(48))
+                + (next.isBeingDismissed ? " leaves" : next.isBeingPresented ? " comes" : ""))
+            one = next
+        }
+        if !names.isEmpty { chains.append(names.joined(separator: " > ")) }
+    }
+    Stalls.note("PICKER \(Date().timeIntervalSince1970) \(what) [\(chains.joined(separator: " | "))]")
+    #endif
+}
+
 /// The menu can move between the collapsed bar and the editor. Only the presenter owns a picker.
 @Observable @MainActor
 final class AttachmentSession {
+    @ObservationIgnored var made: UUID?
     enum Source { case photos, images, files, camera }
     struct Batch: Identifiable {
         let id = UUID()
@@ -110,6 +129,8 @@ final class AttachmentSession {
     var busy: Bool { menu != nil || shown != nil || importing != nil }
 
     func open(_ source: Source, for key: ChatKey?, model: AppModel) {
+        pickerNote("chosen: \(source), shown \(shown != nil), importing \(importing != nil), key \(key != nil), "
+                   + "can \(key.map { model.canAttachFiles(to: $0) } ?? false), busy \(model.workspace.busy) \(model.workspace.importingAttachments)")
         let workspace = model.workspace
         guard shown == nil, importing == nil, let key, model.canAttachFiles(to: key),
               !workspace.importingAttachments else { return }
@@ -137,10 +158,24 @@ final class AttachmentSession {
         }
         // The image shortcut must not fall back to a video-only picker at the image limit.
         let limit = source == .images ? min(left, workspace.remainingAttachments) : workspace.remainingAttachments
-        shown = Batch(key: key, source: source, limit: limit, videosOnly: left <= 0)
+        let batch = Batch(key: key, source: source, limit: limit, videosOnly: left <= 0)
+        shown = batch
+        pickerNote("asked for")
+        Task {
+            for turn in 1...3 {
+                try? await Task.sleep(for: .seconds(4))
+                guard shown?.id == batch.id, made != batch.id else { return }
+                pickerNote("NOT THERE, asked for again \(turn)")
+                shown = nil
+                try? await Task.sleep(for: .milliseconds(80))
+                guard shown == nil else { return }
+                shown = batch
+            }
+        }
     }
 
     func cancel() {
+        pickerNote("cancelled by a change of the page")
         menu = nil
         shown = nil
         // A dismissed picker contributes no files. An accepted batch already belongs to the
@@ -227,6 +262,7 @@ final class AttachmentSession {
 
 /// A single callback delivers the final ordered selection, including an empty selection on cancel.
 private struct PhotoSelection: UIViewControllerRepresentable {
+    let made: () -> Void
     let limit: Int
     let filter: PHPickerFilter
     let finish: ([PHPickerResult]) -> Void
@@ -240,6 +276,8 @@ private struct PhotoSelection: UIViewControllerRepresentable {
         options.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: options)
         picker.delegate = context.coordinator
+        made()
+        pickerNote("made")
         return picker
     }
     func updateUIViewController(_ picker: PHPickerViewController, context: Context) {}
@@ -261,12 +299,13 @@ struct AttachmentPresenter: ViewModifier {
         return content
             .environment(session)
             .fullScreenCover(item: Binding(get: { session.shown }, set: { next in
+                pickerNote("the system sets the cover to \(next == nil ? "nothing" : "something"), the same \(batch?.id == session.shown?.id)")
                 if next == nil, batch?.id == session.shown?.id { session.shown = nil }
             })) { request in
                 switch request.source {
                 case .photos, .images:
                     let media: PHPickerFilter = request.videosOnly ? .videos : .any(of: [.images, .videos])
-                    PhotoSelection(limit: request.limit, filter: request.source == .images ? .images : media) { results in
+                    PhotoSelection(made: { session.made = request.id }, limit: request.limit, filter: request.source == .images ? .images : media) { results in
                         session.finish(request, results.map { .photo($0.itemProvider) }, model: model)
                     }.ignoresSafeArea()
                 case .camera:
@@ -291,7 +330,7 @@ private struct AttachmentMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         content.confirmationDialog("添加附件或引用", isPresented: Binding(
-            get: { session.menu != nil }, set: { if !$0 { session.menu = nil } }
+            get: { session.menu != nil }, set: { pickerNote("the system sets the menu to \($0)"); if !$0 { session.menu = nil } }
         ), presenting: session.menu) { target in
             options(target)
         }
@@ -358,8 +397,17 @@ struct AttachButton: View {
         let generic = model.isGeneric(app)
         if !generic || !onNew || model.catalog.caps(app).newAttachments {
             Button {
+                pickerNote("plus \(onBlack ? "of the bar" : onNew ? "of the panel" : "of the box"), busy \(session.busy), "
+                           + "can \(key.map { model.canAttachFiles(to: $0) } ?? false), busy \(workspace.busy) \(workspace.importingAttachments)")
                 guard let key, key == workspace.key, !session.busy else { return }
                 session.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: onNew)
+                Task {
+                    for wait in [1, 1, 2, 4, 8, 16] {
+                        try? await Task.sleep(for: .seconds(wait))
+                        pickerNote("later: menu \(session.menu != nil), shown \(session.shown != nil), can \(model.canAttachFiles(to: key)), "
+                                   + "busy \(workspace.busy) \(workspace.importingAttachments), page \(model.workspace.key == key)")
+                    }
+                }
             } label: {
                 Image(systemName: "plus")
                     // As large as the microphone beside it, which does not grow with the type.
@@ -372,6 +420,8 @@ struct AttachButton: View {
             .buttonStyle(.plain)
             .disabled(!enabled || session.busy || workspace.importingAttachments)
             .accessibilityLabel(Text("添加附件或引用"))
+            .onAppear { pickerNote("a plus appears, \(onBlack ? "of the bar" : onNew ? "of the panel" : "of the box")") }
+            .onDisappear { pickerNote("a plus goes, \(onBlack ? "of the bar" : onNew ? "of the panel" : "of the box")") }
             // Outside of the line above: what it disables would be disabled in the menu as well.
             .modifier(AttachmentMenu(model: model, session: session))
         }

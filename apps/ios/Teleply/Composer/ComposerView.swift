@@ -528,6 +528,7 @@ struct ComposerCard: View {
             if focus, chat.ready { focused = true }
         }
         .onChange(of: focused) {
+            pickerNote("the box has the keyboard: \(focused)")
             scheduleRest()
             keys?(focused)
         }
@@ -602,6 +603,7 @@ struct ComposerCard: View {
                   model.workspace.picker == nil else { return }
             let saved: JSONValue = model.workspace.saved
             guard saved["uploads"].array.isEmpty, saved["references"].array.isEmpty else { return }
+            pickerNote("the box folds")
             rested()
         }
     }
