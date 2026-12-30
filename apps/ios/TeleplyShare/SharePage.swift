@@ -24,7 +24,7 @@ struct SharePage: View {
     @State private var footing: CGFloat = 70
     /// How tall the box of the words is, and one line of them.
     @State private var written: CGFloat = 0
-    @ScaledMetric(relativeTo: .title3) private var line: CGFloat = 25
+    @ScaledMetric(relativeTo: .title3) private var oneLine: CGFloat = 25
     @FocusState private var typing: Bool
     @Environment(\.plainPaper) private var plain
     @Environment(\.verticalSizeClass) private var height
@@ -110,7 +110,7 @@ struct SharePage: View {
     /// The rows under long words stand close together, as in the app's panel (NewChatSheet).
     private var crowded: Bool {
         !low && permits && !workspace.newOptions.permissionRows.isEmpty
-            && NewPaper.lines(in: written, of: line) > (share.items.isEmpty ? 4.5 : 2.5)
+            && NewPaper.lines(in: written, of: oneLine) > (share.items.isEmpty ? 4.5 : 2.5)
     }
     private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
 

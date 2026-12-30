@@ -38,7 +38,7 @@ struct NewChatSheet: View {
     @State private var retainedBy = ""
     /// How tall the box of the words is, and one line of them.
     @State private var written: CGFloat = 0
-    @ScaledMetric(relativeTo: .title3) private var line: CGFloat = 25
+    @ScaledMetric(relativeTo: .title3) private var oneLine: CGFloat = 25
     @FocusState private var typing: Bool
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var still
@@ -78,7 +78,7 @@ struct NewChatSheet: View {
     /// under the button that sends (12-30). The rows under the words stand close together then. Without the keyboard, too, or they would
     /// move whenever it comes or goes.
     private var crowded: Bool {
-        !low && permits && !options.permissionRows.isEmpty && NewPaper.lines(in: written, of: line) > (attached ? 2.5 : 4.5)
+        !low && permits && !options.permissionRows.isEmpty && NewPaper.lines(in: written, of: oneLine) > (attached ? 2.5 : 4.5)
     }
     private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
     /// Wanted, and not found among the computer's folders yet.
