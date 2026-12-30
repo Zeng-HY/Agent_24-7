@@ -35,6 +35,9 @@ final class DeskTour: WalkCase {
         w.snap("inbox")
         w.tap("incoming.attach")
         XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 15))
+        XCTAssertTrue(w.labelled("输入消息").waitForExistence(timeout: 20), "The box stays closed over the files it has just taken")
+        XCTAssertTrue(w.words("会议录音").waitForExistence(timeout: 10), "The files are not in the box")
+        w.settle()
         w.snap("inbox-attached")
     }
 

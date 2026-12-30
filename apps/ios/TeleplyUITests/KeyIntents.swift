@@ -29,7 +29,10 @@ final class KeyIntents: WalkCase {
         w.snap("shortcuts-ours")
         let voice = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "语音提问", "Ask by Voice")).firstMatch
         guard w.wait(voice, "语音提问 in Shortcuts") else { return print(shortcuts.debugDescription.prefix(20_000)) }
+        // The app sleeps behind the other one until the system runs its key. A tired machine takes half a minute to do so (12-30).
+        until(.runningBackgroundSuspended, w.app, 20)
         voice.tap()
+        until(.runningBackground, w.app, 45)
         Thread.sleep(forTimeInterval: 3)
         w.snap("shortcuts-voice")
         XCTAssertNotEqual(w.app.state, .runningForeground, "语音提问 brought the app to the front")
@@ -38,10 +41,19 @@ final class KeyIntents: WalkCase {
         voice.tap()
         Thread.sleep(forTimeInterval: 1.5)
         w.snap("shortcuts-voice-sending")
-        Thread.sleep(forTimeInterval: 4)
+        until(.runningBackgroundSuspended, w.app, 30)
         w.app.activate()
+        _ = w.ready("home", timeout: 15)
+        // With the words in it the capsule lies over the way to the list.
+        w.gone("voice.capsule", "The question did not go out", timeout: 30)
         w.tap("home.directory")
         _ = w.wait(w.words("苏州"), "the conversation begun behind", timeout: 15)
         w.snap("shortcuts-list")
+    }
+
+    @MainActor private func until(_ state: XCUIApplication.State, _ app: XCUIApplication, _ seconds: TimeInterval) {
+        let from = Date()
+        while app.state != state, -from.timeIntervalSinceNow < seconds { Thread.sleep(forTimeInterval: 0.3) }
+        print("STATE \(state.rawValue) wanted, \(app.state.rawValue) after \(-from.timeIntervalSinceNow) s")
     }
 }

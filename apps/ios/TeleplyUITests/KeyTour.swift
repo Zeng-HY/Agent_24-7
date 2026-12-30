@@ -147,17 +147,21 @@ final class KeyTour: WalkCase {
         if w.wait(send, "the gold button of the card") { send.tap() }
         Thread.sleep(forTimeInterval: 1.2)
         w.snap("voice-island-sending")
-        Thread.sleep(forTimeInterval: 1.5)
+        // Simulators from iOS 26.4 on run no button of a card, just as they refuse the keys in Shortcuts (KeyIntents). Before that a tired
+        // one takes up to half a minute (12-30).
+        if #unavailable(iOS 26.4) { _ = send.waitForNonExistence(timeout: 40) } else { Thread.sleep(forTimeInterval: 1.5) }
         w.snap("voice-island-after")
         w.app.activate()
         _ = w.ready("home", timeout: 15)
         if w.element("voice.listening").exists {
-            // Simulators from iOS 26.4 on run no button of a card, just as they refuse the keys in Shortcuts (KeyIntents).
-            if #unavailable(iOS 26.4) { XCTFail("The gold button of the card did nothing") }
-            w.tap("voice.send")
-            // With the words in it the capsule lies over the way to the list.
-            w.gone("voice.capsule", "The question did not go out", timeout: 30)
+            if #unavailable(iOS 26.4) {
+                w.gone("voice.listening", "The gold button of the card did nothing", timeout: 20)
+            } else {
+                w.tap("voice.send")
+            }
         }
+        // With the words in it the capsule lies over the way to the list.
+        w.gone("voice.capsule", "The question did not go out", timeout: 30)
         w.tap("home.directory")
         _ = w.wait(w.words("苏州"), "the conversation begun behind", timeout: 15)
         w.snap("voice-island-list")
