@@ -168,6 +168,11 @@ final class ShareTour: WalkCase {
             guard open(w) else { return }
             came(w, 4)
             w.snap(said ? "share-said" : "share-addresses")
+            for item in 0..<4 {
+                let tile = w.element("share.item.\(item)")
+                let words = tile.label + tile.descendants(matching: .any).allElementsBoundByIndex.map(\.label).joined(separator: " ")
+                XCTAssertTrue(words.contains("录音 \(item + 1)"), "Recording \(item + 1) is called \(words)")
+            }
             w.tap("share.close")
             w.gone("share.words", "✕ did not close the page")
         }

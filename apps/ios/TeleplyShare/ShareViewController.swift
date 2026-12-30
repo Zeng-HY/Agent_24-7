@@ -116,6 +116,7 @@ final class ShareViewController: UIViewController {
 
     private func load(_ source: Source, _ inbox: MediaInbox, _ batch: String) async {
         var reason: any Error = MediaInbox.Failure.unreadable, called: String?
+        let own = await address(source)
         forms: for (at, type) in source.types.enumerated() {
             // An app that did not answer at all has nothing to say about another form either.
             if at > 0, (reason as? CocoaError)?.code == .userCancelled { break }
@@ -124,7 +125,7 @@ final class ShareViewController: UIViewController {
             for way in ways {
                 guard wants(source) else { return }
                 let landing = ShareLanding(inbox: inbox, batch: batch, id: source.id, type: type,
-                                           suggested: source.provider.suggestedName ?? called, name: source.name)
+                                           suggested: source.provider.suggestedName ?? called, name: own ?? source.name)
                 do {
                     let file = try await fetch(source, type, way, landing)
                     loads[source.id] = nil
@@ -155,6 +156,28 @@ final class ShareViewController: UIViewController {
         guard !closed else { return }
         share.lost(source.id, reason, called: called)
         keepNotes()
+    }
+
+    /// What a file is called where it lies, if the other app does not say it otherwise.
+    private func address(_ source: Source) async -> String? {
+        guard source.provider.suggestedName == nil, source.types.count > 1, source.types.last == .fileURL else { return nil }
+        let answer = ShareAnswer()
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(3))
+            answer.give { .failure(CocoaError(.userCancelled)) }
+        }
+        defer { limit.cancel() }
+        let file = try? await withCheckedThrowingContinuation { (done: CheckedContinuation<URL, any Error>) in
+            answer.wait(done)
+            source.provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { @Sendable item, _ in
+                let found = item as? URL ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                answer.give {
+                    guard let found else { return .failure(MediaInbox.Failure.unreadable) }
+                    return .success(found)
+                }
+            }
+        }
+        return file?.lastPathComponent
     }
 
     /// The page is there, and nobody has taken this file out.
@@ -321,7 +344,7 @@ nonisolated private struct ShareLanding: Sendable {
     /// What the other app calls it.
     let type: UTType
     let suggested: String?
-    /// For something that comes without a file of its own.
+    /// For something that comes without a file or a name of its own.
     let name: String
 
     /// The other app gives nothing but the address of its file.
@@ -336,10 +359,13 @@ nonisolated private struct ShareLanding: Sendable {
     func take(_ file: URL?, _ error: (any Error)?) -> Result<URL, any Error> {
         guard let file else { return .failure(error ?? MediaInbox.Failure.unreadable) }
         guard !hollow(file) else { return .failure(MediaInbox.Failure.unreadable) }
+        let own = file.deletingPathExtension().lastPathComponent
+        // The system calls a file without a name by its kind: "Apple MPEG-4 音频".
+        let known = suggested ?? (own == type.localizedDescription ? name : nil)
         do {
-            return .success(try inbox.copy(file, name: suggested, type: ending, to: batch, at: id))
+            return .success(try inbox.copy(file, name: known, type: ending, to: batch, at: id))
         } catch {
-            return .failure(TurnedAway(name: suggested ?? file.deletingPathExtension().lastPathComponent, place: file.path, reason: error))
+            return .failure(TurnedAway(name: known ?? own, place: file.path, reason: error))
         }
     }
 

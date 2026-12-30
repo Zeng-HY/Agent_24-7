@@ -43,6 +43,7 @@ struct NewPanelHost: ViewModifier {
                         .presentationBackground(.clear)
                 }
                 .onChange(of: shown, initial: true) { if shown { cover(true) } }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { PanelAnchor.hear($0) }
                 .onAppear {
                     // The main page stands there at once, and the conversation fades over it. It used to slide away under the panel, and
                     // SwiftUI then missed the keyboard: half of the panel stood behind the keys (12-30).
@@ -147,9 +148,9 @@ private struct GrownPanel: View {
             if shown { come() } else { vanish() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            anchor.hear(note)
+            PanelAnchor.hear(note)
             // What it has missed it may go on missing.
-            if missed > 0 { withAnimation(Self.keys) { missed = anchor.said ?? 0 } }
+            if missed > 0 { withAnimation(Self.keys) { missed = anchor.said } }
             compare()
         }
         .onDisappear {
@@ -159,7 +160,8 @@ private struct GrownPanel: View {
     }
 
     /// The panel goes up and down with the keyboard by what SwiftUI says of it. When SwiftUI misses one, half of the panel stands behind the
-    /// keys. So a moment after each change the system is asked as well, in the two ways there are, and both have to know of it.
+    /// keys. So a moment after each change it is compared with what the system said last. That alone may be out of date: somebody has to be
+    /// writing in the panel, too.
     private func compare() {
         anchor.comparing?.cancel()
         anchor.comparing = Task {
@@ -167,7 +169,7 @@ private struct GrownPanel: View {
                 do { try await Task.sleep(for: .milliseconds(wait)) } catch { return }
                 // A page over the panel has a keyboard of its own.
                 guard !anchor.covered else { continue }
-                let guide = anchor.guide, keys = min(anchor.said ?? guide, guide)
+                let keys = anchor.writes ? anchor.said : 0
                 let late = anchor.told < keys - 20 ? keys : 0
                 #if DEBUG
                 anchor.write(late)
@@ -237,7 +239,6 @@ private struct GrownPanel: View {
         guard shown else { return vanish() }
         begin(out: false)
         anchor.hidden = false
-        _ = anchor.guide
         let mine = turn
         withAnimation(.linear(duration: still ? 0.15 : 0.3)) { dim = 1 }
         withAnimation(.linear(duration: still ? 0.15 : 0.08)) { paper = 1 }
@@ -308,15 +309,15 @@ private final class PanelAnchor {
     var comparing: Task<Void, Never>?
     /// What SwiftUI says the keyboard or the home indicator takes from below.
     private(set) var told: CGFloat = 0
-    /// Where the keyboard comes to rest on the screen, as the system said last. Nil: it has said nothing since the panel came.
-    private var end: CGRect?
+    /// Where the keyboard comes to rest on the screen, as the system said last. It may have come before the panel did.
+    private static var end = CGRect.zero
     private var last: PanelPlace?
     #if DEBUG
     private var written = ""
 
     /// For the walks: whether SwiftUI and the system agree.
     func write(_ late: CGFloat) {
-        let line = "KEYS SwiftUI \(Int(told)), said \(said.map { String(Int($0)) } ?? "nothing"), guide \(Int(guide)), made up \(Int(late))"
+        let line = "KEYS SwiftUI \(Int(told)), said \(Int(said)), \(writes ? "somebody" : "nobody") writes, made up \(Int(late))"
         if line != written { Stalls.note(line) }
         written = line
     }
@@ -331,17 +332,18 @@ private final class PanelAnchor {
         return max(self.told, missed)
     }
 
-    func hear(_ note: Notification) { end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect }
-
-    /// How much of the window the keyboard takes from below by what the system has said.
-    var said: CGFloat? {
-        guard let end, let window = view?.window, let screen = window.windowScene?.screen else { return nil }
-        return end.height > 0 ? max(0, window.bounds.maxY - window.convert(end, from: screen.coordinateSpace).minY) : 0
+    static func hear(_ note: Notification) {
+        end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
     }
 
-    /// The same by the window's guide for it, which the system keeps from the first time on that somebody asks for it. Without a keyboard it
-    /// is as high as the home indicator's strip.
-    var guide: CGFloat { view?.window?.keyboardLayoutGuide.layoutFrame.height ?? 0 }
+    /// How much of the window the keyboard takes from below by what the system has said.
+    var said: CGFloat {
+        guard Self.end.height > 0, let window = view?.window, let screen = window.windowScene?.screen else { return 0 }
+        return max(0, window.bounds.maxY - window.convert(Self.end, from: screen.coordinateSpace).minY)
+    }
+
+    /// The words of the panel have the keyboard.
+    var writes: Bool { page?.view.hasKeyboard == true }
 
     /// The page over the pages that the panel lies in.
     private var page: UIViewController? {
@@ -365,6 +367,11 @@ private final class PanelAnchor {
     var hidden = false {
         didSet { page?.view.alpha = hidden ? 0 : 1 }
     }
+}
+
+private extension UIView {
+    /// Itself or something in it is what is being written in.
+    var hasKeyboard: Bool { isFirstResponder || subviews.contains { $0.hasKeyboard } }
 }
 
 private struct PanelAnchorView: UIViewRepresentable {

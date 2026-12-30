@@ -321,11 +321,28 @@ class WalkCase: XCTestCase {
         settle()
     }
 
+    /// The free strip over the panel's assistants, once the panel has come to rest. On a tired machine it may still be under the screen, and
+    /// a pull that begins there is the phone's own sign for another app (12-30).
+    func panelHead() -> XCUICoordinate? {
+        let source = element("new.source.codex")
+        guard wait(source, "new.source.codex") else { return nil }
+        var place = source.frame
+        for _ in 0..<30 {
+            Thread.sleep(forTimeInterval: 0.4)
+            guard source.exists else { return nil }
+            let now = source.frame
+            if now == place, now.maxY < app.frame.maxY - 60 { break }
+            place = now
+        }
+        // Lying down the panel begins right at the edge, where a pull brings the notifications of the phone.
+        return point(app.frame.midX, max(60, place.minY - 16))
+    }
+
     func closePanel() {
         let source = element("new.source.codex")
         for _ in 0..<3 where source.exists {
-            // Lying down the panel begins right at the edge, where a pull brings the notifications of the phone.
-            point(app.frame.midX, max(60, source.frame.minY - 16)).press(forDuration: 0.05, thenDragTo: at(0.5, 0.96))
+            guard let head = panelHead() else { break }
+            head.press(forDuration: 0.05, thenDragTo: at(0.5, 0.96))
             settle()
             if source.waitForNonExistence(timeout: 2) { break }
         }

@@ -74,7 +74,8 @@ final class DeskTour: WalkCase {
         w.tap("page.made.0")
         // The viewer's own button: the conversation's bar may stay in the tree below it for a while.
         XCTAssertTrue(w.app.buttons["文件菜单"].firstMatch.waitForExistence(timeout: 20), "File did not open")
-        _ = w.app.staticTexts["正在打开…"].firstMatch.waitForNonExistence(timeout: 20)
+        // The ring and its words are one element, and that is no text.
+        _ = w.app.descendants(matching: .any)["正在打开…"].firstMatch.waitForNonExistence(timeout: 40)
         Thread.sleep(forTimeInterval: 1)
         w.snap("page-file")
     }

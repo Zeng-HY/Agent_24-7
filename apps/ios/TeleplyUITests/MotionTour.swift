@@ -19,10 +19,7 @@ final class MotionTour: WalkCase {
         w.film("folders close") { w.touch("folder.veil") }
         w.film("models open") { w.touch("new.model") }
         w.film("models close") { w.at(0.5, 0.12).tap() }
-        w.film("panel pulled down", 10) {
-            guard let source = w.ready("new.source.codex")?.frame else { return }
-            w.point(source.midX, source.minY - 16).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.96))
-        }
+        w.film("panel pulled down", 10) { w.panelHead()?.press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.96)) }
         w.slow(false)
         w.tap("main.box")
         w.type("Draft-33", in: w.labelled("首条消息"))
@@ -43,10 +40,7 @@ final class MotionTour: WalkCase {
         w.slow(true)
         defer { w.slow(false) }
         w.film("panel over a page", 10) { w.key("newChat") }
-        w.film("panel into the box", 10) {
-            guard let source = w.ready("new.source.codex")?.frame else { return }
-            w.point(source.midX, source.minY - 16).press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.96))
-        }
+        w.film("panel into the box", 10) { w.panelHead()?.press(forDuration: 0.05, thenDragTo: w.at(0.5, 0.96)) }
         w.slow(false)
         page()
         w.openList()
