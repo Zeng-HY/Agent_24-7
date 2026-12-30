@@ -65,7 +65,7 @@ struct ChatListView: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 UndoBar(model: model)
-                NoticeToast(text: localizedNotice) { model.notice = nil }
+                NoticeToast(text: model.notice) { model.notice = nil }
             }
             .padding(.bottom, 16)
             .animation(.easeOut(duration: 0.25), value: model.undo)
@@ -103,11 +103,6 @@ struct ChatListView: View {
             if query != model.query { query = model.query }
             layoutFolds.load(model.device?.id ?? "")
         }
-    }
-
-    private var localizedNotice: String? {
-        guard let notice = model.notice, notice.hasPrefix("没改成：") else { return model.notice }
-        return L("没改成：") + L(String(notice.dropFirst("没改成：".count)))
     }
 
     // MARK: Title bar

@@ -37,7 +37,8 @@ struct HoldLayer: View {
                       type == AVAudioSession.InterruptionType.began.rawValue else { return }
                 stage.dismiss()
             }
-            .onChange(of: HoldPage(model)) { stage.dismiss() }
+            // Only what was begun on another page, however late this comes.
+            .onChange(of: HoldPage(model)) { if stage.held?.page != HoldPage(model) { stage.dismiss() } }
             .task(id: model.device?.id) { await stage.ears.check(model) }
             .onChange(of: model.device?.id) { stage.reset() }
             .onChange(of: model.scope) {

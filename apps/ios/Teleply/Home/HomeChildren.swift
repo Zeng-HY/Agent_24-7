@@ -64,10 +64,12 @@ struct HomeChildren: View {
                                 Text(verbatim: child.line).scaledFont(14.5).foregroundStyle(HomeInk.dim).lineLimit(2)
                             }
                             Spacer()
-                            if child.status == .quiet {
+                            if let mark = child.mark {
+                                StateSign(mark: mark, part: child.record?.part)
+                            } else {
                                 Text(verbatim: DeskWords.clock(child.at, now: model.desk.clock))
                                     .font(.subheadline).foregroundStyle(HomeInk.dim)
-                            } else { HomeIndicator(topic: child, compact: true) }
+                            }
                         }
                         .frame(minHeight: 66).contentShape(Rectangle())
                     }

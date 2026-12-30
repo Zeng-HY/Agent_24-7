@@ -77,7 +77,7 @@ private struct DeskAsk: View {
         let go = rec.cards.isEmpty ? (late ? "电脑上打开 ›" : "") : "去回答 ›"
         HStack(spacing: 0) {
             Button {
-                if !rec.cards.isEmpty { onAsk() } else if late { model.workspace.openOnComputer() }
+                if !rec.cards.isEmpty { onAsk() } else if late { model.openOnComputer() }
             } label: {
                 HStack(spacing: 10) {
                     DeskDot(kind: .waiting)
@@ -685,11 +685,11 @@ private struct DeskCardView: View {
                     .disabled(!idle)
             }
             if card.textWhere == "vendor_app" {
-                Button("想自己写？电脑上打开") { model.workspace.openOnComputer() }
+                Button("想自己写？电脑上打开") { model.openOnComputer() }
                     .buttonStyle(PillStyle(kind: .text))
             }
         } else {
-            Button("电脑上打开") { model.workspace.openOnComputer() }
+            Button("电脑上打开") { model.openOnComputer() }
                 .buttonStyle(PillStyle())
         }
         if quiet { DeskSkip(card: card) { say(DeskSay(option: $0)) } }

@@ -1,4 +1,5 @@
 import AudioToolbox
+import os
 import AVFoundation
 import Speech
 import SwiftUI
@@ -13,9 +14,12 @@ enum VoiceSettings {
         set { UserDefaults.standard.set(newValue, forKey: "teleply.voice.tidy") }
     }
 
-    /// The iPhone's own recogniser's language: it follows what Pro last heard (zh-CN or en-US).
+    /// The iPhone's own recogniser's language: it follows what Pro last heard (zh-CN or en-US), and the phone's own before that.
     static var phoneLanguage: String {
-        get { UserDefaults.standard.string(forKey: "teleply.voice.phoneLanguage") == "en-US" ? "en-US" : "zh-CN" }
+        get {
+            let first = Locale.preferredLanguages.first?.hasPrefix("en") == true ? "en-US" : "zh-CN"
+            return (UserDefaults.standard.string(forKey: "teleply.voice.phoneLanguage") ?? first) == "en-US" ? "en-US" : "zh-CN"
+        }
         set { UserDefaults.standard.set(newValue == "en-US" ? "en-US" : "zh-CN", forKey: "teleply.voice.phoneLanguage") }
     }
 }
@@ -23,12 +27,84 @@ enum VoiceSettings {
 /// The microphone, 16 kHz mono 16-bit for the computer's recogniser, and the raw buffers for the phone's own. Runs
 /// on the audio thread: what it hands over goes to the main actor by the callers' own hop.
 nonisolated final class VoiceCapture: @unchecked Sendable {
-    private let engine = AVAudioEngine()
+    /// Another one after headphones came or went ([renew]).
+    private var engine = AVAudioEngine()
+    private static let microphone = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+    private let lease = UUID()
+    private var installed = false
+    private var watching: [NSObjectProtocol] = []
+    private var changing: NSObjectProtocol?
+    private let lost = OSAllocatedUnfairLock(initialState: false)
 
-    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil, mode: AVAudioSession.Mode = .measurement) throws -> Int {
+    /// Something in the app listens now.
+    static var taken: Bool { microphone.withLock { $0 != nil } }
+
+    /// A call, an alarm or another app took the microphone away. Only known with [key].
+    var taken: Bool { lost.withLock { $0 } }
+
+    /// [key]: for the system key. It may begin while another app is in front, which the system allows only to a session that mixes
+    /// with others, and it goes on when headphones come or go.
+    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil, mode: AVAudioSession.Mode = .measurement, key: Bool = false) throws -> Int {
+        guard Self.microphone.withLock({ owner in
+            guard owner == nil else { return false }
+            owner = lease
+            return true
+        }) else { throw ReadFailure("没拿到麦克风") }
+        var started = false
+        defer { if !started { stop() } }
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: mode, options: [.duckOthers])
+        if key {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .allowBluetoothA2DP, .defaultToSpeaker])
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
+        } else {
+            try session.setCategory(.record, mode: mode, options: [.duckOthers])
+        }
         try session.setActive(true)
+        if key { watch(samples, buffers) }
+        let channels = try listen(samples, buffers)
+        started = true
+        return channels
+    }
+
+    private func watch(_ samples: @escaping @Sendable ([Int16]) -> Void, _ buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        let center = NotificationCenter.default, lost = lost
+        watching = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                if type == AVAudioSession.InterruptionType.began.rawValue { lost.withLock { $0 = true } }
+            },
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { _ in
+                lost.withLock { $0 = true }
+            },
+        ]
+        watchFormat(samples, buffers)
+    }
+
+    /// Headphones came or went: the engine has stopped, and the sound has another format now.
+    private func watchFormat(_ samples: @escaping @Sendable ([Int16]) -> Void, _ buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        if let changing { NotificationCenter.default.removeObserver(changing) }
+        changing = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            self?.renew(samples, buffers, tries: 6)
+        }
+    }
+
+    /// A new engine: the old one keeps the old format, and a tap that does not fit the sound ends the app. The system may need a moment
+    /// before the other microphone is there.
+    private func renew(_ samples: @escaping @Sendable ([Int16]) -> Void, _ buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?, tries: Int) {
+        guard Self.microphone.withLock({ $0 == lease }) else { return }
+        if installed { engine.inputNode.removeTap(onBus: 0) }
+        installed = false
+        engine.stop()
+        engine = AVAudioEngine()
+        watchFormat(samples, buffers)
+        do { _ = try listen(samples, buffers) } catch {
+            guard tries > 1 else { return lost.withLock { $0 = true } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.renew(samples, buffers, tries: tries - 1) }
+        }
+    }
+
+    private func listen(_ samples: @escaping @Sendable ([Int16]) -> Void, _ buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) throws -> Int {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(voiceRate), channels: 1, interleaved: true),
@@ -51,9 +127,21 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
             guard failure == nil, let channel = out.int16ChannelData, out.frameLength > 0 else { return }
             samples(Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength))))
         }
+        installed = true
         engine.prepare()
         try engine.start()
         return Int(format.channelCount)
+    }
+
+    /// [samples] the way the phone's recogniser takes them.
+    static func buffer(_ samples: [Int16]) -> AVAudioPCMBuffer? {
+        guard !samples.isEmpty,
+              let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(voiceRate), channels: 1, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = buffer.int16ChannelData else { return nil }
+        buffer.frameLength = buffer.frameCapacity
+        samples.withUnsafeBufferPointer { channel[0].update(from: $0.baseAddress!, count: samples.count) }
+        return buffer
     }
 
     /// The encoder asks for PCM packets synchronously. All its buffers stay on this worker.
@@ -148,14 +236,20 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
     }
 
     func stop() {
-        engine.inputNode.removeTap(onBus: 0)
+        guard Self.microphone.withLock({ $0 == lease }) else { return }
+        defer { Self.microphone.withLock { $0 = nil } }
+        for watch in watching { NotificationCenter.default.removeObserver(watch) }
+        watching = []
+        if let changing { NotificationCenter.default.removeObserver(changing) }
+        changing = nil
+        if installed { engine.inputNode.removeTap(onBus: 0); installed = false }
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 
 /// Serializes tap appends with replacement or detachment of the active Speech request.
-nonisolated private final class PhoneFeed: @unchecked Sendable {
+nonisolated final class PhoneFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
 
@@ -275,6 +369,8 @@ final class VoiceInput {
     /// How the computer in use does voice (handoff iOS 语音 §2.1); nil until asked.
     private(set) var route: VoiceRoute?
     var active: Bool { mode != .idle }
+    /// The box that began to listen last. There is one microphone.
+    private(set) static weak var speaking: VoiceInput?
 
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var busy = false
@@ -286,6 +382,14 @@ final class VoiceInput {
     @ObservationIgnored private weak var latest: Session?
     private(set) var pending = false
     @ObservationIgnored var done: () -> Void = {}
+    /// The phone's recogniser ran out of time over these words: they may not be all. Better ones end that.
+    @ObservationIgnored private(set) var cut = false
+
+    /// The line to the cloud is down after ✓, and the phone's own words stand already.
+    var stranded: Bool {
+        guard pending, let s = latest else { return false }
+        return s.settled && s.lostAt != nil && s.placed != nil && s.finalWords == nil
+    }
 
     init() {}
 
@@ -337,7 +441,8 @@ final class VoiceInput {
     private final class Session {
         let model: AppModel
         let target: VoiceTextTarget
-        let chat: ChatKey
+        /// Whom the words are for. The page of a first message becomes a conversation, maybe in the middle of it.
+        var chat: ChatKey
         let app: String
         let title: String
         let folder: String
@@ -398,6 +503,11 @@ final class VoiceInput {
         var stopping = false
         var dropped = false
         var capturing = false
+        /// Somebody else has the microphone and hands over what it hears ([hear]).
+        let fed: Bool
+        var buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?
+        /// Seconds that came all at once: the phone's recogniser is so far behind.
+        var behind = 0.0
         let capture = VoiceCapture()
         var sender: Task<Void, Never>?
         /// The computer transcribing the whole recording after the phone's own words (phoneThenComputer).
@@ -415,7 +525,8 @@ final class VoiceInput {
         /// What the phone's recogniser heard, every stretch of it: after a pause it starts afresh.
         var stretches = HeardStretches()
 
-        init(model: AppModel, target: VoiceTextTarget, chat: ChatKey, start: Int, end: Int, route: VoiceRoute) {
+        init(model: AppModel, target: VoiceTextTarget, chat: ChatKey, start: Int, end: Int, route: VoiceRoute, fed: Bool) {
+            self.fed = fed
             self.model = model
             self.target = target
             self.chat = chat
@@ -466,6 +577,14 @@ final class VoiceInput {
         }
     }
 
+    /// The conversation got its own number while somebody speaks to it, or while better words for it are still to come.
+    func follow(_ key: ChatKey?) {
+        if let key { latest?.chat = key }
+    }
+
+    /// What is being said is for another conversation than [key].
+    func speaksPast(_ key: ChatKey?) -> Bool { active && latest?.chat != key }
+
     func leaveDraft() {
         cancel()
         pill = nil
@@ -490,17 +609,20 @@ final class VoiceInput {
 
     // MARK: Recording
 
-    /// Starts listening for [model]'s open conversation; [start]…[end] is the cursor or selection, in characters.
+    /// Starts listening for [model]'s open conversation; [start]…[end] is the cursor or selection, in characters. [fed]: the sound comes
+    /// through [hear]. [phoneOnly]: nobody but this phone makes out the words.
     @discardableResult
-    func begin(_ model: AppModel, start: Int, end: Int, target custom: VoiceTextTarget? = nil) -> Bool {
+    func begin(_ model: AppModel, start: Int, end: Int, target custom: VoiceTextTarget? = nil, fed: Bool = false, phoneOnly: Bool = false) -> Bool {
         let target = custom ?? VoiceTextTarget(conversation: model)
-        guard !active, !busy, let chat = target.key, let known = route else { return false }
-        let route = model.recordingRoute(known: known)
+        guard !active, !busy, let chat = target.key,
+              let route = phoneOnly ? .phone : route.map({ model.recordingRoute(known: $0) }) else { return false }
         pillAction = nil
-        let s = Session(model: model, target: target, chat: chat, start: start, end: end, route: route)
+        let s = Session(model: model, target: target, chat: chat, start: start, end: end, route: route, fed: fed)
+        if !fed { Self.speaking = self }
         session = s
         latest = s
         pending = true
+        cut = false
         mode = .press
         heard = ""
         partial = ""
@@ -545,7 +667,23 @@ final class VoiceInput {
     func toTap() { if mode == .press { mode = .recording } }
     func toHold() { if mode == .press { mode = .hold } }
 
+    /// What the system key's microphone heard, the first time all that was said before anybody could listen.
+    func hear(_ samples: [Int16]) {
+        guard let s = session, s.fed, s.capturing, !s.stopping else { return }
+        s.behind = max(s.behind, Double(samples.count) / Double(voiceRate))
+        for start in stride(from: 0, to: samples.count, by: voiceRate / 4) {
+            let piece = Array(samples[start..<min(samples.count, start + voiceRate / 4)])
+            if let buffers = s.buffers, let sound = VoiceCapture.buffer(piece) { buffers(sound) }
+            feed(s, piece)
+        }
+    }
+
     private func startCapture(_ s: Session, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        if s.fed {
+            s.buffers = buffers
+            s.capturing = true
+            return
+        }
         // The iPad's microphones come in very quiet in measurement mode, which keeps the system's gain off (12-06: voice
         // −43 dB over a −54 dB background, 33 of 74 s taken for silence); the default mode keeps it on. The iPhone stays as it was.
         let pad = UIDevice.current.userInterfaceIdiom == .pad
@@ -1183,6 +1321,7 @@ final class VoiceInput {
 
     private func applyCloudWords(_ s: Session, _ text: String) {
         guard !text.isEmpty else { return }
+        cut = false
         let chat = s.target
         if let placed = s.placed {
             s.placed = chat.swapVoice(s.chat, placed, with: text)
@@ -1338,6 +1477,7 @@ final class VoiceInput {
             show(placed == nil ? "没听清" : "电脑没听清，保留 iPhone 的识别", hideAfter: .seconds(4))
             return
         }
+        cut = false
         let said = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = said.isEmpty ? text : said
         let chat = s.target
@@ -1527,7 +1667,8 @@ final class VoiceInput {
             if trackWords, s.stretches.text.filter({ $0.isLetter || $0.isNumber }).count > previous {
                 s.segmenter.noteWords(at: s.all.count)
             }
-            if mode != .finishing {
+            // Whoever hands the sound over reads the words here to the end.
+            if mode != .finishing || s.fed {
                 heard = s.stretches.settled
                 partial = String(s.stretches.text.dropFirst(heard.count))
             }
@@ -1570,10 +1711,13 @@ final class VoiceInput {
         }
         s.phoneFeed.replace(with: nil)
         request.endAudio()
-        // The recogniser says its last word shortly after the audio ends; it gets two seconds.
+        // The recogniser says its last word shortly after the audio ends; it gets two seconds, and more when it had to catch up.
+        let wait = s.fed ? 4 + min(56, s.behind / 2) : 2
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            if let self, self.session === s, self.mode == .finishing { self.settlePhone(s) }
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, self.session === s, self.mode == .finishing else { return }
+            self.cut = true
+            self.settlePhone(s)
         }
     }
 
@@ -1621,6 +1765,8 @@ final class VoiceInput {
 /// guess in grey.
 struct VoiceLive: View {
     let voice: VoiceInput
+    /// As far in as the words of the text box whose place it takes.
+    var edge: CGFloat = 10
 
     var body: some View {
         ScrollView {
@@ -1638,7 +1784,7 @@ struct VoiceLive: View {
         .defaultScrollAnchor(.bottom)
         .frame(minHeight: 28, maxHeight: 180)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, edge)
         .padding(.vertical, 8)
         .accessibilityLabel(Text(voice.heard + voice.partial))
     }
@@ -1766,7 +1912,11 @@ struct MicButton: View {
             // Back in the app, the computer's voice may have been turned on or off meanwhile.
             if scenePhase == .active && voice.route != nil { voice.refresh(model) }
         }
-        .onChange(of: target.map { $0.key } ?? model.conversation.key) { if voice.active { voice.cancel() } }
+        .onChange(of: target.map { $0.key } ?? model.conversation.key) { old, next in
+            // A page that has just been made may hear of this only when it is drawn again, for instance because somebody begins to
+            // speak on it. Those words are for the right conversation (12-30).
+            if model.grew(from: old, to: next) { voice.follow(next) } else if voice.speaksPast(next) { voice.cancel() }
+        }
         .onDisappear { if voice.active { voice.cancel() } }
         // Asked for from the main page: as if tapped, once the computer or the phone can listen.
         .onChange(of: asked?.wrappedValue == true && enabled && voice.mode == .idle, initial: true) { _, go in
@@ -1896,6 +2046,7 @@ struct MicButton: View {
 struct VoicePillLine: View {
     let voice: VoiceInput
     let pill: VoicePill
+    var edge: CGFloat = 10
 
     var body: some View {
         // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
@@ -1911,7 +2062,7 @@ struct VoicePillLine: View {
                     .buttonStyle(PillStyle(kind: .text, minHeight: 32))
             }
         }
-        .padding(.leading, 10)
+        .padding(.leading, edge)
         .padding(.trailing, 2)
         .padding(.top, 2)
         .task(id: pill.serial) {
@@ -1948,8 +2099,8 @@ struct DraftVoiceControls: View {
             return key()
         }
         VStack(alignment: .leading, spacing: 0) {
-            if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill) }
-            if voice.active { VoiceLive(voice: voice) }
+            if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill, edge: 0) }
+            if voice.active { VoiceLive(voice: voice, edge: 0) }
             HStack(spacing: 0) {
                 if voice.active { VoiceBar(voice: voice).padding(.trailing, 8) }
                 MicButton(model: model, voice: voice, cursor: {

@@ -13,9 +13,8 @@ struct BarSay: View {
         switch words.target {
         case .fresh: return L("新的一件") + " · " + app
         case .chat(let item, _), .answer(let item, _):
-            let title = model.row(of: item.key)?.name ?? ""
-            if title.isEmpty || title == item.title { return item.title.isEmpty ? app : item.title }
-            return item.title.isEmpty ? title : title + " · " + item.title
+            let said = words.target.name(under: model.row(of: item.key)?.name ?? "")
+            return said.isEmpty ? app : said
         case .hand: return LF("交给 %@", app)
         }
     }

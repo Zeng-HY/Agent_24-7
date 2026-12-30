@@ -3,6 +3,8 @@ import SwiftUI
 /// The web's --ease, cubic-bezier(.2,.8,.2,1).
 extension Animation {
     static func teleplyEase(_ duration: Double) -> Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: duration) }
+    /// What grows out of its place and goes back into it on the golden pages.
+    static func goldEase(_ duration: Double) -> Animation { .timingCurve(0.22, 0.8, 0.24, 1, duration: duration) }
 }
 
 /// The account page's entrance (web .rise, spec 5): 14 pt up out of a 6 pt blur into place over 700 ms,

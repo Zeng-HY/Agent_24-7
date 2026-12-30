@@ -47,7 +47,7 @@ struct FoundRow: View {
         HStack(alignment: .center, spacing: 6) {
             SourceMark(app: topic.item.app, size: 17)
                 .overlay(alignment: .leading) {
-                    if topic.unread { Circle().frame(width: 6, height: 6).offset(x: -13) }
+                    if topic.unread { Circle().fill(Look.fresh).frame(width: 8, height: 8).offset(x: -14) }
                 }
             Text(highlight(topic.title))
         }
@@ -67,8 +67,8 @@ struct FoundRow: View {
                 title.scaledFont(detailed && index == 0 ? 21 : 17.5, topic.unread ? .bold : .semibold)
                     .lineLimit(size.isAccessibilitySize ? nil : 1)
                 Spacer(minLength: 0)
-                if topic.status != .quiet {
-                    HomeIndicator(topic: topic, compact: true)
+                if let mark = topic.mark {
+                    StateSign(mark: mark, part: topic.record?.part)
                 } else if !size.isAccessibilitySize {
                     if topic.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(HomeInk.dim) }
                     Text(verbatim: stamp).scaledFont(14).foregroundStyle(HomeInk.dim).lineLimit(1).layoutPriority(1)

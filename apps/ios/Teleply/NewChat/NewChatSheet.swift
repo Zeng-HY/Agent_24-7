@@ -1,9 +1,10 @@
 import SwiftUI
+import UIKit
 import TeleplyModel
 import TeleplyState
 
-/// Projects a new conversation went to from this phone, newest first (web lbr_new_folder; Android new_folders_):
-/// the next one starts there, and they come first in the menu. A convenience of this phone only.
+/// Projects a new conversation went to from this phone, newest first (web lbr_new_folder; Android new_folders_): the next one
+/// starts there, and they come first in the card. A convenience of this phone only.
 enum RecentFolders {
     static func list(_ app: String) -> [String] {
         UserDefaults.standard.stringArray(forKey: "teleply.new.folders." + app) ?? []
@@ -13,16 +14,6 @@ enum RecentFolders {
         guard !path.isEmpty else { return }
         UserDefaults.standard.set(Array(([path] + list(app).filter { $0 != path }).prefix(8)), forKey: "teleply.new.folders." + app)
     }
-
-    /// The computer's folders, the recently used ones first.
-    static func ordered(_ app: String, _ folders: [JSONValue]) -> [JSONValue] {
-        let recent = list(app)
-        return folders.enumerated().sorted { a, b in
-            let x = recent.firstIndex(of: a.element["path"].string()) ?? Int.max
-            let y = recent.firstIndex(of: b.element["path"].string()) ?? Int.max
-            return x == y ? a.offset < b.offset : x < y
-        }.map(\.element)
-    }
 }
 
 /// The attachment presenter stays at the same structural position for the whole sheet.
@@ -30,45 +21,44 @@ enum RecentFolders {
 struct NewChatSheet: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
+    /// The phone's own panel round it (GrownPanel); none in the system's sheet.
+    @Environment(PanelStand.self) private var stand: PanelStand?
+    @State private var appeared = false
+    @State private var sense = PanelSense()
     @State private var choosing = false
     @State private var speaking = false
     @State private var entering: NewEntry?
     @State private var attachments = AttachmentSession()
     @State private var voice = VoiceInput()
-    @State private var searching = false
-    @State private var folderEntry = false
-    @State private var name = ""
+    @State private var pick = FolderPick()
+    @State private var memo = FolderMemo()
+    /// Somebody has begun to write here: from now on a question about the folder waits in its row.
+    @State private var touched = false
     @State private var confirming: JSONValue?
     @State private var retainedBy = ""
+    /// How tall the box of the words is, and one line of them.
+    @State private var written: CGFloat = 0
+    @ScaledMetric(relativeTo: .title3) private var oneLine: CGFloat = 25
     @FocusState private var typing: Bool
-    @FocusState private var naming: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
-    @Namespace private var sourceSelection
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    private var opaque: Bool { reduceTransparency || contrast == .increased }
-    private var paper: Color { Look.pair(0xFAFAF9, 0x22211F) }
-
-    // Let the system sheet own the backdrop, shadow and corner masking. Keep
-    // material behind the whole form, including the keyboard and detent changes.
-    @ViewBuilder private var surface: some View {
-        if opaque {
-            Color(uiColor: .systemBackground)
-        } else {
-            Rectangle().fill(.thinMaterial)
-                .overlay {
-                    LinearGradient(colors: [
-                        paper.opacity(scheme == .dark ? 0.64 : 0.52),
-                        paper.opacity(scheme == .dark ? 0.79 : 0.70)
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-        }
-    }
-
+    /// On a phone that lies down everything stands closer together, or the gold bar would lie under the buttons.
+    private var low: Bool { height == .compact }
     private var workspace: WorkspaceModel { model.workspace }
+    /// The panel has come to rest: a page or a menu can open over it.
+    private var stands: Bool { stand?.stands ?? appeared }
+    /// What it was asked for by, as soon as that can begin.
+    private var due: NewEntry? {
+        stand?.leaves == true ? nil : entering.flatMap { stands || !$0.waits(inSheet: stand == nil) ? $0 : nil }
+    }
+    private var held: Bool { attachments.busy || pick.shown }
+    /// The assistants it can go to, once it has come to rest: nothing is to be worked out while it moves.
+    private var others: [String] { ready && stands ? model.sideChatApps : [] }
+    /// Everything but the words rests while the message goes out and while a question about the permission stands open. A field that is
+    /// switched off lets go of the keyboard, and the panel would move away with it: under the finger, or in its last moment (12-30). What
+    /// is typed while the message goes out the draft does not take.
+    private var resting: Bool { workspace.busy || confirming != nil }
     private var app: String { model.pendingNew?.app ?? workspace.key?.app ?? model.app }
     private var ready: Bool {
         workspace.key?.app == app && workspace.key?.chat == "@new" && workspace.ready && workspace.pane == "new"
@@ -82,65 +72,103 @@ struct NewChatSheet: View {
     private var creating: String { saved["new_folder"].string() }
     private var text: String { saved["first_message"].string() }
     private var projectless: Bool { model.catalog.caps(app).newProjectless }
+    private var attached: Bool { !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty }
+    private var permits: Bool { ready && !(app == "claude" && options.mode == "plan") }
+    /// Over the keyboard there is no room for five lines, or for three and files, and for a permission and wide gaps: the permission lay half
+    /// under the button that sends (12-30). The rows under the words stand close together then. Without the keyboard, too, or they would
+    /// move whenever it comes or goes.
+    private var crowded: Bool {
+        !low && permits && !options.permissionRows.isEmpty && NewPaper.lines(in: written, of: oneLine) > (attached ? 2.5 : 4.5)
+    }
+    private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
+    /// With files and a fourth line that is not enough yet (NewPaper.squeeze).
+    private var tight: Bool { crowded && attached && NewPaper.lines(in: written, of: oneLine) > 3.5 }
+    /// Wanted, and not found among the computer's folders yet.
+    private var wish: FolderWish? { ready ? workspace.wish : nil }
+    private var folders: [NewFolder] {
+        memo.list(workspace.newFolderRows, app: app, chosen: wish == nil ? folder : "") { model.folderTurns(app, kept: RecentFolders.list(app)) }
+    }
     private var canCreate: Bool {
         let hasWords = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let uploads = saved["uploads"].array
-        return available && !folderEntry && confirming == nil && workspace.newPlan.reviewing == nil
+        // A folder that is not there does not hold the button: it asks.
+        return available && !pick.shown && confirming == nil && workspace.newPlan.reviewing == nil
             && (hasWords || (options.mode != "goal" && (!uploads.isEmpty || !saved["references"].array.isEmpty)))
             && !uploads.contains { $0["status"].string() != "ready" }
-            && (!folder.isEmpty || !creating.isEmpty || projectless) && options.issue == nil
+            && (wish != nil || !folder.isEmpty || !creating.isEmpty || projectless) && options.issue == nil
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        sources
-                        message
-                        notices
-                        if !folderEntry {
-                            projects
-                            NewModelControl(workspace: workspace, showing: $choosing)
-                        }
-                    }
-                    .disabled(workspace.busy || confirming != nil)
-                    .overlay { cancelSurface }
-                    if ready && !folderEntry && !(app == "claude" && options.mode == "plan") {
-                        NewPermissionControl(workspace: workspace, confirming: $confirming)
-                            .disabled(!available)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: crowded ? 0 : 6) {
+                VStack(alignment: .leading, spacing: gap) {
+                    sources.disabled(resting)
+                    // The words stay where they are.
+                    message.padding(.top, crowded ? 12 : 0)
+                    notices.disabled(resting)
+                    folderRow.disabled(resting)
+                    NewModelControl(workspace: workspace, showing: $choosing, tight: tight).disabled(resting)
+                        .padding(.top, NewPaper.squeeze(tight))
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 24)
-                .padding(.bottom, 8)
+                .overlay { cancelSurface }
+                if permits {
+                    NewPermissionControl(workspace: workspace, confirming: $confirming)
+                        .disabled(!available)
+                        .padding(.top, NewPaper.squeeze(tight))
+                }
             }
-            .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
-            .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                actions.overlay { cancelSurface }
-            }
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(isPresented: $searching) { FolderSearch(model: model, app: app) }
+            .padding(.horizontal, NewPaper.side)
+            .padding(.top, 24)
+            .padding(.bottom, 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.take(rows: $0, still: still) }
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(46)
-        .presentationBackground { surface }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            actions.overlay { cancelSurface }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stand?.foot = $0 }
+        }
+        .accessibilityHidden(pick.shown)
+        .overlay {
+            if pick.shown { NewFolderCard(workspace: workspace, pick: pick, folders: folders) { typing = true } }
+        }
+        .modifier(SheetLook(sheet: stand == nil, card: pick.shown))
         // Install a presenter on this stable sheet, not the selected model's changing row.
         // Keep the entire batch with this draft, including the interval before its first upload.
-        .modifier(AttachmentPresenter(model: model, session: attachments, menuAtPlus: true))
-        .interactiveDismissDisabled(workspace.busy || attachments.busy)
-        .onChange(of: workspace.key) { confirming = nil; folderEntry = false }
-        .onChange(of: workspace.newData) { confirming = nil }
+        .modifier(AttachmentPresenter(model: model, session: attachments))
+        .interactiveDismissDisabled(held)
+        .onChange(of: held, initial: true) { stand?.locked = held }
+        .onChange(of: pick.shown, initial: true) { tellCard() }
+        .onChange(of: others, initial: true) { workspace.readAhead(others) }
+        .onChange(of: workspace.key) { confirming = nil; pick.drop() }
+        .onChange(of: workspace.newData) { recheckPermission() }
         .onChange(of: ready ? chrome.newEntry : nil, initial: true) { _, entry in
             guard let entry else { return }
             chrome.newEntry = nil
+            // A system key can come in the middle of something.
+            pick.drop()
+            confirming = nil
+            choosing = false
+            speaking = false
             entering = entry
         }
-        .task(id: entering) { await enter() }
-        .onDisappear { confirming = nil; chrome.newEntry = nil }
+        .task(id: due) { await enter() }
+        // Once by itself, and only while nobody writes; the keyboard comes after the answer.
+        .onChange(of: asks, initial: true) {
+            guard asks else { return }
+            workspace.folderAsked()
+            openFolders(.ask, returns: true)
+        }
+        .background {
+            NewSheetAppearance(sense: sense) { appeared = true }
+        }
+        .onDisappear {
+            appeared = false
+            touched = false
+            confirming = nil
+            chrome.newEntry = nil
+        }
         .onChange(of: typing) { if typing { confirming = nil } }
         .task(id: confirming) {
             guard confirming != nil else { return }
@@ -154,19 +182,36 @@ struct NewChatSheet: View {
             get: { ready && workspace.newPlan.reviewing != nil && workspace.newPlan.reviewing == workspace.key },
             set: { if !$0 { workspace.newPlan.cancel() } }
         )) {
-            if let owner = workspace.newPlan.reviewing { NewPlanSheet(model: model, owner: owner) }
+            if let owner = workspace.newPlan.reviewing { NewPlanSheet(model: model, owner: owner, folders: askFolder) }
         }
     }
 
+    /// With the folders open a tap beside the panel puts those away, not the panel.
+    private func tellCard() {
+        if pick.shown { stand?.shut = { [pick] in pick.shut() } } else { stand?.shut = nil }
+    }
+
+    /// What comes from the computer meanwhile takes a question back only together with the permission it is about.
+    private func recheckPermission() {
+        if let choice = confirming, !options.permissionRows.contains(choice) { confirming = nil }
+    }
+
     private func enter() async {
-        guard let entry = entering, !Task.isCancelled else { return }
+        guard let entry = due, !Task.isCancelled else { return }
         do {
             switch entry {
             case .write:
-                typing = true
-                // The sheet may still be moving when the field first asks for focus.
-                try await Task.sleep(for: .milliseconds(400))
-                if !typing && ready { typing = true }
+                // A folder that is still looked for may have to be asked about: the keyboard waits for that a moment.
+                let until = ContinuousClock.now + .milliseconds(1200)
+                while let wish = workspace.wish, !wish.missing, ContinuousClock.now < until {
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                guard workspace.wish?.missing != true || workspace.wish?.ask != true else { break }
+                try await write()
+            case .folders:
+                openFolders(.list, returns: false)
+            case .rename:
+                openFolders(.name, returns: false)
             case .speak:
                 speaking = true
                 try await Task.sleep(for: .seconds(3))
@@ -175,16 +220,77 @@ struct NewChatSheet: View {
                     typing = true
                 }
             case .choose:
-                try await Task.sleep(for: .milliseconds(550))
                 if ready && workspace.newPick.choosable { choosing = true }
             case .add:
-                try await Task.sleep(for: .milliseconds(550))
                 if available, !attachments.busy, let key = workspace.key {
-                    attachments.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: true)
+                    attachments.offer(key, app: app, onNew: true, model: model)
                 }
+            case .camera, .photos:
+                try await picture(entry == .camera ? .camera : .images)
             }
         } catch { return }
         entering = nil
+    }
+
+    /// The first message gets the keyboard. A field that has only just come may not take it at the first asking, or lose it again at once:
+    /// so it is asked until it has kept it for a moment.
+    private func write() async throws {
+        var kept = 0
+        for _ in 0..<50 where kept < 4 {
+            guard !pick.shown, !choosing, !voice.active, !workspace.busy, attachments.menu == nil, !sense.covered,
+                  stand?.leaves != true else { return }
+            kept = typing ? kept + 1 : 0
+            typing = true
+            try await Task.sleep(for: .milliseconds(80))
+        }
+    }
+
+    /// 拍照提问, 发图提问: the camera or the photos at once, and afterwards the keyboard for what is asked about them.
+    private func picture(_ source: AttachmentSession.Source) async throws {
+        typing = false
+        // What a newer assistant takes is known once the computer has said so.
+        let until = ContinuousClock.now + .seconds(8)
+        while let key = workspace.key, !model.canAttachFiles(to: key), !model.catalog.fromServer, ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        guard ready, !attachments.busy, let key = workspace.key else { return }
+        guard model.canAttachFiles(to: key) else {
+            workspace.error = "此助手不支持附带材料，请返回检查"
+            return
+        }
+        attachments.open(source, for: key, model: model)
+        guard attachments.shown != nil else { return }
+        // Under a page that is still on its way out no field takes the keyboard.
+        while attachments.shown != nil || sense.covered { try await Task.sleep(for: .milliseconds(60)) }
+        if ready { try await write() }
+    }
+
+    /// It is not among the computer's folders, and nobody was asked yet.
+    private var asks: Bool {
+        guard let wish, wish.missing, wish.ask, stands, entering == nil, !touched, !workspace.busy else { return false }
+        return !pick.shown && !voice.active && !voice.pending && !speaking && !choosing && confirming == nil
+            && !attachments.busy && attachments.menu == nil && workspace.picker == nil && workspace.newPlan.reviewing == nil
+    }
+
+    /// Unfolds the card and puts the keyboard away; the words get it back afterwards when they had it.
+    private func openFolders(_ page: FolderPage, returns: Bool? = nil) {
+        guard ready, !workspace.busy, !pick.shown else { return }
+        pick.returns = returns ?? typing
+        typing = false
+        confirming = nil
+        pick.open(page)
+    }
+
+    /// Nothing goes out before it is settled where to.
+    private func askFolder() {
+        openFolders(wish?.missing == true ? .ask : .list)
+    }
+
+    private func send() {
+        guard canCreate else { return }
+        guard wish == nil else { return askFolder() }
+        if !model.fixture { RecentFolders.remember(app, folder) }
+        workspace.create()
     }
 
     @ViewBuilder private var cancelSurface: some View {
@@ -195,69 +301,42 @@ struct NewChatSheet: View {
     }
 
     private var sources: some View {
-        let apps = model.sideChatApps
-        return HStack(spacing: 0) {
-            ForEach(apps, id: \.self) { source in
-                let selected = app == source
-                let title = Labels.sourceName(source, catalog: model.catalog)
-                Button {
-                    guard !selected, ready, !voice.active, !folderEntry, workspace.picker == nil else { return }
-                    let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
-                    retainedBy = attached ? model.catalog.name(app) : ""
-                    model.switchNewSource(to: source)
-                } label: {
-                    HStack(spacing: 6) {
-                        SourceMark(app: source, size: 19, color: selected ? .primary : .secondary)
-                        if selected && (!typeSize.isAccessibilitySize || apps.count == 1) {
-                            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                        }
-                    }
-                    .foregroundStyle(Color.primary)
-                    .padding(.horizontal, selected ? 10 : 0)
-                    .frame(minWidth: 44, maxWidth: selected && apps.count > 1 ? nil : .infinity, minHeight: 44)
-                    .background {
-                        if selected {
-                            Capsule().fill(Look.pair(0xFFFFFF, 0x504F4B))
-                                .padding(.vertical, 2)
-                                .shadow(color: .black.opacity(opaque ? 0 : 0.11), radius: 5, y: 2)
-                                .matchedGeometryEffect(id: "source", in: sourceSelection)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .layoutPriority(selected ? 1 : 0)
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(title))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("new.source.\(source)")
-            }
+        NewSourceRow(apps: model.sideChatApps, app: app, catalog: model.catalog) { source in
+            guard ready, !voice.active, workspace.picker == nil else { return }
+            retainedBy = attached ? model.catalog.name(app) : ""
+            stand?.turns()
+            model.switchNewSource(to: source)
         }
-        .disabled(!ready || voice.active || folderEntry || attachments.busy || workspace.importingAttachments)
-        .padding(.horizontal, 3)
-        .padding(.vertical, 1)
-        .background {
-            Capsule().fill(opaque ? Color(uiColor: .secondarySystemFill) : Color.primary.opacity(scheme == .dark ? 0.09 : 0.06))
-        }
-        .animation(reduced ? nil : Gilt.motion, value: app)
+        .disabled(!ready || voice.active || attachments.busy || workspace.importingAttachments)
+    }
+
+    private var draft: Binding<String> {
+        let key = workspace.key
+        return Binding(get: { text }, set: { words in
+            guard ready, workspace.key == key else { return }
+            if words != text { touched = true }
+            workspace.edit("first_message", .string(words))
+        })
     }
 
     private var message: some View {
         let key = workspace.key
-        let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
-        let draft = Binding(get: { text }, set: { if ready && workspace.key == key { workspace.edit("first_message", .string($0)) } })
+        let lines: ClosedRange<Int> = low ? 1...6 : attached ? 2...5 : 2...6
+        let least: CGFloat = attached ? 0 : low ? 36 : 92
         return VStack(alignment: .leading, spacing: 4) {
             TextField("", text: draft, prompt: Text("想做什么？"), axis: .vertical)
                 .font(.title3)
                 .lineSpacing(6)
                 .tint(Gilt.gold)
-                .lineLimit(2...6)
+                .lineLimit(lines)
                 .focused($typing)
                 .disabled(!ready || voice.active)
                 .accessibilityLabel(Text("首条消息"))
-                .frame(maxWidth: .infinity, minHeight: folderEntry ? 48 : attached ? 0 : 92, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: least, alignment: .topLeading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { written = $0 }
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
             if ready {
-                AttachmentTiles(workspace: workspace, saved: saved)
+                AttachmentTiles(workspace: workspace, saved: saved, wide: true).disabled(resting)
                 if let key {
                     DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder, currentKey: {
                         guard workspace.key == key, workspace.pane == "new", workspace.ready, !workspace.busy else { return nil }
@@ -265,11 +344,12 @@ struct NewChatSheet: View {
                     }, speak: $speaking, lead: -15.5) { mic in
                         AnyView(AttachButton(model: model, app: app, enabled: available, onNew: true, lead: mic ? 2.5 : nil))
                     }
+                    .disabled(resting)
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: folderEntry ? 96 : 140, alignment: .topLeading)
-        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: low ? 84 : 140, alignment: .topLeading)
+        .padding(.horizontal, NewPaper.indent)
         .attachmentDrop(model: model, app: app, onNew: true)
     }
 
@@ -288,293 +368,72 @@ struct NewChatSheet: View {
             Text(Labels.pick("原文和附件保留在 " + retainedBy + " 草稿中", english: "Message and files kept in the " + retainedBy + " draft."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        if ready, let error = workspace.error {
-            Text(L(error)).font(.footnote).foregroundStyle(.red)
-        }
-        if let note = workspace.newNote {
-            Button { workspace.panel("new") } label: {
-                Label(L(note), systemImage: "arrow.clockwise")
-            }.font(.footnote).foregroundStyle(.secondary)
-        }
-        if ready, !workspace.newOptionsPending, let issue = options.issue {
-            Button { workspace.resetNewChoices() } label: {
-                Label(issue + " · " + Labels.pick("重置首发设置", english: "Reset choices"), systemImage: "arrow.uturn.backward")
-            }.font(.footnote).foregroundStyle(.red)
-        }
+        NewDraftNotices(workspace: workspace, error: ready ? workspace.error : nil, ready: ready)
     }
 
-    private var projects: some View {
-        let folders = RecentFolders.ordered(app, workspace.newData["folders"]["items"].array)
-        return HStack(spacing: 2.5) {
-            Button { searching = true } label: {
-                Image(systemName: "folder").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text("搜索全部项目…"))
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 12) {
-                        if !creating.isEmpty {
-                            project(creating, path: "@create", selected: true) { editFolder() }
-                        } else if folder.isEmpty && !projectless {
-                            Capsule().fill(Gilt.gold).frame(width: 20, height: 5)
-                                .accessibilityLabel(Text("选择工作区"))
-                        }
-                        ForEach(Array(folders.enumerated()), id: \.offset) { _, item in
-                            let path = item["path"].string()
-                            let label = item["name"].string()
-                            project(label.isEmpty ? path : label, path: path, selected: folder == path) {
-                                workspace.chooseFolder(path, projectless: false)
-                            }
-                        }
-                        if projectless {
-                            project(Labels.pick("无", english: "None"), path: "@none", selected: folder.isEmpty && creating.isEmpty) {
-                                workspace.chooseFolder("", projectless: true)
-                            }
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-                .task(id: "\(app)|\(folder)|\(creating)|\(folders.count)") {
-                    if !creating.isEmpty { proxy.scrollTo("@create", anchor: .leading) }
-                    else if !folder.isEmpty { proxy.scrollTo(folder, anchor: .center) }
-                }
-            }
-            if options.offers("create_folder") {
-                Button { editFolder() } label: {
-                    Image(systemName: "folder.badge.plus").frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text(Labels.pick("新建文件夹", english: "New folder")))
-                .accessibilityIdentifier("new.folder")
-            }
-        }
-        .padding(.leading, -11.5)
-        .foregroundStyle(.secondary)
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .task(id: "\(ready)|\(app)|\(folders.first?["path"].string() ?? "")") {
-            guard ready, projectless, folder.isEmpty, creating.isEmpty, !saved["projectless"].bool(), let first = folders.first else { return }
-            workspace.chooseFolder(first["path"].string(), projectless: false)
-        }
-    }
-
-    private func project(_ label: String, path: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label).font(.body.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .lineLimit(1).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-        }
-        .accessibilityValue(Text(path.hasPrefix("@") ? "" : path))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .id(path)
-    }
-
-    private func editFolder() {
-        name = creating
-        folderEntry = true
-    }
-
-    private func acceptFolder() {
-        guard options.offers("create_folder"), NewChatOptions.folderIssue(name) == nil else { return }
-        workspace.chooseNewFolder(name)
-        folderEntry = false
-    }
-
-    private var folderInput: some View {
-        let parent = options.options["teleply_new"]["parent_label"].string()
-        let issue = NewChatOptions.folderIssue(name)
-        return VStack(alignment: .leading) {
-            if !name.isEmpty, let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
-            HStack(spacing: 4) {
-                GiltDisc(symbol: "xmark", label: L("取消")) { folderEntry = false }
-                if !parent.isEmpty {
-                    Text(parent).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                TextField(Labels.pick("文件夹名称", english: "Folder name"), text: $name)
-                    .focused($naming).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .frame(minWidth: 90).tint(Gilt.gold).submitLabel(.done).onSubmit { acceptFolder() }
-                    .accessibilityIdentifier("new.folder.name")
-                Button(action: acceptFolder) {
-                    Image(systemName: "checkmark").frame(width: 44, height: 44)
-                        .foregroundStyle(Color(uiColor: .systemBackground)).background(Color.primary, in: Circle())
-                }
-                .accessibilityLabel(Text(Labels.pick("选用文件夹", english: "Use folder")))
-                .disabled(issue != nil || !options.offers("create_folder"))
-            }
-        }
-        .onAppear { naming = true }
+    private var folderRow: some View {
+        NewFolderPlace(workspace: workspace, folders: folders, ready: ready, pick: pick, open: askFolder)
+            .disabled(!available)
     }
 
     private var actions: some View {
-        ZStack {
-            HStack(spacing: 8) {
-                HStack(spacing: 1) {
-                    if options.mode != "goal" {
-                        if options.offers("plan") { modeButton("plan", "checklist", Labels.pick("先出计划", english: "Plan first")) }
-                        if options.offers("managed") { modeButton("managed", "desktopcomputer", Labels.pick("电脑后台", english: "Run in background")) }
-                    }
-                    Button {
-                        typing = false
-                        workspace.reviewPlan()
-                    } label: {
-                        Image(systemName: "list.bullet.indent").frame(width: 44, height: 44).contentShape(Circle())
-                    }
-                    .disabled(!available || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel(Text(Labels.pick("编辑步骤", english: "Edit steps")))
-                    .accessibilityIdentifier("new.plan")
-                }
-                .buttonStyle(.plain)
-                .padding(3)
-                .background {
-                    if opaque {
-                        Capsule().fill(Color(uiColor: .secondarySystemBackground))
-                    } else {
-                        Color.clear.glassEffect(.regular, in: .capsule)
-                    }
-                }
-                .shadow(color: .black.opacity(opaque ? 0 : 0.07), radius: 8, y: 3)
-                Spacer(minLength: 0)
-                Button {
-                    guard canCreate else { return }
-                    if !model.fixture { RecentFolders.remember(app, folder) }
-                    workspace.create()
-                } label: {
-                    Image(systemName: "arrow.up")
-                }
-                .buttonStyle(NewSendStyle())
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canCreate)
-                .accessibilityLabel(Text("创建并发送"))
-                .accessibilityValue(Text(L(workspace.busy ? "提交中" : "")))
-            }
-            .opacity(folderEntry ? 0 : 1)
-            .disabled(folderEntry || confirming != nil)
-            .allowsHitTesting(!folderEntry)
-            .accessibilityHidden(folderEntry)
-            if folderEntry { folderInput }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background {
-            if opaque {
-                Color(uiColor: .systemBackground)
-            } else {
-                LinearGradient(colors: [paper.opacity(0.36), paper.opacity(0.88)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-        }
-    }
-
-    private func modeButton(_ mode: String, _ symbol: String, _ title: String) -> some View {
-        let active = options.mode == mode
-        return Button { workspace.toggleNewMode(mode) } label: {
-            Image(systemName: symbol)
-                .foregroundStyle(active ? Color.black : Color.primary)
-                .frame(width: 44, height: 44)
-                .background { if active { Circle().fill(Gilt.gold).padding(1) } }
-                .contentShape(Circle())
-        }
-        .accessibilityLabel(Text(verbatim: title))
-        .disabled(!available)
-        .accessibilityIdentifier("new.mode.\(mode)")
-        .accessibilityAddTraits(options.mode == mode ? .isSelected : [])
+        NewFoot(workspace: workspace, available: available, can: canCreate, sending: workspace.busy ? .busy : .open, steps: {
+            typing = false
+            workspace.reviewPlan()
+        }, send: send)
+            .disabled(confirming != nil)
     }
 }
 
-/// 搜索全部项目…: every project the computer lists, with a search box (a system menu has no room for one).
-private struct FolderSearch: View {
-    let model: AppModel
-    let app: String
-    @State private var query = ""
-    @Environment(\.dismiss) private var dismiss
+/// What only the system's sheet is told.
+private struct SheetLook: ViewModifier {
+    let sheet: Bool
+    let card: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
-        let workspace = model.workspace
-        let folders = RecentFolders.ordered(app, workspace.newData["folders"]["items"].array)
-        let words = query.trimmingCharacters(in: .whitespaces)
-        let hits = folders.filter { row in
-            words.isEmpty || (row["name"].string() + " " + row["path"].string() + " " + row["sources"].array.map { $0.string() }.joined(separator: " "))
-                .localizedCaseInsensitiveContains(words)
-        }
-        let folder = workspace.saved["folder"].string()
-        List {
-            if model.catalog.caps(app).newProjectless, words.isEmpty || "无项目".contains(words) {
-                pick(title: "无项目", detail: "不放进任何项目", on: folder.isEmpty && workspace.saved["new_folder"].string().isEmpty) { workspace.chooseFolder("", projectless: true) }
-            }
-            ForEach(Array(hits.enumerated()), id: \.offset) { _, row in
-                let path = row["path"].string()
-                pick(title: row["name"].string().isEmpty ? path : row["name"].string(), detail: path, on: folder == path) {
-                    workspace.chooseFolder(path, projectless: false)
-                }
-            }
-            if hits.isEmpty && !words.isEmpty {
-                Text("没有匹配的项目文件夹")
-                    .noteFont()
-                    .foregroundStyle(Palette.muted)
-            }
-        }
-        .listStyle(.plain)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("搜索项目名称或路径"))
-        .navigationTitle("项目")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func pick(title: String, detail: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            dismiss()
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .bodyFont()
-                        .foregroundStyle(Palette.ink)
-                    Text(detail)
-                        .captionFont()
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if on {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Palette.accent)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-private struct NewSendStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(enabled ? Gilt.gold : Look.pair(0x777777, 0xB8B8B8))
-            .frame(width: 54, height: 54)
-            .background(enabled ? Color.black : Look.pair(0xE5E5E5, 0x484848), in: Circle())
-            .contentShape(Circle())
-            .opacity(configuration.isPressed ? 0.85 : 1)
-    }
-}
-
-#if DEBUG
-#Preview("New conversation · Send") {
-    VStack {
-        ForEach([ColorScheme.light, .dark], id: \.self) { appearance in
-            HStack(spacing: 16) {
-                ForEach([false, true], id: \.self) { enabled in
-                    Button {} label: { Image(systemName: "arrow.up") }
-                        .buttonStyle(NewSendStyle())
-                        .disabled(!enabled)
-                }
-            }
-            .padding()
-            .background(Look.pair(0xFAFAF9, 0x22211F))
-            .environment(\.colorScheme, appearance)
+    func body(content: Content) -> some View {
+        if sheet {
+            content
+                // The card's list scrolls; without the card a drag upwards still makes the panel larger.
+                .presentationContentInteraction(card ? .scrolls : .automatic)
+                .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(46)
+                .presentationBackground { NewPaper() }
+        } else {
+            content
         }
     }
 }
-#endif
+
+/// The panel's own controller, asked whether something lies over the panel or is still leaving it.
+private final class PanelSense {
+    weak var controller: UIViewController?
+    var covered: Bool { controller?.presentedViewController != nil }
+}
+
+/// Present the system camera only after UIKit has completed the sheet transition.
+private struct NewSheetAppearance: UIViewControllerRepresentable {
+    let sense: PanelSense
+    let appeared: () -> Void
+
+    final class Observer: UIViewController {
+        var appeared: (() -> Void)?
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared?()
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Observer {
+        let observer = Observer()
+        observer.appeared = appeared
+        observer.view.isUserInteractionEnabled = false
+        sense.controller = observer
+        return observer
+    }
+
+    func updateUIViewController(_ controller: Observer, context: Context) {
+        controller.appeared = appeared
+    }
+}

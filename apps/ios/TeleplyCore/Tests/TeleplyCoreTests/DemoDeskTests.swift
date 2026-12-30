@@ -189,12 +189,12 @@ struct DemoDeskTests {
 
     @Test func createAndHandOff() async throws {
         let time = SampleTime(), desk = time.desk()
-        let request: JSONValue = ["app": "codex", "text": "123456789012345", "request_id": "new"]
+        let request: JSONValue = ["app": "codex", "text": "Trains to Suzhou on Saturday", "request_id": "new"]
         let sent = try data(desk.post("/api/chat/new", request))
         #expect(sent["state"] == "creating")
         let accepted = try data(desk.get("/api/chat/new/state", ["request_id": "new"]))
         #expect(accepted["state"] == "accepted")
-        #expect(accepted["title"] == "123456789012")
+        #expect(accepted["title"] == "Trains to Suzhou on Satur…")
         let repeated = try data(desk.post("/api/chat/new", request))
         #expect(repeated["id"] == accepted["id"])
         let id = accepted["id"].string()
@@ -250,10 +250,8 @@ struct DemoDeskTests {
                     }
                     let choices = try data(desk.get("/api/desk/choices", ["key": record.key]))
                     try check(choices)
-                    if record.app != "antigravity" {
-                        #expect(DeskChoices(choices).models.count == 2)
-                        #expect(DeskChoices(choices).permissions.count == 2)
-                    }
+                    #expect(DeskChoices(choices).models.count == 2)
+                    #expect(DeskChoices(choices).permissions.count == 2)
                 }
                 time.move(60)
             }

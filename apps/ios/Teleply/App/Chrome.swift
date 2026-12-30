@@ -1,7 +1,15 @@
 import SwiftUI
 
-/// How the panel of a new conversation was asked for on the main page: by the words, the model, the plus or the microphone.
-enum NewEntry { case write, choose, add, speak }
+/// How the panel of a new conversation was asked for: on the main page by the words, the model, the plus or the microphone; by a
+/// first message that did not go out for another folder, or another name for the new one; by a system key for a picture.
+enum NewEntry {
+    case write, choose, add, speak, folders, rename, camera, photos
+
+    /// Whether the panel has to stand first. The microphone listens at once, and the keyboard comes up together with the phone's own panel.
+    /// [inSheet]: the system's sheet measures a keyboard that comes on its way against the wrong edge; its foot stayed a whole keyboard too
+    /// high (12-29). A page or a menu cannot open over a panel that is still moving.
+    func waits(inSheet: Bool) -> Bool { self != .speak && (inSheet || self != .write) }
+}
 
 /// What the window shows on top of the pages: 设置 and the sidebar. Kept apart from the app's state because only
 /// the screen cares (Android ReaderViewModel keeps its own settings and drawer flags for the same reason).
@@ -10,9 +18,18 @@ final class Chrome {
     var settings = false
     /// Set right before the panel opens; the panel takes it once it stands.
     var newEntry: NewEntry?
+    /// Where the main page's input box stands in the window: the panel of a new conversation grows out of it and goes back into it.
+    @ObservationIgnored var box: CGRect?
+    /// The next panel comes out of that box, which lies there in sight and at rest.
+    @ObservationIgnored var newFromBox = false
+    /// The panel is just coming up or going away.
+    @ObservationIgnored var newMoves = false
     /// The gold bar of the main page: the haze and the glow follow it, and a finger on it does not pull the list out.
     let pull = GoldPull()
     private(set) var drawer = false
+    /// The list lies over the page, or is just on its way off it.
+    var overPage: Bool { drawer || Date().timeIntervalSince(drawerWent) < 0.45 }
+    @ObservationIgnored private var drawerWent = Date.distantPast
     /// A rightward pan first closes the current conversation's inspector.
     var conversationDetails = false
     /// Goes up each time the sidebar opens, so its sources arrive again (web lbrRowIn).
@@ -43,6 +60,7 @@ final class Chrome {
     }
 
     func closeDrawer() {
+        if drawer { drawerWent = Date() }
         drawer = false
     }
 }

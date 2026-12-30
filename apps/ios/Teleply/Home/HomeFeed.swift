@@ -71,13 +71,15 @@ struct HomeFeed: ViewModifier {
     @State private var selection: Chat?
     /// The only assistant shown that the draft already went to. A conversation opened and left afterwards keeps its own.
     @State private var aimed: String?
+    /// Something came while everything moved, and now it stands.
+    private var due: Bool { state.needsUpdate && !state.scrolling && !state.sliding && !stage.busy }
 
     func body(content: Content) -> some View {
         @Bindable var page = state
         content
             .environment(state)
             .onChange(of: still, initial: true) { state.still = still }
-            .onChange(of: HomeInput(model, state), initial: true) { old, new in
+            .following(HomeInput(model, state)) { old, new in
                 let changed = old.place != new.place || old.binding != new.binding || old.book.run != new.book.run
                 if old.place != new.place || state.owner != new.place {
                     chrome.closeDrawer()
@@ -96,10 +98,8 @@ struct HomeFeed: ViewModifier {
                 if stage.busy && !changed && old.down == new.down { state.needsUpdate = true }
                 else { state.refresh(model, force: changed || old.down != new.down) }
             }
-            .onChange(of: state.scrolling || state.sliding || stage.busy) { _, moving in
-                if !moving && state.needsUpdate { state.refresh(model) }
-            }
-            .onChange(of: HomeAim(model, state), initial: true) { _, now in aim(now) }
+            .following(due) { _, now in if now { state.refresh(model) } }
+            .following(HomeAim(model, state)) { _, now in aim(now) }
             .task(id: model.homePlace) {
                 guard model.homePlace != nil else { return }
                 model.loadProjects()

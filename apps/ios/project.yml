@@ -98,6 +98,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         CODE_SIGN_STYLE: Automatic
@@ -106,7 +107,43 @@ targets:
     platform: iOS
     sources:
       - path: TeleplyShare
-      - path: Teleply/Incoming/MediaInbox.swift
+      # The app's own panel of a new conversation, and what that is made of (TeleplyShare/SharePage.swift).
+      - path: Teleply/App/LaunchOptions.swift
+      - path: Teleply/Composer/AttachmentTile.swift
+      - path: Teleply/Design/Buttons.swift
+      - path: Teleply/Design/Fonts.swift
+      - path: Teleply/Design/Gilt.swift
+      - path: Teleply/Design/GoldBar.swift
+      - path: Teleply/Design/GoldPull.swift
+      - path: Teleply/Design/GoldSprites.swift
+      - path: Teleply/Design/Localized.swift
+      - path: Teleply/Design/Marks.swift
+      - path: Teleply/Design/Motion.swift
+      - path: Teleply/Design/Palette.swift
+      - path: Teleply/Design/StateSign.swift
+      - path: Teleply/Design/WorkRing.swift
+      - path: Teleply/Files/FileTypeIcon.swift
+      - path: Teleply/Home/HomeInk.swift
+      - path: Teleply/Home/Look.swift
+      - path: Teleply/Incoming/MediaGroup.swift
+      - path: Teleply/NewChat/NewChoiceRail.swift
+      - path: Teleply/NewChat/NewEffortRail.swift
+      - path: Teleply/NewChat/NewFolderCard.swift
+      - path: Teleply/NewChat/NewModelControl.swift
+      - path: Teleply/NewChat/NewPanelParts.swift
+      - path: Teleply/Platform/Diagnostics.swift
+      - path: Teleply/Platform/KeychainVault.swift
+      - path: Teleply/Platform/URLSessionTransport.swift
+      - path: Teleply/Resources/Assets.xcassets
+      - path: Teleply/Resources/Localizable.xcstrings
+      - path: Teleply/Resources/PrivacyInfo.xcprivacy
+    dependencies:
+      - package: TeleplyCore
+        product: TeleplyModel
+      - package: TeleplyCore
+        product: TeleplyState
+      - package: TeleplyCore
+        product: TeleplyDemo
     entitlements:
       path: TeleplyShare/TeleplyShare.entitlements
       properties:

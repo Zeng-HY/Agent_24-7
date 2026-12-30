@@ -7,10 +7,27 @@ import TeleplyModel
 /// are no longer kept.
 extension AppModel {
     public func openParent() {
-        guard let chat, !chat.parent.isEmpty else { return }
-        var parent = Chat(id: chat.parent, title: chat.parentTitle)
-        parent.app = chat.parentApp.isEmpty ? app : chat.parentApp
-        open(parent)
+        if let parent = openedUnder { open(parent) }
+    }
+
+    /// The conversation the open one stands under: the page says so, or else the computer's own list. Its title is empty where
+    /// neither has one.
+    public var openedUnder: Chat? {
+        guard let chat, let item = shownItem else { return nil }
+        if !chat.parent.isEmpty {
+            var parent = Chat(id: chat.parent, title: chat.parentTitle)
+            parent.app = chat.parentApp.isEmpty ? app : chat.parentApp
+            if parent.title.isEmpty { parent.title = desk.record(rowKey(parent))?.title ?? "" }
+            return parent
+        }
+        var above = item.parent
+        if above.isEmpty, let row = row(of: item.key), row.id.hasPrefix("thread:") { above = String(row.id.dropFirst(7)) }
+        guard above.contains(":"), above != item.key else { return nil }
+        if let known = row(of: above)?.items.first(where: { $0.key == above }) { return self.chat(of: known) }
+        let number = DeskItem(key: above)
+        var parent = Chat(id: number.chat, title: desk.record(above)?.title ?? "")
+        parent.app = number.app
+        return parent
     }
 
     public var sideChatApps: [String] {
@@ -81,9 +98,9 @@ extension AppModel {
             jobs.drop(made)
         }
         operation(.reading) { [weak self] g in
-            guard let self else { return }
-            await self.useSource(chat.app)
-            try await self.readChat(g, chat)
+            guard let self, self.current(g) else { return }
+            self.useSource(chat.app)
+            try await self.readChat(g, chat, activeReading: true)
         }
     }
 
@@ -104,17 +121,23 @@ extension AppModel {
             guard self.current(g) else { return }
             var chat = Chat(id: id, title: "新建对话")
             chat.app = "codex"
-            await self.useSource(chat.app)
-            try await self.readChat(g, chat)
+            self.useSource(chat.app)
+            try await self.readChat(g, chat, activeReading: true)
         }
     }
 
-    /// Points reading at [app] when it changes (the list's rows carry their own source).
-    func useSource(_ source: String) async {
+    /// Points reading at [app] when it changes (the list's rows carry their own source). It is written down behind: were it
+    /// waited for, the page would stand for a moment with no conversation at all, its box still the one before.
+    func useSource(_ source: String) {
         guard isValidAgentId(source), source != app else { return }
         app = source
         clearReading()
-        if !fixture { await services.store.setSource(source) }
+        guard !fixture else { return }
+        let store = services.store, earlier = sourceSave
+        sourceSave = Task {
+            await earlier?.value
+            await store.setSource(source)
+        }
     }
 
     /// Which runs of steps stand open in [key]: what was unfolded by hand still is when the conversation is opened again. The
@@ -127,12 +150,18 @@ extension AppModel {
         return found
     }
 
-    /// The conversation's latest page, shown from the bottom (no [anchor]).
-    func readChat(_ g: Int, _ chat: Chat, forkNote: String? = nil) async throws {
-        guard let device else { return }
+    /// The conversation's latest page, shown from the bottom (no [anchor]). Its box is there at once, so that nothing typed or
+    /// sent while the page is on its way goes to the conversation before; what the computer says as it happens waits for the page.
+    func readChat(_ g: Int, _ chat: Chat, forkNote: String? = nil, activeReading: Bool = false) async throws {
+        guard current(g), let device else { return }
+        // One that a notification or the last time left behind does not say whose it is.
+        var chat = chat
+        if chat.app.isEmpty { chat.app = app }
         let same = self.chat?.id == chat.id
-        screen = .reading
-        self.chat = chat
+        turnPage {
+            self.screen = .reading
+            self.chat = chat
+        }
         if let handoff, handoff.id != chat.id || handoff.app != app { self.handoff = nil }
         if !same {
             forkPromptNote = forkNote
@@ -147,6 +176,11 @@ extension AppModel {
         hits = []
         searched = false
         searchQuery = ""
+        if conversation.key != ChatKey(scope: scope, device: device.id, app: app, chat: chat.id) {
+            opening = g
+            live()
+        }
+        defer { if opening == g { opening = 0 } }
         let page = try await client.history(device: device.id, app: app, chat: chat.id)
         guard current(g) else { return }
         messages = keepWhole(page.items, wholeMessages)
@@ -165,6 +199,10 @@ extension AppModel {
         }
         pageMeta = page.meta
         if let title = Self.pageTitle(page.meta) { self.chat?.title = title }
+        if activeReading, var row = self.chat {
+            row.app = app
+            rememberMainReading(row)
+        }
         await persistSelection(scope: scope, device: device.id, chat: chat.id, title: self.chat?.title ?? chat.title)
     }
 

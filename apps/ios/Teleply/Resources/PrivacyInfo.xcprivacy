@@ -81,6 +81,15 @@
 				<string>CA92.1</string>
 			</array>
 		</dict>
+		<!-- How old the files are that this app keeps in its own folders. -->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

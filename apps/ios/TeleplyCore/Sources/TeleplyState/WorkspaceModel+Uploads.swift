@@ -5,6 +5,12 @@ import TeleplyModel
 /// tile at once, goes up to the computer with its length, and the send waits until every one is there. A failure
 /// stays beside its tile with why; nothing is left out quietly (B10).
 extension WorkspaceModel {
+    /// Files of this size go up one after the other. Side by side they share the line, and the service gives up on each that is not
+    /// through after two minutes.
+    nonisolated static let heavy: Int64 = 4 * 1024 * 1024
+    /// So many smaller ones at a time: a computer takes sixteen requests at once, whatever they are for.
+    nonisolated static let abreast = 4
+
     /// Uploads [file], a copy this model now owns (it is deleted once sent or dropped), as [name]. A new
     /// conversation's files go up under its draft's request id.
     /// Where a picture's preview waits while it goes with a message (its tile, and tapped, Quick Look; user 10-27): the
@@ -28,8 +34,10 @@ extension WorkspaceModel {
         enqueueAttachment(file, name: name, image: image, preview: preview, for: key, client: client)
     }
 
-    // Detached from the view's lifetime, but always bound to the selected draft and client.
-    func enqueueAttachment(_ file: URL, name: String, image: Bool, preview: String?, for key: ChatKey, client: RelayClient) {
+    // Detached from the view's lifetime, but always bound to the selected draft and client. The row's own number; nil: it cannot go
+    // along, and [error] says why.
+    @discardableResult
+    func enqueueAttachment(_ file: URL, name: String, image: Bool, preview: String?, for key: ChatKey, client: RelayClient) -> String? {
         let catalog = self.catalog
         let generic = !catalog.isLegacy(key.app)
         let params = catalog.info(key.app).params
@@ -37,7 +45,7 @@ extension WorkspaceModel {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
             error = "这个助手的新对话还不能带图片，建好后再发"
-            return
+            return nil
         }
         let saved = current(key)
         let uploads = saved["uploads"].array
@@ -46,7 +54,7 @@ extension WorkspaceModel {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
             error = String(format: NSLocalizedString("最多%lld张图片", bundle: .main, comment: ""), mostImages)
-            return
+            return nil
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
         if generic, image, size > Int64(params.maxImageBytes) {
@@ -54,7 +62,7 @@ extension WorkspaceModel {
             dropPreview(preview)
             error = String(format: NSLocalizedString("图片超过 %lldMB，传不上去", bundle: .main, comment: ""),
                            params.maxImageBytes / (1024 * 1024))
-            return
+            return nil
         }
         let local = newID()
         var next = saved.object
@@ -64,12 +72,16 @@ extension WorkspaceModel {
         next["uploads"] = .array(uploads + [.object(row)])
         keep(key, .object(next))
         if self.key == key { error = nil }
-        uploadTasks[local] = Task { [weak self] in
+        let ahead = size >= Self.heavy ? heavyLine : lightLine.count < Self.abreast ? nil : lightLine[0]
+        let task = Task { [weak self] in
             defer { AttachmentCopy.discard(file) }
+            await ahead?.value
             let started = ContinuousClock.now
             let label = image ? "图片上传" : "文件上传"
             do {
                 guard let self else { return }
+                // Taken out while it waited for its turn.
+                try Task.checkCancellation()
                 let target = key.chat == "@new" ? try await self.ensureNewID(key, client) : key.chat
                 try Task.checkCancellation()
                 let meta = try await client.upload(device: key.device, app: key.app, chat: target, draft: key.chat == "@new", name: name,
@@ -97,6 +109,9 @@ extension WorkspaceModel {
             }
             self?.uploadTasks[local] = nil
         }
+        uploadTasks[local] = task
+        if size >= Self.heavy { heavyLine = task } else { lightLine = (lightLine + [task]).suffix(Self.abreast) }
+        return local
     }
 
     /// A tile's ✕: its upload stops and only that row goes; the other attachments stay.

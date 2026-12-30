@@ -151,6 +151,10 @@ public final class ChatModel {
     @ObservationIgnored var onFrame: (LiveFrame, ChatKey) -> Void = { _, _ in }
     /// Drafts by conversation, as typed (Android memory); the store gets them about 0.3 s later.
     @ObservationIgnored var memory: [ChatKey: String] = [:]
+    /// Conversations that were a new one's page a moment ago (moveDraft): what stands in their box is known.
+    @ObservationIgnored var made: Set<ChatKey> = []
+    /// What the phone keeps of this conversation was read: its draft and its sends.
+    @ObservationIgnored var restored = false
     @ObservationIgnored var voiceSpans: [ChatKey: [VoiceDraftSpan]] = [:]
     @ObservationIgnored var canLearnVoice: (ChatKey) -> Bool = { _ in false }
     @ObservationIgnored var draftVersions: [ChatKey: Int] = [:]
@@ -207,6 +211,14 @@ public final class ChatModel {
 
     // MARK: Binding and the live side
 
+    /// See AppModel.live().
+    func tellAgain() {
+        withMutation(keyPath: \.key) {}
+        withMutation(keyPath: \.ready) {}
+        withMutation(keyPath: \.draft) {}
+        withMutation(keyPath: \.control) {}
+    }
+
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, active: Bool, synthetic: Bool,
               onFrame: @escaping (LiveFrame, ChatKey) -> Void) {
         if next == key && clientGeneration == self.clientGeneration && active == foreground && synthetic == self.synthetic { return }
@@ -234,7 +246,9 @@ public final class ChatModel {
             connection = "实时连接未启动"
             revision = 0
             draft = next.flatMap { memory[$0] } ?? ""
-            ready = false
+            // Somebody may be writing on a page that has just become its conversation: the box goes on under their hands.
+            ready = next.map { made.remove($0) != nil } ?? false
+            restored = false
             submitting = next.map { inFlight.contains($0) } ?? false
             submissions = []
             error = nil
@@ -253,7 +267,7 @@ public final class ChatModel {
             steerPoll = nil
         }
         guard let next else { return }
-        let restore = changed || !ready
+        let restore = changed || !restored
         task = Task { [weak self] in await self?.run(next, client, t, restore: restore, active: active) }
     }
 
@@ -270,9 +284,13 @@ public final class ChatModel {
                 return record
             }
             if memory[key] == nil || memory[key] == "" { memory[key] = draft }
-            self.draft = memory[key] ?? draft
-            draftReset += 1
+            let words = memory[key] ?? draft
+            if !ready || self.draft != words {
+                self.draft = words
+                draftReset += 1
+            }
             ready = true
+            restored = true
             submissions = shown
         }
         guard active else {
@@ -548,28 +566,43 @@ public final class ChatModel {
         draftReset += 1
     }
 
-    /// A new conversation's page became the conversation: what was written there goes to the conversation's draft,
-    /// after anything already there.
+    /// A new conversation's page became the conversation: what was written there goes to the conversation's draft, after
+    /// anything already there. Somebody may be in the middle of a word: everything that takes time is read first, then the
+    /// words change hands at once, exactly as they stand, and are written down behind.
     public func moveDraft(from: ChatKey, to: ChatKey) async {
         await flushDraft()
         let synthetic = synthetic
         let stored = synthetic ? "" : await store?.draft(from) ?? ""
-        let original = memory[from] ?? stored
-        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
         let storedThere = synthetic ? "" : await store?.draft(to) ?? ""
+        let original = memory[from] ?? stored
         let there = memory[to] ?? storedThere
+        let bare = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        made.insert(to)
+        memory[from] = nil
+        let spans = voiceSpans.removeValue(forKey: from) ?? []
+        if pendingDraft?.key == from {
+            draftSave?.cancel()
+            draftSave = nil
+            pendingDraft = nil
+        }
+        guard !bare.isEmpty else {
+            memory[to] = there
+            return
+        }
         let kept = there.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-        let next = kept.isEmpty ? text : kept + "\n" + text
+        let words = kept.isEmpty ? original : bare
+        let next = kept.isEmpty ? words : kept + "\n" + words
         let prior = VoiceDraftSpan.updating(voiceSpans[to] ?? [], from: there, to: kept)
-        let moved = VoiceDraftSpan.updating(voiceSpans.removeValue(forKey: from) ?? [], from: original, to: text)
-            .map { $0.shifted(by: next.count - text.count) }
+        let moved = VoiceDraftSpan.updating(spans, from: original, to: words).map { $0.shifted(by: next.count - words.count) }
         voiceSpans[to] = prior.isEmpty && moved.isEmpty ? nil : prior + moved
         memory[to] = next
-        memory[from] = nil
         guard !synthetic else { return }
-        await store?.setDraft(to, next)
-        await store?.setDraft(from, "")
+        let store = store, previous = flushing
+        flushing = Task {
+            await previous?.value
+            await store?.setDraft(to, next)
+            await store?.setDraft(from, "")
+        }
     }
 
     /// Voice's words where the cursor was (web voice-ui.js insert), into the conversation they were said for only.

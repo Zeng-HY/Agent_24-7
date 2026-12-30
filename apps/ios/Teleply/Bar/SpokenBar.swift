@@ -123,6 +123,7 @@ struct SpokenBar: View {
 
     /// A new conversation is written in its own panel, wherever it was asked for.
     private func begin(_ app: String, _ folder: String, _ projectless: Bool, _ text: String) {
+        chrome.newFromBox = false
         chrome.newEntry = .write
         chrome.closeDrawer()
         model.startNew(app: app, folder: folder, projectless: projectless, text: text)

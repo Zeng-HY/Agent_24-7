@@ -4,6 +4,25 @@ import Testing
 import TeleplyModel
 @testable import TeleplyState
 
+/// What a page under the panel of a new conversation was, and what it has become.
+@MainActor
+private final class PageTurns {
+    struct Turn: Equatable {
+        var from: AppModel.Screen
+        var to: AppModel.Screen
+    }
+
+    var seen: [Turn] = []
+
+    init(_ model: AppModel) {
+        model.leavePage = { [unowned model, self] change in
+            let from = model.screen
+            change()
+            seen.append(Turn(from: from, to: model.screen))
+        }
+    }
+}
+
 /// 新建对话 on the local demo, through the whole app (Android ReaderUiScenarios new-conversation cases).
 @MainActor
 struct NewConversationTests {
@@ -83,6 +102,17 @@ struct NewConversationTests {
         #expect(newJobDock(model.dockJobs[0]).hasPrefix("Codex · "))
     }
 
+    /// A system key may put the panel away while a list lies over it: the next panel does not begin with that list.
+    @Test func aListOverThePanelGoesWithIt() async {
+        let model = await demoList()
+        await openSheet(model, app: "codex")
+        model.workspace.openPicker("chat")
+        await model.workspace.settle()
+        #expect(model.workspace.picker == "chat")
+        model.workspace.close()
+        #expect(model.workspace.picker == nil && model.workspace.pane == nil && model.workspace.data == [:])
+    }
+
     @Test func aFirstMessageThatDidNotGoOutCanComeBackToTheSheet() async {
         let model = await demoList()
         await openSheet(model, app: "codex")
@@ -93,15 +123,41 @@ struct NewConversationTests {
         await model.settle()
         let job = model.jobs.jobs.first!
         #expect(job.state == "failed" && job.retryable)
-        #expect(newJobInline(job) == "没发出去 · 点击处理")
+        #expect(job.trouble()?.failed == true && job.trouble()?.title == newJobInline(job))
+        // Its row opens its page, which asks what to do.
+        model.back()
+        await model.settle()
         model.openJob(job)
-        #expect(model.jobSheet == job.request)
-        model.restoreJob(job)
+        await model.settle()
+        #expect(model.chat?.id == job.preview)
+        let turns = PageTurns(model)
+        #expect(await model.restoreJob(job))
         await model.settle()
         await model.applying?.value
         await model.workspace.settle()
-        #expect(model.jobSheet == nil && model.jobs.jobs.isEmpty)
+        #expect(model.screen == .chats && model.jobs.jobs.isEmpty)
         #expect(model.workspace.saved["first_message"].string() == "fail")
+        #expect(turns.seen == [.init(from: .reading, to: .chats)])
+    }
+
+    /// The page under the panel changes in one go, the way the app gives for it; from the main page there is nothing to change.
+    @Test func anOpenConversationMakesWayForThePanel() async throws {
+        let model = await demoList()
+        let turns = PageTurns(model)
+        await openSheet(model, app: "codex")
+        #expect(turns.seen.isEmpty)
+        model.workspace.close()
+        for app in ["codex", "claude"] {
+            model.open(try #require(model.chats.first))
+            await model.settle()
+            #expect(model.screen == .reading && model.chat != nil)
+            turns.seen = []
+            await openSheet(model, app: app)
+            #expect(turns.seen == [.init(from: .reading, to: .chats)])
+            #expect(model.chat == nil && model.app == app)
+            #expect(model.workspace.pane == "new" && model.workspace.key?.app == app && model.workspace.key?.chat == "@new")
+            model.workspace.close()
+        }
     }
 
     @Test func continuingSendsTheSameRequestWhichIsMadeOnce() async {
@@ -113,7 +169,7 @@ struct NewConversationTests {
         await model.jobs.settle()
         await model.settle()
         let job = model.jobs.jobs.first!
-        model.retryJob(job)
+        model.sendJobAgain(job)
         await model.jobs.settle()
         #expect(model.jobs.current(job.request)?.request == job.request)
         #expect(model.jobs.jobs.count == 1)

@@ -21,15 +21,61 @@ final class DeskTour: WalkCase {
 
     @MainActor func testInboxRequiresADestination() {
         let w = launch("inbox", unhurried: true, failFast: true)
-        _ = w.ready("incoming.files")
+        guard let files = w.ready("incoming.files")?.frame else { return }
         XCTAssertFalse(w.element("incoming.attach").exists)
         w.snap("inbox-main")
-        w.tap("main.suggestion.2")
+        XCTAssertGreaterThanOrEqual(files.minY, w.element("home.directory").frame.maxY - 1, "The files lie over the way to the list")
+        w.tap("main.box")
         _ = w.ready("incoming.attach", timeout: 15)
+        w.snap("inbox-panel")
+        let into = w.element("incoming.attach").frame
+        XCTAssertGreaterThanOrEqual(into.minY, w.element("new.close").frame.maxY + 8, "The files touch the grabber")
+        XCTAssertLessThanOrEqual(into.maxY, w.element("new.source.codex").frame.minY - 14, "The files touch the assistants")
+        w.closePanel()
+        w.tap("main.suggestion.2")
+        guard let there = w.ready("incoming.attach", timeout: 15)?.frame else { return }
+        XCTAssertGreaterThanOrEqual(there.minY, w.element("page.directory").frame.maxY - 1, "The files lie over the conversation's head")
         w.snap("inbox")
         w.tap("incoming.attach")
         XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 15))
+        XCTAssertTrue(w.labelled("输入消息").waitForExistence(timeout: 20), "The box stays closed over the files it has just taken")
+        XCTAssertTrue(w.words("会议录音").waitForExistence(timeout: 10), "The files are not in the box")
+        w.settle()
         w.snap("inbox-attached")
+    }
+
+    /// Files that waited go into a new conversation. Under them and many lines every row of the panel is still in sight.
+    @MainActor func testInboxIntoThePanel() {
+        let w = launch("inbox", unhurried: true)
+        _ = w.ready("incoming.files")
+        w.tap("main.box")
+        w.onTheKeyboard("from the box")
+        // The files belong to the assistant they were given to.
+        w.tap("new.source.antigravity")
+        w.settle()
+        w.tap("incoming.attach")
+        XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 15), "The files still wait")
+        XCTAssertTrue(w.words("会议录音").waitForExistence(timeout: 10), "The files are not in the panel")
+        let field = w.labelled("首条消息")
+        w.type("Draft-61", in: field)
+        w.onTheKeyboard("with files")
+        w.inSight("one line and files")
+        for line in 2...6 {
+            field.typeText("\nDraft-6\(line)")
+            w.settle()
+            w.onTheKeyboard("\(line) lines and files")
+            w.inSight("\(line) lines and files")
+            if line != 5 { w.snap("panel-files-\(line)") }
+        }
+        w.closePanel()
+    }
+
+    /// What somebody who only looks round is told stands under the head, not over it.
+    @MainActor func testExampleNote() {
+        let w = launch("example", unhurried: true)
+        guard let note = w.ready("home.example")?.frame else { return }
+        w.snap("example")
+        XCTAssertGreaterThanOrEqual(note.minY, w.element("home.directory").frame.maxY - 1, "The note lies over the way to the list")
     }
 
     @MainActor func testResultPDFWithoutAListing() {
@@ -60,7 +106,8 @@ final class DeskTour: WalkCase {
         w.tap("page.made.0")
         // The viewer's own button: the conversation's bar may stay in the tree below it for a while.
         XCTAssertTrue(w.app.buttons["文件菜单"].firstMatch.waitForExistence(timeout: 20), "File did not open")
-        _ = w.app.staticTexts["正在打开…"].firstMatch.waitForNonExistence(timeout: 20)
+        // The ring and its words are one element, and that is no text.
+        _ = w.app.descendants(matching: .any)["正在打开…"].firstMatch.waitForNonExistence(timeout: 40)
         Thread.sleep(forTimeInterval: 1)
         w.snap("page-file")
     }
@@ -88,7 +135,7 @@ final class DeskTour: WalkCase {
         w.snap("reading-list")
         w.at(0.96, 0.5).tap()
         w.settle()
-        _ = w.hittable(w.element("page.new"), "the conversation after the list")
+        w.backToMain()
     }
 
     @MainActor func testProgressFollowsTheFold() {
@@ -121,7 +168,7 @@ final class DeskTour: WalkCase {
         let draft = "Draft-271"
         w.type(draft, in: w.labelled("输入消息"))
         w.snap("draft")
-        w.tap("page.new")
+        w.backToMain()
         guard let box = w.ready("main.box", timeout: 15) else { return }
         XCTAssertFalse(box.label.contains(draft), "The draft came along to the main page")
         w.tap("main.box")
@@ -282,6 +329,8 @@ final class DeskTour: WalkCase {
         let plus = w.app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "添加附件或引用", "main.add")).firstMatch
         w.pressAndSnap(plus, "the plus of the bar", "plus-held")
         XCTAssertFalse(w.element("say.stop").waitForExistence(timeout: 4), "Held, the plus began to listen")
+        let choice = w.app.buttons["照片和视频"].firstMatch
+        if w.wait(choice, "the menu of the plus") { XCTAssertLessThan(choice.frame.minX, plus.frame.maxX, "Its menu stands away from the plus") }
         w.snap("plus-after")
     }
 

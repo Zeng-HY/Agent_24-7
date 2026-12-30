@@ -1,6 +1,7 @@
 import Combine
 import StoreKit
 import SwiftUI
+import TeleplyIsland
 import TeleplyModel
 import TeleplyState
 import UIKit
@@ -114,7 +115,8 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if model.fixture && model.recording == nil && !LaunchOptions.skipsGuidance {
+            // The new main page has it under its head (MainPage).
+            if model.onlyExample && !(newLook && page == .workspace) {
                 HStack {
                     Text("这是示例，装好电脑端就能连你自己的电脑").font(.footnote)
                     Spacer()
@@ -137,6 +139,8 @@ struct RootView: View {
                 .environment(chrome)
                 .preferredColorScheme(colorScheme)
         }
+        .modifier(QuickActionHost(model: model, chrome: chrome, incoming: incoming))
+        .modifier(VoiceCapsuleHost())
         .environment(incoming)
         .task {
             #if DEBUG
@@ -145,20 +149,24 @@ struct RootView: View {
                 guard incoming.isDemo else { return }
             }
             #endif
+            incoming.news = { [weak model] in model?.lookForShared() }
             incoming.scan()
         }
         .dynamicTypeSize(adjustedType)
         .preferredColorScheme(colorScheme)
         // Only a real move to the background stops the live connection; Control Center pulled down for a
         // moment (inactive) keeps it (plan: 真正退到后台才断开).
-        .onChange(of: scenePhase) {
+        .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
             case .active:
-                model.setForeground(true)
+                model.activateScene()
                 incoming.scan()
                 model.retryPushOnForeground()
                 Task { await launchIsland() }
-            case .background: model.setForeground(false)
+            case .inactive: leaveForShare()
+            case .background:
+                leaveForShare()
+                model.setForeground(false)
             default: break
             }
         }
@@ -172,14 +180,16 @@ struct RootView: View {
         // A tap on the island opens teleply://open?d=…&a=…&c=… (handoff 5.3): only 遥应's own three ids are taken,
         // and the computer and source are checked once signed in.
         .onOpenURL { url in
-            if url.isFileURL { incoming.receive(url) }
+            QuickActionCoordinator.shared.cancel()
+            if let question = VoiceLink.session(url) { QuickActionCoordinator.shared.follow(question) }
+            else if url.isFileURL { incoming.receive(url) }
             else if let target = PushTarget(url: url) {
                 if !model.openRecordingLink(target) { model.openNotification(target) }
             } else if let target = IslandListTarget(url: url) { model.openIslandList(target) }
         }
         // A tapped notification waits for the launch or a sign-in (AppModel+Push); signed in, the account gets
         // this phone's 遥应通知 again when it is wanted.
-        .onChange(of: model.busy) { model.resumeNotification() }
+        .following(model.busy) { _, _ in model.resumeNotification() }
         // Three replies or approvals got through (ReviewPrompt): a moment later, so the status line that says so is
         // read first, the App Store is asked once for this version. Never in the demo, the tours or a recording.
         .onChange(of: model.review.due) { _, due in
@@ -191,10 +201,23 @@ struct RootView: View {
                 model.review.shown()
             }
         }
-        .onChange(of: model.screen) { before, _ in
+        .onChange(of: model.screen) { before, now in
             model.resumeNotification()
             if before == .launch || before == .login { model.pushSync() }
+            // 退出登录 took what waited with it.
+            if now == .login { incoming.scan() }
             Task { await launchIsland() }
+        }
+    }
+
+    /// What the page in the system's share sheet begins with, written before another app is in front. It is there at once then, also after
+    /// a short visit here to sign in.
+    private func leaveForShare() {
+        let done = BackgroundTime.begin {}
+        Task {
+            await Task.detached { KeychainVault().share() }.value
+            await model.leaveDesk()
+            done()
         }
     }
 
@@ -214,11 +237,10 @@ struct RootView: View {
 }
 
 /// The list as the root of a navigation stack and the open conversation pushed on it, so the system back button
-/// and the swipe back work (spec 4.3). The stack follows the model: reading pushes, leaving pops. 新建对话 and a
-/// new conversation's result sheet come up over either. In a wide window on an iPad the list and the conversation
-/// stand side by side instead, each in its own place: the list column on the left, the conversation (and a file or
-/// 本轮差异 over it) in a stack on the right. The list column can be slid away (11-27): the conversation then has
-/// the window, and a button in its title bar brings the list back.
+/// and the swipe back work (spec 4.3). The stack follows the model: reading pushes, leaving pops. 新建对话 comes up over
+/// either. In a wide window on an iPad the list and the conversation stand side by side instead, each in its own place:
+/// the list column on the left, the conversation (and a file or 本轮差异 over it) in a stack on the right. The list column
+/// can be slid away (11-27): the conversation then has the window, and a button in its title bar brings the list back.
 private struct WorkspaceView: View {
     let model: AppModel
     /// The window is wide enough for both columns.
@@ -229,7 +251,6 @@ private struct WorkspaceView: View {
     let windowControlsInset: CGFloat
     /// 对话列表收起 (11-27), kept by the window (RootView); only a wide window with a conversation open applies it.
     @Binding var listCollapsed: Bool
-    @Environment(Chrome.self) private var chrome
     @Environment(\.newLook) private var newLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -250,13 +271,10 @@ private struct WorkspaceView: View {
         .modifier(MadePresentation(model: model))
         .modifier(NotificationGuide(model: model))
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !newShown.wrappedValue { IncomingStrip(model: model, newChat: false) }
+            // The new pages have them under their heads: from out here they lay over the way to the list (12-30).
+            if !newLook, !newShown.wrappedValue { IncomingStrip(model: model, place: model.screen == .reading ? .conversation : .main) }
         }
-        .sheet(isPresented: newShown) {
-            NewChatSheet(model: model)
-                .safeAreaInset(edge: .top, spacing: 0) { IncomingStrip(model: model, newChat: true) }
-        }
-        .sheet(item: jobSheet) { route in NewJobSheet(model: model, request: route.id) }
+        .modifier(NewPanelHost(model: model, shown: newShown))
     }
 
     /// One page at a time: exactly the way a phone shows the list and the conversation pushed on it.
@@ -359,19 +377,22 @@ private struct WorkspaceView: View {
         })
     }
 
-    /// Up while the workspace holds the sheet open, and while a source switch inside it binds another source.
+    /// Up while the workspace holds the panel open, and while a source switch inside it binds another source.
     private var newShown: Binding<Bool> {
-        Binding(get: { model.workspace.pane == "new" || model.pendingNew?.switching == true },
+        Binding(get: { model.panelUp },
                 set: { shown in
                     guard !shown else { return }
                     model.workspace.close()
                     model.consumeNew()
                 })
     }
+}
 
-    private var jobSheet: Binding<JobSheetRoute?> {
-        Binding(get: { model.jobSheet.map(JobSheetRoute.init) }, set: { if $0 == nil { model.closeJobSheet() } })
-    }
+extension AppModel {
+    /// Somebody only looks round, without a computer.
+    var onlyExample: Bool { fixture && recording == nil && (!LaunchOptions.skipsGuidance || LaunchOptions.exampleNote) }
+    /// The panel of a new conversation is up, and has the files that wait in it.
+    var panelUp: Bool { workspace.pane == "new" || pendingNew?.switching == true }
 }
 
 /// The right column with no conversation open: a quiet place, not a blank page.
@@ -408,8 +429,4 @@ private struct DetailPage: View {
             FilePage(model: model)
         }
     }
-}
-
-private struct JobSheetRoute: Identifiable {
-    let id: String
 }

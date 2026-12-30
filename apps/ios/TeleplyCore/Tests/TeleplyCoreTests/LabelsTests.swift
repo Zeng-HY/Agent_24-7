@@ -24,6 +24,11 @@ struct LabelsTests {
         #expect(Labels.wan(9_999) == "9999")
         #expect(Labels.wan(169_000) == "16.9万")
         #expect(Labels.wan(260_000) == "26万")
+        // English has no ten thousand: thousands and millions.
+        #expect(Labels.wan(999, english: true) == "999" && Labels.wan(16_900, english: true) == "16.9K")
+        #expect(Labels.wan(169_000, english: true) == "169K" && Labels.wan(1_048_576, english: true) == "1M")
+        #expect(Labels.wan(999_949, english: true) == "999.9K" && Labels.wan(999_950, english: true) == "1M")
+        #expect(Labels.effort("max") == "最高" && Labels.effort("minimal") == "最低" && Labels.effort("Odd") == "Odd")
         #expect(Labels.status("running") == "● 运行中")
         #expect(Labels.status("") == "状态不明")
         #expect(Labels.sourceName("deepseek") == "DeepSeek")

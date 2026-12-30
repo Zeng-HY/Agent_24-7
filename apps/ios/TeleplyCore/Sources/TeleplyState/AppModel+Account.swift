@@ -149,6 +149,7 @@ extension AppModel {
         live()
         await islandEndAllHere()
         guard !fixture else { return true }
+        services.share?.forget()
         await persistSelection(scope: "", device: "")
         // A write still under way for the sign-in (a draft left a moment ago) lands before this and goes with the rest,
         // or after it and is dropped.

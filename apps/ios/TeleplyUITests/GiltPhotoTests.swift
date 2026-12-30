@@ -16,33 +16,44 @@ final class GiltPhotoTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-TeleplyDemo", "-TeleplyStillDust", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        // As in the other walks (Walk.swift): nothing of the system's log, and what holds the app up goes into a file.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+        app.launchEnvironment["OS_ACTIVITY_MODE"] = "disable"
+        if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
+            app.launchArguments += ["-TeleplyStalls", folder + "/stalls.txt"]
+        }
         app.launch()
         func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
         func tap(_ element: XCUIElement) {
-            XCTAssertTrue(element.waitForExistence(timeout: 12))
+            XCTAssertTrue(element.waitForExistence(timeout: 20) || element.exists)
             element.tap()
         }
         tap(button("进入示例"))
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "家里的电脑")).firstMatch
-        if computer.waitForExistence(timeout: 3) { computer.tap() }
         let all = app.descendants(matching: .any)
+        let home = all["home"].firstMatch, end = Date(timeIntervalSinceNow: 90)
+        while !home.exists, !computer.exists, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        if !home.exists { tap(computer) }
         if new {
             tap(all["main.box"].firstMatch)
-            XCTAssertTrue(all["new.source.codex"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(all["new.source.codex"].firstMatch.waitForExistence(timeout: 20))
             Thread.sleep(forTimeInterval: 1)
-            XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
+            XCTAssertTrue(plus(app).waitForExistence(timeout: 20))
             return app
         }
         tap(all["home.directory"].firstMatch)
         Thread.sleep(forTimeInterval: 0.6)
         tap(all["directory.recent.claude:paper"].firstMatch)
         let input = button("page.bar.text")
-        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        XCTAssertTrue(input.waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 0.6)
         input.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息"))
-            .firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
+        let box = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息")).firstMatch
+        if !box.waitForExistence(timeout: 60) {
+            snapshot("missing-box")
+            XCTFail("The box did not stay open")
+        }
+        XCTAssertTrue(plus(app).waitForExistence(timeout: 20))
         return app
     }
 
@@ -60,18 +71,41 @@ final class GiltPhotoTests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.8)
             tap(photoMenu(app))
-            let exits = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"]))
-            XCTAssertTrue(exits.firstMatch.waitForExistence(timeout: 15))
+            guard wayOut(app, within: 60) != nil else {
+                snapshot("missing-picker")
+                return XCTFail("The photos did not come up")
+            }
+            // Its pictures and its bar settle first.
             Thread.sleep(forTimeInterval: 10)
-            // The picker also reports a non-visible exit for the other layout.
-            // Resolve the currently visible one after images and navigation are laid out.
-            guard let cancel = exits.allElementsBoundByIndex.first(where: {
-                let rect = $0.frame
-                return rect.width > 0 && rect.height > 0 && app.frame.intersects(rect) && $0.isHittable
-            }) else { snapshot("missing-cancel"); XCTFail("No visible picker exit"); return }
-            cancel.tap()
-            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
+            guard let exit = wayOut(app, within: 5) else {
+                snapshot("missing-cancel")
+                return XCTFail("No visible picker exit")
+            }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: exit.midX, dy: exit.midY)).tap()
+            let end = Date(timeIntervalSinceNow: 20)
+            while wayOut(app, within: 0) != nil, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+            if wayOut(app, within: 0) != nil {
+                snapshot("stayed")
+                return XCTFail("The photos stayed")
+            }
+            XCTAssertTrue(plus(app).waitForExistence(timeout: 12))
+        }
+        snapshot("cancelled")
+    }
+
+    /// Where the picker's way out is seen, at the upper left. It reports a second one for a layout that is not shown, its notice about
+    /// private access has a 关闭 of its own, and to ask the tester what a finger can reach failed a whole walk on a tired machine (12-30):
+    /// so it is taken by its place.
+    @MainActor private func wayOut(_ app: XCUIApplication, within seconds: TimeInterval) -> CGRect? {
+        let exits = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"]))
+        let end = Date(timeIntervalSinceNow: seconds)
+        while true {
+            let places = exits.allElementsBoundByIndex.compactMap { try? $0.snapshot().frame }
+            if let seen = places.first(where: { $0.width > 20 && $0.height > 20 && $0.minX >= 0 && $0.minY > 40 && $0.midX < 110 && $0.midY < 180 }) {
+                return seen
+            }
+            if Date() >= end { return nil }
+            Thread.sleep(forTimeInterval: 1)
         }
     }
 
@@ -94,6 +128,27 @@ final class GiltPhotoTests: XCTestCase {
 
     @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws { try pickTwo(new: false) }
 
+    /// The photos come at the first asking on a conversation that has just been opened. Every second time the page heard only then that
+    /// it was another one than before, and put them away again (12-30).
+    @MainActor func testPhotosComeAtOnce() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
+        for round in 1...5 {
+            let app = emptyEditor()
+            continueAfterFailure = true
+            plus(app).tap()
+            let photos = photoMenu(app)
+            guard photos.waitForExistence(timeout: 20) else {
+                XCTFail("No menu in round \(round)")
+                continue
+            }
+            photos.tap()
+            if wayOut(app, within: 45) == nil {
+                snapshot("none-\(round)")
+                XCTFail("The photos did not come in round \(round)")
+            }
+        }
+    }
+
     /// The plus right of the microphone, in the panel of a new conversation.
     @MainActor func testPhotosGoIntoANewConversation() throws { try pickTwo(new: true) }
 
@@ -103,25 +158,25 @@ final class GiltPhotoTests: XCTestCase {
         let app = emptyEditor(new: new), place = new ? "new-" : ""
         plus(app).tap()
         let photos = photoMenu(app)
-        XCTAssertTrue(photos.waitForExistence(timeout: 6))
+        XCTAssertTrue(photos.waitForExistence(timeout: 15))
         photos.tap()
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
         defer { snapshot(place + "end") }
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertTrue(cancel.waitForExistence(timeout: 60))
         // PhotosUI's remote grid exposes Photos as accessibility images, not necessarily cells.
         // Inspect a single immutable snapshot per pass: grid indices change as thumbnails load.
+        // While it loads, the keyboard of the text box still lies over it: two of the keys were taken for photos (12-30).
         let screen = app.frame
         var points: [CGPoint] = []
-        let deadline = Date().addingTimeInterval(45)
+        let deadline = Date().addingTimeInterval(90)
         while points.count < 2 && Date() < deadline {
             Thread.sleep(forTimeInterval: 1)
-            guard let root = try? app.snapshot() else { continue }
+            guard !app.keyboards.firstMatch.exists, let root = try? app.snapshot() else { continue }
             var pending = [root]
             points.removeAll()
             while let element = pending.popLast() {
                 pending.append(contentsOf: element.children.reversed())
-                guard element.elementType == .image || element.elementType == .cell ||
-                        element.elementType == .button || element.elementType == .other else { continue }
+                guard element.elementType == .image || element.elementType == .cell else { continue }
                 let rect = element.frame
                 guard rect.width >= screen.width * 0.18, rect.width <= screen.width * 0.53,
                       abs(rect.width - rect.height) < 12, rect.midY > 150,
@@ -139,7 +194,8 @@ final class GiltPhotoTests: XCTestCase {
             origin.withOffset(CGVector(dx: point.x - screen.minX, dy: point.y - screen.minY)).tap()
             Thread.sleep(forTimeInterval: 2)
             snapshot(place + "picking")
-            XCTAssertTrue(cancel.exists && cancel.isHittable)
+            // Whether a finger reaches it is not asked: the tester also calls covered what lies open (12-30).
+            XCTAssertTrue(cancel.exists, "The picker went after one photo")
         }
         snapshot(place + "selected")
         let add = app.buttons.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",

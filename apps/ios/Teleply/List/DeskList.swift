@@ -200,6 +200,8 @@ struct DeskAnswers: View {
                                     .padding(.horizontal, -10).padding(.vertical, -7)
                             }
                         }
+                        // The movement of the press would lay both words over each other for a moment.
+                        .animation(nil, value: again)
                 }
             }
             .buttonStyle(DeskAnswerStyle(going: going))

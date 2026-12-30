@@ -49,14 +49,27 @@ public nonisolated struct AttachmentCopy: Sendable {
         }
     }
 
+    static func isPicture(_ file: URL) -> Bool {
+        ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(file.pathExtension.lowercased())
+    }
+
+    /// What was left behind when the system ended the app in the middle of an upload.
+    static func sweep(now: Date = Date()) {
+        let fm = FileManager.default, place = fm.temporaryDirectory
+        for name in (try? fm.contentsOfDirectory(atPath: place.path)) ?? [] where name.hasPrefix("teleply-upload-") {
+            let folder = place.appendingPathComponent(name)
+            guard let last = (try? fm.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date,
+                  now.timeIntervalSince(last) > 86_400 else { continue }
+            try? fm.removeItem(at: folder)
+        }
+    }
+
     /// Only supported still-image formats take the photo route. In particular an audio or video
     /// track with cover artwork must remain the original file, with its original name and bytes.
-    static func localFile(_ source: URL) throws -> AttachmentCopy {
+    /// [shrink]: a photo goes along the size the app's own photos have.
+    static func localFile(_ source: URL, shrink: Bool = false) throws -> AttachmentCopy {
         let file = try stage(source)
-        let ext = file.pathExtension.lowercased()
-        guard ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(ext) else {
-            return AttachmentCopy(file: file, image: false)
-        }
+        guard isPicture(file) else { return AttachmentCopy(file: file, image: false) }
         #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
         guard let input = CGImageSourceCreateWithURL(file as CFURL, nil),
               CGImageSourceGetCount(input) > 0, let identifier = CGImageSourceGetType(input),
@@ -64,13 +77,42 @@ public nonisolated struct AttachmentCopy: Sendable {
             discard(file)
             throw ReadFailure("这张照片没读出来，请换一张或从手机文件里选")
         }
-        return AttachmentCopy(file: file, image: true, preview: photoPreview(of: file))
+        let photo = shrink ? shrunk(file) : file
+        return AttachmentCopy(file: photo, image: true, preview: photoPreview(of: photo))
         #else
         return AttachmentCopy(file: file, image: true)
         #endif
     }
 
     #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+    /// Shrinks a large JPEG or HEIF photo to at most 2560 px on its long edge before upload; PNG, GIF and WebP stay as-is.
+    public static func shrunk(_ file: URL) -> URL {
+        guard ["jpg", "jpeg", "heic", "heif"].contains(file.pathExtension.lowercased()) else { return file }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              max(width, height) > 2560 else { return file }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2560,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return file }
+        let base = file.deletingPathExtension().lastPathComponent
+        let output = file.deletingLastPathComponent().appendingPathComponent("\(base)-2560.jpg")
+        guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return file
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: output)
+            return file
+        }
+        try? FileManager.default.removeItem(at: file)
+        return output
+    }
+
     /// A picture's preview for its tile and Quick Look: at most 1600 px, written to WorkspaceModel.photoFolder. Its file
     /// name, or nil when the picture cannot be read (the tile then shows its icon).
     public static func photoPreview(of file: URL) -> String? {
@@ -190,6 +232,21 @@ extension AppModel {
               offersSend(owner.app), offersAttachments(owner.app) else { return false }
         let caps = conversation.control.capabilitiesNow
         return !caps.has("attachments") || caps["attachments"].bool()
+    }
+
+    /// Those of [files], in their order, that the next message of [owner] still takes.
+    public func fitting(_ files: [URL], for owner: ChatKey) -> [URL] {
+        let draft = workspace.current(owner)
+        var places = WorkspaceModel.attachmentLimit - WorkspaceModel.attachmentCount(draft)
+        var pictures = (catalog.isLegacy(owner.app) ? 5 : catalog.info(owner.app).params.maxImages)
+            - draft["uploads"].array.filter { $0["image"].bool() }.count
+        return files.filter { file in
+            let picture = AttachmentCopy.isPicture(file)
+            guard places > 0, !picture || pictures > 0 else { return false }
+            places -= 1
+            if picture { pictures -= 1 }
+            return true
+        }
     }
 
     public func beginAttachmentImport(for owner: ChatKey, count: Int) throws -> AttachmentBatch {

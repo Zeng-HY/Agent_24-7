@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import TeleplyDemo
 import TeleplyModel
@@ -82,6 +83,41 @@ struct AttachmentTests {
         await model.workspace.settle()
         #expect(model.workspace.saved["uploads"].array.count == 5)
         #expect(model.workspace.error == "最多5张图片")
+    }
+
+    /// Several long recordings side by side share the line, and the service gives up on all of them.
+    @Test func largeFilesGoUpOneAfterTheOther() async throws {
+        let transport = FirstMessageTransport(), under = Mutex((now: 0, most: 0))
+        for path in ["/api/files/upload", "/api/codex/upload"] {
+            transport.answer(path) { _ in
+                under.withLock { $0.now += 1; $0.most = max($0.most, $0.now) }
+                try await Task.sleep(for: .milliseconds(40))
+                under.withLock { $0.now -= 1 }
+                return nil
+            }
+        }
+        let model = await demoConversation("原生阅读示例", on: transport)
+        for index in 0..<4 { model.workspace.importFile(try staged("\(index).m4a", size: Int(WorkspaceModel.heavy)), name: "\(index).m4a", image: false) }
+        // One that waits for its turn is taken out: the next one does not wait for ever.
+        let rows = model.workspace.saved["uploads"].array.map { $0["local"].string() }
+        model.workspace.removeUpload(rows[2])
+        await model.workspace.settle()
+        #expect(under.withLock { $0.most } == 1 && transport.times("/api/files/upload") == 3)
+        #expect(model.workspace.saved["uploads"].array.map { $0["status"].string() } == ["ready", "ready", "ready"])
+        under.withLock { $0 = (0, 0) }
+        for index in 0..<9 { model.workspace.importFile(try staged("\(index).txt", size: 10), name: "\(index).txt", image: false) }
+        await model.workspace.settle()
+        #expect((2...WorkspaceModel.abreast).contains(under.withLock { $0.most }) && transport.times("/api/files/upload") == 12)
+    }
+
+    @Test func theRestOfManyPicturesWaits() async throws {
+        let model = await demoConversation("原生阅读示例"), owner = try #require(model.workspace.key)
+        let files = (0..<7).map { URL(fileURLWithPath: "/in/0\($0)/\($0).jpg") } + [URL(fileURLWithPath: "/in/07/a.m4a")]
+        #expect(model.fitting(files, for: owner).map(\.lastPathComponent) == ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.jpg", "a.m4a"])
+        for index in 0..<4 { model.workspace.importFile(try staged("p\(index).jpg", size: 10), name: "p\(index).jpg", image: true) }
+        await model.workspace.settle()
+        #expect(model.fitting(files, for: owner).map(\.lastPathComponent) == ["0.jpg", "a.m4a"])
+        #expect(model.fitting(Array(repeating: files[7], count: 30), for: owner).count == WorkspaceModel.attachmentLimit - 4)
     }
 
     @Test func referencesArePickedOverTheConversationAndGoWithTheSend() async throws {

@@ -10,7 +10,8 @@ import TeleplyState
 
     func matches(_ id: UUID) -> Bool { current == id && ContinuousClock.now < until }
     func clear(_ id: UUID? = nil) {
-        if id == nil || current == id { current = nil }
+        // Said on every step of a drag: nobody has to look again when nothing was armed.
+        if current != nil, id == nil || current == id { current = nil }
     }
     func move(_ id: UUID, to rect: CGRect) {
         if current == id { frame = rect }

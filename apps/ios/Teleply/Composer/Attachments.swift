@@ -1,5 +1,4 @@
 import AVFoundation
-import ImageIO
 import PhotosUI
 import QuickLook
 import SwiftUI
@@ -69,35 +68,6 @@ nonisolated func stagedIsPhoto(_ copy: URL) -> Bool {
     }
 }
 
-/// Shrinks a large JPEG or HEIF photo to at most 2560 px on its long edge before upload; PNG, GIF and WebP stay as-is.
-nonisolated func shrunkForUpload(_ file: URL) -> URL {
-    let ext = file.pathExtension.lowercased()
-    guard ["jpg", "jpeg", "heic", "heif"].contains(ext) else { return file }
-    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-          let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-          max(width, height) > 2560 else { return file }
-    let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceThumbnailMaxPixelSize: 2560,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return file }
-    let base = file.deletingPathExtension().lastPathComponent
-    let output = file.deletingLastPathComponent().appendingPathComponent("\(base)-2560.jpg")
-    guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-        return file
-    }
-    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-        try? FileManager.default.removeItem(at: output)
-        return file
-    }
-    try? FileManager.default.removeItem(at: file)
-    return output
-}
-
 // The coordinator's callback captures the reference, not a noncopyable Mutex.
 nonisolated private final class DocumentReadResult: Sendable {
     let value = Mutex<Result<URL, any Error>?>(nil)
@@ -120,7 +90,7 @@ nonisolated private func stageDocument(_ url: URL) throws -> URL {
 /// The menu can move between the collapsed bar and the editor. Only the presenter owns a picker.
 @Observable @MainActor
 final class AttachmentSession {
-    enum Source { case photos, files, camera }
+    enum Source { case photos, images, files, camera }
     struct Batch: Identifiable {
         let id = UUID()
         let key: ChatKey
@@ -137,7 +107,15 @@ final class AttachmentSession {
     var shown: Batch?
     private var importing: UUID?
     private var work: Task<Void, Never>?
+    /// The page, and the binding to its computer, that all of this was asked for on.
+    @ObservationIgnored private var place: (key: ChatKey, binding: Int)?
     var busy: Bool { menu != nil || shown != nil || importing != nil }
+
+    /// What the plus of this page offers.
+    func offer(_ key: ChatKey, app: String, onNew: Bool, model: AppModel) {
+        place = (key, model.desk.bindingID)
+        menu = MenuTarget(key: key, app: app, onNew: onNew)
+    }
 
     func open(_ source: Source, for key: ChatKey?, model: AppModel) {
         let workspace = model.workspace
@@ -150,7 +128,7 @@ final class AttachmentSession {
             workspace.error = WorkspaceModel.attachmentLimitMessage
             return
         }
-        if source == .camera, left <= 0 {
+        if (source == .camera || source == .images), left <= 0 {
             workspace.error = LF("最多%lld张图片", cap)
             return
         }
@@ -165,7 +143,18 @@ final class AttachmentSession {
                 return
             }
         }
-        shown = Batch(key: key, source: source, limit: workspace.remainingAttachments, videosOnly: left <= 0)
+        // The image shortcut must not fall back to a video-only picker at the image limit.
+        let limit = source == .images ? min(left, workspace.remainingAttachments) : workspace.remainingAttachments
+        place = (key, model.desk.bindingID)
+        shown = Batch(key: key, source: source, limit: limit, videosOnly: left <= 0)
+    }
+
+    /// Another page may stand here now: what was asked for on the one before goes. The page is asked, not the message that brings
+    /// this. SwiftUI may tell a page only the next time it is drawn that its conversation is another one than when it was made.
+    /// Asking for the photos drew it, and that put them away again before they had come (12-30).
+    func leaveIfGone(_ model: AppModel) {
+        guard let place, place.key != model.workspace.key || place.binding != model.desk.bindingID else { return }
+        cancel()
     }
 
     func cancel() {
@@ -206,7 +195,7 @@ final class AttachmentSession {
             }
             guard image else { return AttachmentCopy(file: source, image: false) }
             return await Task.detached(priority: .userInitiated) {
-                let upload = shrunkForUpload(source)
+                let upload = AttachmentCopy.shrunk(source)
                 return AttachmentCopy(file: upload, image: true, preview: AttachmentCopy.photoPreview(of: upload))
             }.value
         }
@@ -256,13 +245,13 @@ final class AttachmentSession {
 /// A single callback delivers the final ordered selection, including an empty selection on cancel.
 private struct PhotoSelection: UIViewControllerRepresentable {
     let limit: Int
-    let videosOnly: Bool
+    let filter: PHPickerFilter
     let finish: ([PHPickerResult]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var options = PHPickerConfiguration()
-        options.filter = videosOnly ? .videos : .any(of: [.images, .videos])
+        options.filter = filter
         options.selectionLimit = limit
         options.selection = .ordered
         options.preferredAssetRepresentationMode = .current
@@ -279,23 +268,22 @@ private struct PhotoSelection: UIViewControllerRepresentable {
     }
 }
 
+/// The pickers and the camera. The menu they are asked for in stands at the plus itself (AttachButton).
 struct AttachmentPresenter: ViewModifier {
     let model: AppModel
     let session: AttachmentSession
-    /// The plus shows its menu itself (AttachButton with onNew); only the pickers stand here.
-    var menuAtPlus = false
 
     func body(content: Content) -> some View {
         let batch = session.shown
         return content
             .environment(session)
-            .modifier(AttachmentMenu(model: model, session: session, here: !menuAtPlus))
             .fullScreenCover(item: Binding(get: { session.shown }, set: { next in
                 if next == nil, batch?.id == session.shown?.id { session.shown = nil }
             })) { request in
                 switch request.source {
-                case .photos:
-                    PhotoSelection(limit: request.limit, videosOnly: request.videosOnly) { results in
+                case .photos, .images:
+                    let media: PHPickerFilter = request.videosOnly ? .videos : .any(of: [.images, .videos])
+                    PhotoSelection(limit: request.limit, filter: request.source == .images ? .images : media) { results in
                         session.finish(request, results.map { .photo($0.itemProvider) }, model: model)
                     }.ignoresSafeArea()
                 case .camera:
@@ -308,8 +296,8 @@ struct AttachmentPresenter: ViewModifier {
                     }.ignoresSafeArea()
                 }
             }
-            .onChange(of: model.workspace.key) { session.cancel() }
-            .onChange(of: model.desk.bindingID) { session.cancel() }
+            .onChange(of: model.workspace.key) { session.leaveIfGone(model) }
+            .onChange(of: model.desk.bindingID) { session.leaveIfGone(model) }
     }
 }
 
@@ -317,11 +305,10 @@ struct AttachmentPresenter: ViewModifier {
 private struct AttachmentMenu: ViewModifier {
     let model: AppModel
     let session: AttachmentSession
-    let here: Bool
 
     func body(content: Content) -> some View {
         content.confirmationDialog("添加附件或引用", isPresented: Binding(
-            get: { here && session.menu != nil }, set: { if !$0 { session.menu = nil } }
+            get: { session.menu != nil }, set: { if !$0 { session.menu = nil } }
         ), presenting: session.menu) { target in
             options(target)
         }
@@ -389,10 +376,11 @@ struct AttachButton: View {
         if !generic || !onNew || model.catalog.caps(app).newAttachments {
             Button {
                 guard let key, key == workspace.key, !session.busy else { return }
-                session.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: onNew)
+                session.offer(key, app: app, onNew: onNew, model: model)
             } label: {
                 Image(systemName: "plus")
-                    .scaledFont(19, .medium)
+                    // As large as the microphone beside it, which does not grow with the type.
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(onBlack ? Color.primary : Palette.muted)
                     .padding(.leading, lead ?? 0)
                     .frame(width: onBlack ? 50 : 44, height: onBlack ? 50 : 44, alignment: lead == nil ? .center : .leading)
@@ -402,7 +390,7 @@ struct AttachButton: View {
             .disabled(!enabled || session.busy || workspace.importingAttachments)
             .accessibilityLabel(Text("添加附件或引用"))
             // Outside of the line above: what it disables would be disabled in the menu as well.
-            .modifier(AttachmentMenu(model: model, session: session, here: onNew))
+            .modifier(AttachmentMenu(model: model, session: session))
         }
     }
 }
@@ -448,6 +436,9 @@ struct AttachmentTiles: View {
     let workspace: WorkspaceModel
     let saved: JSONValue
     var control: JSONValue = .null
+    /// In the wide panel of a new conversation the row begins where the other controls do and goes out under the panel's edge. In the
+    /// composer's card it ends with the card.
+    var wide = false
     @State private var looking: URL?
 
     private struct ImageWarning {
@@ -491,11 +482,11 @@ struct AttachmentTiles: View {
                             let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
                             let statusText: String? = status == "ready" ? nil
                                 : failed ? (row["error"].string().isEmpty ? L("上传失败") : row["error"].string()) : L("上传中")
-                            Tile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
-                                 status: statusText,
-                                 failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
-                                 markName: row["image"].bool() ? nil : row["name"].string(),
-                                 preview: preview, look: { looking = $0 }) {
+                            AttachmentTile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
+                                           status: statusText,
+                                           failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
+                                           markName: row["image"].bool() ? nil : row["name"].string(),
+                                           preview: preview, look: { looking = $0 }) {
                                 workspace.removeUpload(row["local"].string())
                             }
                             .accessibilityIdentifier("composer.attachment.\(index)")
@@ -504,15 +495,16 @@ struct AttachmentTiles: View {
                             let kind = reference["kind"].string()
                             let name = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
                             let symbol = kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc"
-                            Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
-                                 markName: symbol == "doc" ? name : nil) {
+                            AttachmentTile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
+                                           markName: symbol == "doc" ? name : nil) {
                                 workspace.removeReference(reference["id"].string())
                             }
                         }
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, wide ? NewPaper.side : 6)
                     .padding(.top, 4)
                 }
+                .padding(.horizontal, wide ? -NewPaper.side - NewPaper.indent : 0)
                 .quickLookPreview($looking)
             }
         }
@@ -541,78 +533,15 @@ struct AttachmentTiles: View {
     }
 }
 
-private struct Tile: View {
-    let symbol: String
-    let name: String
-    let status: String?
-    let failed: Bool
-    let removeLabel: String
-    /// A file's own name, when its type's mark is drawn instead of [symbol] (§4.2).
-    var markName: String? = nil
-    /// A picture's preview: shown in place of its icon and name, opened large when tapped.
-    var preview: URL?
-    var look: (URL) -> Void = { _ in }
-    let remove: () -> Void
-    @State private var thumbnail: UIImage?
+/// Something is being read. The sign for it stands at the left of the title's line, where it moves nothing below.
+struct ReadingMark: ToolbarContent {
+    let busy: Bool
 
-    var body: some View {
-        HStack(spacing: 6) {
-            if let preview, let thumbnail {
-                Button { look(preview) } label: {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 4)
-                .accessibilityLabel(Text(LF("放大看 %@", name)))
-            } else if let markName {
-                FileTypeIcon(name: markName, size: 24)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(failed ? Palette.danger : Palette.muted)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                if thumbnail == nil {
-                    // The whole name: two files of a job often differ only in their last words.
-                    Text(name)
-                        .captionFont()
-                        .foregroundStyle(Palette.ink)
-                }
-                if let status {
-                    Text(L(status))
-                        .scaledFont(11, relativeTo: .caption2)
-                        .foregroundStyle(failed ? Palette.danger : Palette.muted)
-                        .lineLimit(1)
-                }
-            }
-            Button(action: remove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(removeLabel))
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if busy { ProgressView() }
         }
-        .padding(.leading, thumbnail == nil ? 10 : 4)
-        .frame(maxWidth: 200, alignment: .leading)
-        .background(failed ? Palette.stopFill : Palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(status.map { LF("%@，%@", name, L($0)) } ?? name))
-        // Drawn small from the preview, away from the screen.
-        .task(id: preview) {
-            thumbnail = nil
-            guard let preview else { return }
-            let image = await UIImage(contentsOfFile: preview.path)?.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
-            if !Task.isCancelled { thumbnail = image }
-        }
+        .sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -636,7 +565,6 @@ struct PickerSheet: View {
         NavigationStack(path: filePath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if workspace.paneBusy && workspace.picker != "file" { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError, workspace.picker != "file" {
                         Text(L(error))
                             .noteFont()
@@ -655,6 +583,7 @@ struct PickerSheet: View {
             .navigationTitle(LK(name == "remote" ? "从电脑选择文件" : name == "skill" ? "引用技能" : "引用对话"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ReadingMark(busy: workspace.paneBusy && workspace.picker != "file")
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }

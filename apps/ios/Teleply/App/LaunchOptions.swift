@@ -1,8 +1,5 @@
 import Foundation
 import SwiftUI
-import Synchronization
-import TeleplyDemo
-import TeleplyModel
 
 /// Launch switches for the screenshot tour (plan: 云端检查). Only debug builds read them; a TestFlight build
 /// always talks to the real service and follows the 外观 setting.
@@ -26,6 +23,9 @@ enum LaunchOptions {
     static var skipsGuidance: Bool {
         recordingDemo || usesDemo || unreachable || globalShots || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
     }
+
+    /// -TeleplyExampleNote: the walks see what somebody who only looks round is told, too.
+    static var exampleNote: Bool { flag("-TeleplyExampleNote") }
 
     /// -TeleplyRecordingDemo, or TELEPLY_RECORDING_DEMO=1 in the environment: PreviewRecording sets both (build
     /// 6b0ea5f1's Chinese take came up as an ordinary first launch, introduction and all).
@@ -77,11 +77,21 @@ enum LaunchOptions {
     }
 
     /// -TeleplyUnhurried: for the simulated finger, which needs a second or two for every look at the screen: words just said can be
-    /// taken back for twelve seconds, and what the sample's computer is doing at the start takes four times as long.
+    /// taken back for twelve seconds, and what the sample's computer is doing at the start goes on for minutes, however late the app
+    /// itself came up.
     nonisolated static var unhurried: Bool { flag("-TeleplyUnhurried") }
+
+    /// -TeleplyCountdown <seconds>: how long the words of 语音提问 stand on the capsule before they go out, for a walk that taps them.
+    static var countdown: Double {
+        let seconds = UserDefaults.standard.double(forKey: "TeleplyCountdown")
+        return seconds > 0 ? seconds : 12
+    }
 
     /// -TeleplyStillDust: the gold bar and its dust draw one frame and rest, as with 减弱动态效果, for the simulated finger.
     nonisolated static var stillDust: Bool { flag("-TeleplyStillDust") }
+
+    /// -TeleplyDeafPanel: SwiftUI does not tell the panel of a new conversation of the keyboard, so that it has to find it by itself.
+    nonisolated static var deafPanel: Bool { flag("-TeleplyDeafPanel") }
 
     /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
     static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
@@ -89,13 +99,20 @@ enum LaunchOptions {
     /// The phone's language is English, for the words in those pictures.
     nonisolated static var english: Bool { Locale.preferredLanguages.first?.hasPrefix("en") == true }
 
-    /// How the app talks to the service: URLSession with connection recovery and per-request diagnostics; for the screenshots
-    /// a demo service that is down.
-    static func transport() -> any RelayTransport {
-        if unreachable { return DemoTransport(unreachable: true) }
-        let sessions = URLSessionTransport(log: .shared)
-        return FreshConnections(base: LoggedTransport(base: sessions, log: .shared), pools: sessions)
+    /// -TeleplyShareWalk <n>: the system's share sheet comes up with n sample recordings when a walk asks for it (ShareTour). 0: none.
+    /// -TeleplySharePictures: large photos instead. -TeleplyShareMixed: handed over in every way another app may choose. -TeleplyShareSaid:
+    /// the sheet asks what they are.
+    nonisolated static var shareWalk: Int {
+        #if DEBUG
+        return UserDefaults.standard.integer(forKey: "TeleplyShareWalk")
+        #else
+        return 0
+        #endif
     }
+
+    nonisolated static var sharePictures: Bool { flag("-TeleplySharePictures") }
+    nonisolated static var shareMixed: Bool { flag("-TeleplyShareMixed") }
+    nonisolated static var shareSaid: Bool { flag("-TeleplyShareSaid") }
 
     /// -TeleplyAppearance light|dark overrides 外观 for the screenshots.
     static var colorScheme: ColorScheme? {
@@ -108,32 +125,6 @@ enum LaunchOptions {
         #else
         return nil
         #endif
-    }
-}
-
-/// The local demo's computer for this run of the app (开发者选项 → 本地示例): each opening starts a fresh one;
-/// 示例网络 changes how it answers, also for the one in use.
-nonisolated final class DemoHolder: Sendable {
-    static let shared = DemoHolder()
-    private let world = Mutex<DemoWorld?>(nil)
-    private let chosen = Mutex(DemoNetwork.instant)
-
-    func fresh() -> any RelayTransport {
-        let next = LaunchOptions.siteShots
-            ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
-            : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo,
-                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english, pace: LaunchOptions.unhurried ? 12 : 1))
-        next.network = chosen.withLock { $0 }
-        world.withLock { $0 = next }
-        return DemoTransport(world: next)
-    }
-
-    var network: DemoNetwork {
-        get { chosen.withLock { $0 } }
-        set {
-            chosen.withLock { $0 = newValue }
-            world.withLock { $0?.network = newValue }
-        }
     }
 }
 

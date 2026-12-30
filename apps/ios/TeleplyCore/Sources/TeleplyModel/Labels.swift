@@ -41,23 +41,19 @@ public enum Labels {
         return "\(parts.month ?? 0)-\(parts.day ?? 0) \(hhmm)"
     }
 
-    /// Token counts: 16.9万 from ten thousand on, one decimal, no ".0" (Android wan).
-    public static func wan(_ value: Int64) -> String {
-        guard value >= 10_000 else { return String(value) }
-        let text = String(format: "%.1f", Double(value) / 10_000)
-        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + (english ? "K" : "万")
+    /// Token counts: 16.9万 from ten thousand on, one decimal, no ".0" (Android wan). English counts in thousands and millions.
+    public static func wan(_ value: Int64) -> String { wan(value, english: english) }
+
+    static func wan(_ value: Int64, english: Bool) -> String {
+        guard value >= (english ? 1_000 : 10_000) else { return String(value) }
+        let (unit, sign) = !english ? (10_000.0, "万") : value < 999_950 ? (1_000.0, "K") : (1_000_000.0, "M")
+        let text = String(format: "%.1f", Double(value) / unit)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + sign
     }
 
-    /// Reasoning effort in Chinese, as 会话状态 shows it.
+    /// How deep it thinks, as 会话状态 shows it: the same words as on the model's chip.
     public static func effort(_ value: String) -> String {
-        switch value.lowercased() {
-        case "minimal": return english ? "Minimal" : "极低"
-        case "low": return english ? "Low" : "低"
-        case "medium": return english ? "Medium" : "中"
-        case "high": return english ? "High" : "高"
-        case "xhigh", "max": return english ? "Extra high" : "极高"
-        case "persistent": return "∞"
-        default: return value
-        }
+        let id = value.lowercased(), name = effortName(id)
+        return name == id ? value : name
     }
 }

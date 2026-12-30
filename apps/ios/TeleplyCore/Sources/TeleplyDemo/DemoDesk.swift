@@ -126,6 +126,7 @@ struct DemoDeskChat: Sendable {
     var row = ""
     var parent = ""
     var program = false
+    var archived = false
     var seen = true
     var version = 1
     var state = "done"
@@ -262,6 +263,8 @@ private struct ComputerState: Sendable {
     var seq = 0
     var hidden: Set<String> = []
     var pins = ["one:deepseek:rent"]
+    /// Every main conversation has a row of its own.
+    var threads = false
     var programsAsked = false
     var created: [String: JSONValue] = [:]
     var receipts: [String: JSONValue] = [:]
@@ -272,11 +275,14 @@ private struct ComputerState: Sendable {
         files = story.files
         chats = Dictionary(uniqueKeysWithValues: story.chats.map { ($0.key, $0) })
         #if DEBUG
-        // Conversations under others, for the walks through the list (WalkCase).
+        // Conversations under others, a row for each main one, as today's computers send them: for the walks (WalkCase).
         if ProcessInfo.processInfo.arguments.contains("-TeleplyDemoFamily") {
             for (row, head) in [("obj:paper", "claude:paper"), ("obj:move", "codex:list")] {
                 for (key, chat) in chats where chat.row == row && key != head { chats[key]?.parent = head }
             }
+            for (key, chat) in chats { chats[key]?.row = "thread:" + (chat.parent.isEmpty ? key : chat.parent) }
+            pins = ["thread:deepseek:rent"]
+            threads = true
         }
         #endif
         for (key, chat) in chats where chat.state == "running" {
@@ -300,7 +306,7 @@ private struct ComputerState: Sendable {
     }
 
     var listed: [DemoDeskChat] {
-        chats.values.filter { !$0.program && !hidden.contains($0.row) }.sorted { ($0.at, $0.key) > ($1.at, $1.key) }
+        chats.values.filter { !$0.program && !$0.archived && !hidden.contains($0.row) }.sorted { ($0.at, $0.key) > ($1.at, $1.key) }
     }
 
     func row(_ id: String, _ members: [DemoDeskChat], all: Bool = false) -> JSONValue {
@@ -310,7 +316,8 @@ private struct ComputerState: Sendable {
         let pinned = pins.contains(id)
         let cap = ordered.contains { !$0.parent.isEmpty } ? 20 : 8
         let apps = Set(ordered.map(\.app)).sorted()
-        return ["id": .string(id), "kind": .string(id.hasPrefix("obj:") ? "object" : "one"), "name": .string(name),
+        let kind = id.hasPrefix("thread:") ? "thread" : id.hasPrefix("obj:") ? "object" : "one"
+        return ["id": .string(id), "kind": .string(kind), "name": .string(name),
                 "pinned": .bool(pinned), "rank": .number(waiting ? 0 : pinned ? 1 : 2), "at": .number(Double(ordered.first?.at ?? 0)),
                 "count": .number(Double(ordered.count)), "apps": .array(apps.map(JSONValue.string)),
                 "items": .array(ordered.prefix(all ? ordered.count : cap).map(\.item))]
@@ -396,6 +403,11 @@ private extension ComputerState {
                 var capabilities = agent["capabilities"].object
                 capabilities["send_modes"] = ["send", "steer"]
                 capabilities["steer"] = true
+                if agent["id"] == "antigravity" {
+                    // What a new conversation can take with it, as the real one says it (agents/antigravity.py).
+                    capabilities["settings"] = ["model", "permission"]
+                    for name in ["new_projectless", "new_permission_options", "new_attachments"] { capabilities[name] = true }
+                }
                 fields["capabilities"] = .object(capabilities)
                 if story.english {
                     var ui = agent["ui"].object
@@ -471,6 +483,7 @@ private extension ComputerState {
         case "/api/chat/new/options", "/api/agents/antigravity/options":
             // Keep simulator tests on the same capability and receipt contract as a connected computer.
             let native = route == "/api/chat/new/options"
+            let app = native ? app : "antigravity"
             let desktop = native && (app == "codex" || app == "claude")
             let advanced = desktop && app == "codex"
             let choices = story.choices(app)["model"]["options"].array
@@ -481,22 +494,34 @@ private extension ComputerState {
                 case ("claude", 1): levels = ["low", "medium", "high", "xhigh", "max"]
                 case ("deepseek", 0): levels = ["off", "low", "high", "max"]
                 case ("deepseek", 1): levels = ["low", "high", "max"]
+                case ("antigravity", _): levels = ["high", "medium", "low"]
                 default: levels = ["low", "medium", "high"]
                 }
                 return ["id": row["value"], "label": row["label"], "supports_fast": .bool(advanced && index == 0),
                         "default_effort": advanced ? "medium" : "high",
-                        "efforts": .array(levels.map { ["id": .string($0), "label": .string($0)] })]
+                        "efforts": .array(levels.map { ["id": .string($0), "label": .string(native ? $0 : $0.capitalized)] })]
             }
             let groups: [JSONValue] = folders.map { ["id": $0["path"], "name": $0["name"], "folders": [$0["path"]]] }
             var options: [String: JSONValue] = [
-                "models": .array(native ? models : []), "projects": .array(groups),
-                "default_model_id": native ? models.first?["id"] ?? "" : "",
+                "models": .array(models), "projects": .array(groups),
+                "default_model_id": models.first?["id"] ?? "",
                 "teleply_new": ["create_folder": .bool(desktop), "parent_label": "Demo Projects",
                                 "plan": .bool(desktop), "managed": .bool(advanced),
                                 "goal": .bool(advanced), "fast": .bool(advanced)],
                 "default_project": groups.first?["id"] ?? ""
             ]
             if advanced { options["default_effort_id"] = "medium" }
+            if !native {
+                let asks = story.word("运行命令前问你", "Ask before running commands")
+                options["permissions"] = [
+                    "options": [["value": "turbo", "name": .string(story.word("全自动", "Full access")), "confirm": true,
+                                 "description": .string(story.word("运行命令、改文件都不问你", "Runs commands and edits files without asking"))],
+                                ["value": "auto", "name": .string(asks), "confirm": false,
+                                 "description": .string(story.word("改项目里的文件不问，运行命令前先问你", "Edits project files freely, asks before commands"))]],
+                    "effective_value": "auto",
+                    "default_label": .string(story.word("跟电脑上的设置（现在是：运行命令前问你）", "As set on the computer (now: ask before running commands)"))
+                ]
+            }
             result = .object(options)
         case "/api/console/layout":
             let keys = pins.compactMap { pin in listed.first { $0.row == pin && $0.parent.isEmpty }?.key }
@@ -520,7 +545,12 @@ private extension ComputerState {
     }
 
     var folders: [JSONValue] {
-        Set(listed.map(\.folder)).sorted().filter { !$0.isEmpty }.map { ["path": .string("Demo/" + $0), "name": .string($0)] }
+        var names = Set(listed.map(\.folder)).sorted().filter { !$0.isEmpty }
+        if DemoDeskStory.folderCases {
+            names.removeAll { $0 == story.goneFolder }
+            names += [story.word("读书笔记", "Reading notes"), story.word("家庭账本", "Household budget"), story.leavingFolder]
+        }
+        return names.map { ["path": .string("Demo/" + $0), "name": .string($0)] }
     }
 
     func projects() -> JSONValue {
@@ -591,6 +621,7 @@ private extension ComputerState {
             return send(app + ":" + id, body, rid)
         case "/api/desk/answer": return answer(key, body, rid)
         case "/api/desk/pin", "/api/desk/name", "/api/desk/hide": return edit(route, body)
+        case "/api/chat/archive", "/api/chat/unarchive": return archive(body["app"].string() + ":" + id, route.hasSuffix("/archive"))
         case "/api/desk/look", "/api/desk/warm", "/api/desk/seen", "/api/desk/stop", "/api/desk/set", "/api/desk/queue":
             break
         default: return nil
@@ -643,7 +674,9 @@ private extension ComputerState {
     }
 
     mutating func edit(_ route: String, _ body: JSONValue) -> RelayResponse {
-        let id = body["id"].string(), on = body["on"].bool()
+        let asked = body["id"].string(), on = body["on"].bool()
+        // A thread names one conversation, whatever stands under it.
+        let id = route == "/api/desk/name" && asked.hasPrefix("thread:") ? String(asked.dropFirst("thread:".count)) : asked
         let rowID = chats[id]?.row ?? id
         let members = chats.values.filter { $0.row == rowID }
         guard !members.isEmpty else { return missing }
@@ -677,6 +710,16 @@ private extension ComputerState {
             }
             return DemoTransport.json(["ok": true, "id": .string(id), "name": .string(name)])
         }
+    }
+
+    /// Put away with all that stands under it, and back again.
+    mutating func archive(_ key: String, _ away: Bool) -> RelayResponse {
+        guard let chat = chats[key] else { return missing }
+        if away, chat.active {
+            return DemoTransport.json(["error": .string(story.word("这个对话正在运行，先停止这一轮再归档", "Stop this turn before archiving the conversation."))], status: 400)
+        }
+        for other in chats.values where other.key == key || other.parent == key { chats[other.key]?.archived = away }
+        return DemoTransport.json(["ok": true, "app": .string(chat.app), "id": .string(chat.id), "archived": .bool(away)])
     }
 
     mutating func answer(_ key: String, _ body: JSONValue, _ rid: String) -> RelayResponse {
@@ -730,15 +773,20 @@ private extension ComputerState {
         let app = route == "/api/agents/antigravity/create" ? "antigravity" : requested.isEmpty ? "codex" : requested
         let id = (side ? "side-" : "new-") + String(chats.count + 1)
         let text = body["text"].string()
-        let words = String(DeskWords.oneLine(text).prefix(12))
+        let line = DeskWords.oneLine(text)
+        let words = line.count > 26 ? line.prefix(25) + "…" : line
         let title = words.isEmpty ? story.word("新的一件", "Something new") : words
         let path = body["folder"].string().replacingOccurrences(of: "\\", with: "/")
         let name = body["new_folder"].string()
+        if DemoDeskStory.folderCases, name.isEmpty, path.hasSuffix("/" + story.leavingFolder) {
+            return DemoTransport.json(["state": "failed", "not_submitted": true, "can_retry": false,
+                                       "message": "文件夹已移除或不存在，请重新选择项目文件夹"])
+        }
         let folder = name.isEmpty ? (body["projectless"].bool() ? "" : String(path.split(separator: "/").last ?? "")) : name
         var chat = DemoDeskChat(id: id, app: app, name: original?.name ?? title, matter: side ? title : "",
                                 folder: original?.folder ?? folder, at: now)
         chat.parent = original?.key ?? ""
-        chat.row = original?.row ?? "one:" + chat.key
+        chat.row = original?.row ?? (threads ? "thread:" : "one:") + chat.key
         chat.picks = story.defaults(app)
         for key in ["model", "effort", "speed"] {
             let value = body["settings"][key].string()

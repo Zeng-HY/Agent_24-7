@@ -46,11 +46,7 @@ extension AppModel {
 
     /// The open conversation the way the first page knows it. Nil when none is open, and on the page of one the computer still
     /// makes.
-    public var openItem: DeskItem? {
-        guard screen == .reading, let chat, !isNewPage(chat.id) else { return nil }
-        let key = rowKey(chat)
-        return row(of: key)?.items.first { $0.key == key } ?? DeskItem(key: key, title: chat.title, at: chat.updated)
-    }
+    public var openItem: DeskItem? { screen == .reading ? shownItem : nil }
 
     /// All conversations of a row, those the row itself carries when the computer cannot be asked.
     public func conversations(of row: DeskRow) async -> [DeskItem] {
@@ -133,7 +129,7 @@ extension AppModel {
                     failed(Labels.pick("打开文件超时，请重试", english: "Opening the file timed out. Try again."))
                     return
                 }
-                if here, workspace.key == target, workspace.ready {
+                if here, !pageOpening, workspace.key == target, workspace.ready {
                     guard made.file.open, !made.file.rest else {
                         workspace.panel("files")
                         return
@@ -202,7 +198,13 @@ extension AppModel {
 
     /// The folders this phone used last for [app] on this computer, the newest first, at most six.
     public func freshFolders(_ app: String) -> [(path: String, name: String)] {
-        freshSettings["folders"][app].array.prefix(6).map { ($0.string(), lastPathPart($0.string())) }
+        freshSettings["folders"][app].array.prefix(6).map { ($0.string(), folderTail($0.string())) }
+    }
+
+    /// The order of the card's folders: those used from this phone ([kept]: whatever the computer was), then those the newest
+    /// conversations work in.
+    public func folderTurns(_ app: String, kept: [String] = []) -> [String] {
+        freshFolders(app).map(\.path) + kept + (desk.on ? desk.book : shelf.book).places
     }
 
     /// Remembers what a new conversation was begun with.
@@ -256,7 +258,7 @@ extension AppModel {
                                               "text": .string(text), "attachments": [], "references": []]
             if loose { body["projectless"] = true }
             let progress = Labels.pick("正在创建对话…", english: "Creating conversation…")
-            let job = NewJob(request: words.id, app: app, folder: path, projectless: loose, label: lastPathPart(path), text: text,
+            let job = NewJob(request: words.id, app: app, folder: path, projectless: loose, label: folderTail(path), text: text,
                              body: .object(body), pending: ["state": "creating", "message": .string(progress)], created: services.now())
             jobs.submit(job)
             rememberFresh(app: app, folder: path, projectless: loose)
@@ -328,8 +330,8 @@ extension AppModel {
         guard conversation.key == origin, chat?.id == source.id, screen == .reading, self.device?.id == device.id else { return }
         loadTree(force: true)
         operation(.reading) { [weak self] g in
-            guard let self else { return }
-            await self.useSource(child.app)
+            guard let self, self.current(g) else { return }
+            self.useSource(child.app)
             try await self.readChat(g, child)
             guard self.current(g) else { return }
             self.live()
@@ -359,18 +361,7 @@ extension AppModel {
             return before.isEmpty ? words.text : before + "\n\n" + words.text
         }
         if chat == "@new" {
-            Task {
-                var stored = workspace.demo[key] ?? [:]
-                if !synthetic, workspace.cache[key] == nil {
-                    let text = await services.store.detail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "workspace")
-                    stored = text.map(jsonValue) ?? [:]
-                }
-                if workspace.key == key, !workspace.ready { await workspace.read?.value }
-                var next = (workspace.cache[key] ?? stored).object
-                next["first_message"] = .string(appended(to: next["first_message"]?.string() ?? ""))
-                workspace.modes[key] = synthetic
-                await workspace.persist(key, .object(next))
-            }
+            Task { await keepNew(words.text, key: key) }
         } else if case .answer = words.target, conversation.key == key, conversation.ready {
             conversation.replaceDraft(appended(to: conversation.draft))
             noteDraft(key, conversation.draft)

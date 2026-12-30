@@ -24,6 +24,15 @@ public struct NewChatOptions {
         current && options["teleply_new"][name] == .bool(true)
     }
 
+    /// Where the computer makes them, in its own words.
+    public var folderParent: String { options["teleply_new"]["parent_label"].string() }
+
+    /// It may begin in no project; the computer makes a folder for it by itself (默认文件夹).
+    public var offersDefault: Bool { caps.newProjectless }
+
+    /// The computer says nothing about making folders, an older Teleply there: the line stays and a tap says why.
+    public var folderSilent: Bool { current && ["codex", "claude"].contains(app) && !options.has("teleply_new") }
+
     public var models: [JSONValue] {
         guard caps.settings.contains("model") else { return [] }
         return options["models"].array.filter { !$0["id"].string().isEmpty }
@@ -56,10 +65,10 @@ public struct NewChatOptions {
     public var efforts: [JSONValue] { Self.efforts(of: model) }
 
     static func efforts(of row: JSONValue) -> [JSONValue] {
-        row["efforts"].array.filter {
+        lowFirst(row["efforts"].array.filter {
             let id = $0["id"].string().lowercased()
             return !id.isEmpty && id != "persistent"
-        }
+        }) { $0["id"].string() }
     }
 
     public var effort: String {
@@ -81,8 +90,14 @@ public struct NewChatOptions {
 
     public var offersFast: Bool { offersFast(model) }
 
-    public func offersFast(_ row: JSONValue) -> Bool {
-        guard offers("fast"), row.isObject else { return false }
+    /// The computer's list of this time is still on its way, and the last one had Fast for this model: its button keeps its place,
+    /// so that nothing moves when the answer comes.
+    public var expectsFast: Bool { !current && options["teleply_new"]["fast"] == .bool(true) && takesFast(model) }
+
+    public func offersFast(_ row: JSONValue) -> Bool { offers("fast") && takesFast(row) }
+
+    private func takesFast(_ row: JSONValue) -> Bool {
+        guard row.isObject else { return false }
         let names = ["id", "label", "model_id", "name"].map { row[$0].string().lowercased() }
         if names.contains(where: { $0.range(of: #"opus[\s._-]*5[._-]6(?!\d)"#, options: .regularExpression) != nil }) { return false }
         if let support = row.object["supports_fast"] { return support == .bool(true) }
@@ -93,10 +108,11 @@ public struct NewChatOptions {
 
     public var permissionRows: [JSONValue] {
         guard caps.offersNewPermission(app) else { return [] }
-        return permissions["options"].array.filter {
+        let rows = permissions["options"].array.filter {
             let value = $0["value"].string()
             return !value.isEmpty && value != "plan"
         }
+        return riskyLast(rows, risky: Self.dangerous)
     }
 
     public static func dangerous(_ row: JSONValue) -> Bool {
@@ -107,11 +123,11 @@ public struct NewChatOptions {
         guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               name.utf16.count <= 255, !name.hasSuffix("."),
               name.rangeOfCharacter(from: CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)) == nil else {
-            return Labels.pick("请输入单个文件夹名称，不能含路径、首尾空格或结尾的点", english: "Enter one folder name without a path, surrounding spaces or a final period.")
+            return Labels.pick("只填一个文件夹名，不能含路径、首尾空格或结尾的点", english: "Enter one folder name without a path, surrounding spaces or a final period.")
         }
         let stem = String(name.prefix { $0 != "." }).trimmingCharacters(in: .whitespaces).uppercased()
-        if stem.range(of: #"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$"#, options: .regularExpression) != nil {
-            return Labels.pick("这是 Windows 保留名，请换一个名称", english: "Choose a different name. Windows reserves this one.")
+        if stem.range(of: #"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|COM[0-9¹²³]|LPT[0-9¹²³])$"#, options: .regularExpression) != nil {
+            return Labels.pick("这是 Windows 保留名，请换一个", english: "Windows reserves this name. Choose another.")
         }
         return nil
     }

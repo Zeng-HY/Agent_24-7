@@ -246,7 +246,7 @@ private struct CodexQuestionCard: View {
                     CardStatus(text: "答案已提交，等 Codex 接着做")
                 }
                 if let error = workspace.error {
-                    Text(L(error))
+                    Text(verbatim: said(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -353,7 +353,7 @@ private struct CodexApprovalCard: View {
                     CardStatus(text: "已交给 Codex")
                 }
                 if let error = workspace.error {
-                    Text(L(error))
+                    Text(verbatim: said(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }

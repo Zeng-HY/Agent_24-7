@@ -107,7 +107,7 @@ struct PageBar<Plus: View>: View {
     private func resting(_ rec: DeskRecord?) -> some View {
         let draft = model.conversation.draft
         return VStack(spacing: 6) {
-            if let error = model.workspace.error { Text(verbatim: error).font(.footnote).foregroundStyle(.red) }
+            if let error = model.workspace.error { Text(verbatim: said(error)).font(.footnote).foregroundStyle(.red) }
             if barPlace(model, stage, beside: beside, about: nil) == .page, model.notice == nil || rec == nil,
                barLine(model, stage) != nil {
                 BarLine(model: model) { EmptyView() }
@@ -162,46 +162,5 @@ struct PageBar<Plus: View>: View {
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 8)
-    }
-}
-
-struct OtherDiscs: View {
-    let model: AppModel
-    let limit: Int
-
-    private struct Light: Identifiable {
-        let item: DeskItem
-        let name: String
-        let ring: AgentDisc.Ring
-        nonisolated var id: String { item.key }
-    }
-
-    private var lights: [Light] {
-        let board = model.home
-        let key = model.openItem?.key
-        var result: [Light] = []
-        for ask in board.asks where ask.id != key {
-            result.append(Light(item: ask.item, name: ask.name, ring: .ask))
-            if result.count == limit { return result }
-        }
-        for thing in board.things where thing.fresh && thing.top.key != key {
-            result.append(Light(item: thing.top, name: thing.name, ring: .fresh))
-            if result.count == limit { break }
-        }
-        return result
-    }
-
-    var body: some View {
-        ForEach(Array(lights.enumerated()), id: \.element.id) { index, light in
-            let label = light.ring == .ask ? LF("%@，等你回答", light.name) : LF("%@，做完了，还没看", light.name)
-            Button { model.open(light.item) } label: {
-                AgentDisc(app: light.item.app, size: 34, ring: light.ring, onBlack: false)
-                    .frame(width: 44, height: Look.barRow)
-                    .contentShape(Rectangle())
-            }
-            .id(index)
-            .accessibilityLabel(Text(verbatim: label))
-            .accessibilityIdentifier("page.other.\(index)")
-        }
     }
 }

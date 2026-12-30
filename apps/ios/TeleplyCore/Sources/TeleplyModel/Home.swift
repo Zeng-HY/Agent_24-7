@@ -649,6 +649,14 @@ public enum SayTarget: Sendable, Equatable {
         }
     }
 
+    /// The conversation in words: the thing it belongs to, then its own title. The computer mostly begins a title with the thing
+    /// already, and then the thing is not said twice.
+    public func name(under thing: String) -> String {
+        let title = item?.title ?? ""
+        if title.isEmpty { return thing }
+        return thing.isEmpty || title.hasPrefix(thing) ? title : thing + " · " + title
+    }
+
     /// The same words to another assistant: a new conversation simply begins there; one that goes on is handed over.
     public func given(to app: String) -> SayTarget {
         switch self {

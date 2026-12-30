@@ -116,6 +116,9 @@ public final class WorkspaceModel {
     @ObservationIgnored var listing: (key: ChatKey, items: [JSONValue])?
     /// Uploads under way by their row's local id; removing the row stops its upload.
     @ObservationIgnored var uploadTasks: [String: Task<Void, Never>] = [:]
+    /// The last of the large ones, and the last few of the others: whoever comes next goes up behind them.
+    @ObservationIgnored var heavyLine: Task<Void, Never>?
+    @ObservationIgnored var lightLine: [Task<Void, Never>] = []
     // A selection may still be copying from Photos when its page has disappeared.
     var attachmentImports: [ChatKey: UUID] = [:]
     @ObservationIgnored var importFailures: [ChatKey: String] = [:]
@@ -138,13 +141,15 @@ public final class WorkspaceModel {
     @ObservationIgnored var clientGeneration = -1
     /// The assistants of the computer in use, as AppModel last read them: this model's own copy (handoff 第三段), so
     /// its menus, actions, uploads and new-conversation fields never read the process-wide snapshot.
-    @ObservationIgnored var catalog: AgentCatalogSnapshot = .builtin
+    @ObservationIgnored public internal(set) var catalog: AgentCatalogSnapshot = .builtin
     @ObservationIgnored var synthetic = false
     @ObservationIgnored var generation = 0
     @ObservationIgnored var read: Task<Void, Never>?
     @ObservationIgnored var choiceRead: Task<Void, Never>?
     @ObservationIgnored var work: Task<Void, Never>?
     @ObservationIgnored var cache: [ChatKey: JSONValue] = [:]
+    /// The drafts of the assistants the panel can go to, being read.
+    @ObservationIgnored var ahead: Task<Void, Never>?
     @ObservationIgnored var demo: [ChatKey: JSONValue] = [:]
     /// Whether each workspace belongs to the local demo (kept in memory) or a real computer (kept in the store).
     @ObservationIgnored var modes: [ChatKey: Bool] = [:]
@@ -163,11 +168,24 @@ public final class WorkspaceModel {
     /// When an assistant's lists last came, and when the main page last asked for them; each on which connection.
     @ObservationIgnored var newReadAt: [ChatKey: (at: Int64, connection: Int)] = [:]
     @ObservationIgnored var newAskedAt: [ChatKey: (at: Int64, connection: Int)] = [:]
+    /// The same for the folders of the assistants that list them apart (WorkspaceModel+Folders).
+    var foldersCurrent = false
+    var foldersReading = false
+    @ObservationIgnored var foldersReadAt: [ChatKey: (at: Int64, connection: Int)] = [:]
+    /// The folder wanted, while it is not known which of the computer's that is; the panel asks when there is none.
+    public internal(set) var wish: FolderWish?
+    /// The folder chosen on purpose since the panel opened, not the one it opened with: it goes along to another assistant.
+    @ObservationIgnored var folderAim: FolderWish?
+    /// Where the draft was to work before a wanted folder was taken over without the computer's word for it.
+    @ObservationIgnored var folderBefore: (path: String, projectless: Bool, name: String)?
     static let newListFresh: Int64 = 600_000
     static let newListAgain: Int64 = 60_000
 
-    func newListIsFresh(_ key: ChatKey) -> Bool {
-        guard let last = newReadAt[key], last.connection == clientGeneration else { return false }
+    func newListIsFresh(_ key: ChatKey) -> Bool { isRecent(newReadAt[key]) }
+    func foldersAreFresh(_ key: ChatKey) -> Bool { isRecent(foldersReadAt[key]) }
+
+    private func isRecent(_ last: (at: Int64, connection: Int)?) -> Bool {
+        guard let last, last.connection == clientGeneration else { return false }
         return (0..<Self.newListFresh).contains(now() - last.at)
     }
 
@@ -195,6 +213,13 @@ public final class WorkspaceModel {
         for list in Array(newReads.values) { await list.value }
         for upload in Array(uploadTasks.values) { await upload.value }
         await writing?.value
+    }
+
+    /// See AppModel.live().
+    func tellAgain() {
+        withMutation(keyPath: \.key) {}
+        withMutation(keyPath: \.ready) {}
+        withMutation(keyPath: \.saved) {}
     }
 
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, synthetic: Bool) {
@@ -230,6 +255,9 @@ public final class WorkspaceModel {
         self.clientGeneration = clientGeneration
         newOptionsReading = false
         newOptionsCurrent = next.map { $0.chat == "@new" && newListIsFresh($0) } ?? false
+        foldersReading = false
+        foldersCurrent = next.map { $0.chat == "@new" && foldersAreFresh($0) } ?? false
+        forgetFolder()
         self.synthetic = synthetic
         ready = false
         busy = false
@@ -243,30 +271,18 @@ public final class WorkspaceModel {
         guard let next else { return }
         let sameDraft = modes[next] == synthetic
         modes[next] = synthetic
+        // A new conversation's draft that this phone holds in memory, lists and all, stands there at once: when the panel goes to another
+        // assistant, none of its rows is empty in between, and its words keep the keyboard.
+        if sameDraft, next.chat == "@new", let draft = cache[next], synthetic || lists[next] != nil {
+            read = nil
+            stand(next, draft)
+            return
+        }
         read = Task { [weak self] in
             guard let self else { return }
-            var stored: JSONValue
-            if synthetic {
-                stored = self.demo[next] ?? [:]
-            } else {
-                let text = await self.store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "workspace")
-                stored = text.map(jsonValue) ?? [:]
-            }
-            // An upload the app stopped in the middle of did not finish; it says so instead of waiting forever.
-            if stored["uploads"].array.contains(where: { ["uploading", "checking"].contains($0["status"].string()) }), case .object(var fields) = stored {
-                fields["uploads"] = .array(stored["uploads"].array.map { row in
-                    guard ["uploading", "checking"].contains(row["status"].string()), case .object(var upload) = row else { return row }
-                    upload["status"] = "failed"
-                    upload["error"] = "上传中断，请重新选择文件"
-                    return .object(upload)
-                })
-                stored = .object(fields)
-            }
+            var stored = await self.kept(next, synthetic: synthetic)
             // The sheet's lists of last time, so it opens with them; the computer's come in behind.
-            if next.chat == "@new", self.lists[next] == nil, !synthetic,
-               let text = await self.store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "new_lists") {
-                self.lists[next] = jsonValue(text)
-            }
+            if next.chat == "@new", !synthetic { await self.takeLists(next) }
             // Claude's model lists of last time, this conversation's and the computer's latest, for the model menu.
             if next.app == "claude" && !synthetic {
                 for (name, owner) in [(self.catalogKey(next), next), (self.lastCatalogKey(next), self.lastCatalog(next))] where self.catalogs[name] == nil {
@@ -281,13 +297,73 @@ public final class WorkspaceModel {
             if sameDraft, let latest = self.cache[next], next.chat == "@new" || latest.has("uploads") {
                 stored = latest
             }
-            self.cache[next] = stored
-            self.saved = stored
-            self.newData = self.lists[next] ?? [:]
-            self.ready = true
-            if let problem = self.importFailures.removeValue(forKey: next) { self.error = problem }
-            self.loadAgentChoices()
+            self.stand(next, stored)
         }
+    }
+
+    private func stand(_ next: ChatKey, _ stored: JSONValue) {
+        cache[next] = stored
+        saved = stored
+        newData = lists[next] ?? [:]
+        ready = true
+        if let problem = importFailures.removeValue(forKey: next) { error = problem }
+        loadAgentChoices()
+    }
+
+    /// What this phone wrote down of [next].
+    private func kept(_ next: ChatKey, synthetic: Bool) async -> JSONValue {
+        var stored: JSONValue
+        if synthetic {
+            stored = demo[next] ?? [:]
+        } else {
+            let text = await store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "workspace")
+            stored = text.map(jsonValue) ?? [:]
+        }
+        // An upload the app stopped in the middle of did not finish; it says so instead of waiting forever.
+        if stored["uploads"].array.contains(where: { ["uploading", "checking"].contains($0["status"].string()) }), case .object(var fields) = stored {
+            fields["uploads"] = .array(stored["uploads"].array.map { row in
+                guard ["uploading", "checking"].contains(row["status"].string()), case .object(var upload) = row else { return row }
+                upload["status"] = "failed"
+                upload["error"] = "上传中断，请重新选择文件"
+                return .object(upload)
+            })
+            stored = .object(fields)
+        }
+        return stored
+    }
+
+    /// The panel's lists as this phone wrote them down, unless they are in memory already.
+    private func takeLists(_ next: ChatKey) async {
+        guard lists[next] == nil,
+              let text = await store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "new_lists"),
+              lists[next] == nil else { return }
+        lists[next] = jsonValue(text)
+    }
+
+    /// The panel stands, and can go to any of [apps]: what this phone keeps of their drafts and lists is read before anybody asks for it.
+    public func readAhead(_ apps: [String]) {
+        guard let key, key.chat == "@new", ready else { return }
+        let synthetic = synthetic
+        ahead?.cancel()
+        ahead = Task { [weak self] in
+            for app in apps where app != key.app {
+                guard let self, !Task.isCancelled else { return }
+                await self.readAhead(ChatKey(scope: key.scope, device: key.device, app: app, chat: "@new"), synthetic: synthetic)
+            }
+        }
+    }
+
+    private func readAhead(_ next: ChatKey, synthetic: Bool) async {
+        func free() -> Bool { modes[next] == nil || modes[next] == synthetic }
+        guard free() else { return }
+        if !synthetic { await takeLists(next) }
+        if lists[next] == nil { lists[next] = [:] }
+        guard cache[next] == nil else { return }
+        let draft = await kept(next, synthetic: synthetic)
+        // It may have been opened or written to meanwhile.
+        guard cache[next] == nil, free() else { return }
+        modes[next] = synthetic
+        cache[next] = draft
     }
 
     func loadAgentChoices() {
@@ -823,7 +899,8 @@ public final class WorkspaceModel {
     /// 电脑上打开: the computer shows this conversation in its desktop app. Not a message; nothing is sent.
     /// 11-17: when Codex did not take the conversation it says why in the state that follows, shown instead of a red
     /// error, so the state is read again at once. A new assistant has its own address for it (handoff 3.4).
-    public func openOnComputer() {
+    /// [said] takes what came of it where no line of the input would show it.
+    public func openOnComputer(said: ((String) -> Void)? = nil) {
         guard let key, let client, !busy else { return }
         busy = true
         error = nil
@@ -839,14 +916,18 @@ public final class WorkspaceModel {
                 }
                 let text = reply["text"].string()
                 if self?.key == key {
-                    self?.result = text.isEmpty ? "已在电脑上打开" : text
+                    let words = text.isEmpty ? "已在电脑上打开" : text
+                    if let said { said(words) } else { self?.result = words }
                     // Read again at once, so the chips and the send button follow (web: openOnPC, then refresh).
                     self?.changed()
                 }
             } catch {
                 if self?.key == key {
                     if let failure = error as? ServiceFailure, failure.code == "codex_not_taken" {
+                        said?(describe(error))
                         self?.changed()
+                    } else if let said {
+                        said(describe(error))
                     } else {
                         self?.error = describe(error)
                     }

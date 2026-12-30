@@ -33,6 +33,10 @@ struct TeleplyApp: App {
             // 新装时默认的站 (shared contract 12-07, item 5): Chinese → 中国大陆, any other language → 海外.
             newInstallLanguage: { Locale.preferredLanguages.first ?? "" })
         services.demoDesk = !LaunchOptions.oldLook
+        services.share = MediaGroup.folder.map(ShareFolder.init)
+        services.shareDemo = LaunchOptions.usesDemo && LaunchOptions.shareWalk > 0
+        // A walk begins like the first time after an update, when the page knows nothing yet.
+        if services.shareDemo { services.share?.clear() }
         let model = AppModel(services: services)
         // Renew before notification taps, Live Activity links or scene-phase handlers can start requests.
         _ = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
@@ -53,8 +57,27 @@ struct TeleplyApp: App {
         if LaunchOptions.usesDemo {
             model.openDemo()
         } else if !LaunchOptions.recordingDemo {
-            model.start()
+            model.prepareSceneLaunch()
         }
+        // A system key can start the app behind another one, before there is any window.
+        QuickActionCoordinator.shared.model = model
+        KeyVoice.shared.model = model
+        model.voiceIdentityChanged = { KeyVoice.shared.forget() }
+        // The phone's own panel fades over the new page (GrownPanel). The iPad's sheet slides away by itself.
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            model.underPanel = { change in
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                withTransaction(quiet, change)
+            }
+        }
+        model.unsentPlaced = { KeyVoice.shared.placed($0) }
+        VoiceCards.clearLeftovers()
+        #if DEBUG
+        Stalls.watch()
+        if LaunchOptions.usesDemo { QuickActionCoordinator.shared.hearWalks() }
+        if LaunchOptions.unhurried { KeyVoice.shared.countdown = LaunchOptions.countdown }
+        #endif
         _model = State(initialValue: model)
     }
 

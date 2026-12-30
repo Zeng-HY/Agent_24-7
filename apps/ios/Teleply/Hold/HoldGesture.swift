@@ -96,6 +96,67 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
     }
 }
 
+/// A hold that does its one thing at once: no words, no menu. Everything else under the finger goes on as with the other hold.
+private struct QuickHold: UIGestureRecognizerRepresentable {
+    let stage: HoldStage
+    let after: TimeInterval
+    let run: () -> Void
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        let stage: HoldStage
+        var run: () -> Void = {}
+
+        init(stage: HoldStage) { self.stage = stage }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool { stage.mayHold() }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            !(other is UIPanGestureRecognizer || other is UILongPressGestureRecognizer)
+        }
+    }
+
+    func makeCoordinator(converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter) -> Coordinator {
+        Coordinator(stage: stage)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer(target: nil, action: nil)
+        press.minimumPressDuration = after
+        press.allowableMovement = Look.holdSlack
+        context.coordinator.run = run
+        press.delegate = context.coordinator
+        return press
+    }
+
+    func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) {
+        context.coordinator.run = run
+    }
+
+    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
+        guard press.state == .began else { return }
+        // The lift that follows is no tap on what lies here.
+        stage.spend()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        context.coordinator.run()
+    }
+}
+
+private struct QuickHoldModifier: ViewModifier {
+    @Environment(HoldStage.self) private var stage: HoldStage?
+    let name: String
+    let after: TimeInterval
+    let run: () -> Void
+
+    func body(content: Content) -> some View {
+        if let stage {
+            content.gesture(QuickHold(stage: stage, after: after, run: run))
+                .accessibilityAction(named: Text(verbatim: name), run)
+        } else {
+            content
+        }
+    }
+}
+
 private struct HoldModifier: ViewModifier {
     @Environment(HoldStage.self) private var stage: HoldStage?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -111,8 +172,11 @@ private struct HoldModifier: ViewModifier {
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                 .gesture(HoldGesture(stage: stage, hand: hand, after: after, size: size, target: target))
                 .onDisappear { hand.finish(stage, lifted: false) }
-            if (voiceOver || switches), size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) {
-                actions(on: view, item: item, stage: stage)
+            if voiceOver || switches {
+                // What there is to choose changes while [content] stays the same one: a recording that runs in it must not end with that.
+                view.accessibilityActions {
+                    if size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) { actions(item, stage) }
+                }
             } else {
                 view
             }
@@ -121,13 +185,11 @@ private struct HoldModifier: ViewModifier {
         }
     }
 
-    private func actions(on view: some View, item: HoldTarget, stage: HoldStage) -> some View {
-        let menu = item.actions.reduce(AnyView(view)) { result, action in
-            AnyView(result.accessibilityAction(named: Text(verbatim: action.title), action.run))
+    @ViewBuilder private func actions(_ item: HoldTarget, _ stage: HoldStage) -> some View {
+        Button("说一句") { stage.typed = HeldWords(target: item.what, text: "") }
+        ForEach(item.actions) { action in
+            Button { action.run() } label: { Text(verbatim: action.title) }
         }
-        return AnyView(menu.accessibilityAction(named: Text("说一句")) {
-            stage.typed = HeldWords(target: item.what, text: "")
-        })
     }
 }
 
@@ -136,5 +198,10 @@ extension View {
     /// A long press inside a text field or text view belongs to the system. [after]: Look.readTime on what one reads.
     func holdToSay(after: TimeInterval = Look.holdTime, _ target: @escaping (CGPoint) -> HoldTarget?) -> some View {
         modifier(HoldModifier(after: after, target: target))
+    }
+
+    /// Holding it does [run]. [name]: the same for VoiceOver, in the phone's language.
+    func holdToRun(_ name: String, after: TimeInterval = 0.38, _ run: @escaping () -> Void) -> some View {
+        modifier(QuickHoldModifier(name: name, after: after, run: run))
     }
 }

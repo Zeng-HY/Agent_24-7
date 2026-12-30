@@ -14,6 +14,8 @@ public struct NewPick: Equatable, Sendable {
     public private(set) var selected: Int?
     public private(set) var fast = false
     public private(set) var offersFast = false
+    /// It was there the last time, and the computer has not said so again yet: shown, and not to be tapped.
+    public private(set) var expectsFast = false
     /// There are models to choose from.
     public private(set) var choosable = false
     /// Stays the same as long as the bar is the same bar: assistant, model and names.
@@ -35,6 +37,7 @@ public struct NewPick: Equatable, Sendable {
         selected = options.mode == "goal" && !goal.isEmpty ? names.count - 1 : rows.firstIndex { $0["id"].string() == options.effort }
         fast = options.fast
         offersFast = options.offersFast
+        expectsFast = options.expectsFast
         choosable = !options.models.isEmpty
         rail = [options.app, options.model["id"].string()] + rows.map { $0["id"].string() } + names
     }

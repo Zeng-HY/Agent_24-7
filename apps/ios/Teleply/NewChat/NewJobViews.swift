@@ -3,8 +3,7 @@ import TeleplyModel
 import TeleplyState
 
 /// One row above the list per first message under way and not on screen (web #newJobDock): its source, where it
-/// stands and its first words. A tap opens its page, its conversation once made, or its sheet when something went
-/// wrong.
+/// stands and its first words. A tap opens its page, or its conversation once made.
 struct NewJobDock: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
@@ -24,7 +23,6 @@ struct NewJobDock: View {
                             .padding(.vertical, 10)
                             .frame(minHeight: 44)
                             .background(Palette.sheet, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.line, lineWidth: 1))
                             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(PressScaleStyle())
@@ -35,30 +33,23 @@ struct NewJobDock: View {
     }
 }
 
-/// A new conversation's first message on its page, the line under it saying where it stands (web renderFirst). A
-/// problem's line opens its sheet. Shown also after the page became the conversation, until the record has it.
+/// A new conversation's first message on its page, the line under it saying where it stands (web renderFirst). Shown also after
+/// the page became the conversation, until the record has it.
 struct NewFirstMessage: View {
     let text: String
     let status: String
-    let problem: Bool
-    var open: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             UserBubble(message: Message(id: "new-first", role: "user", text: text.isEmpty ? L("请查看这些图片或引用。") : text),
                        actions: MessageActions(select: { _ in }, expand: { _ in }, busy: false))
             if !status.isEmpty {
-                Button(action: open) {
-                    Text(status)
-                        .captionFont()
-                        .foregroundStyle(problem ? Palette.danger : Palette.muted)
-                        .multilineTextAlignment(.trailing)
-                        .padding(.trailing, 4)
-                }
-                .buttonStyle(.plain)
-                .disabled(!problem)
-                .accessibilityLabel(Text(problem ? status + "，打开处理" : status))
-                .task(id: status) { AccessibilityNotification.Announcement(status).post() }
+                Text(verbatim: said(status))
+                    .captionFont()
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.trailing)
+                    .padding(.trailing, 4)
+                    .task(id: status) { AccessibilityNotification.Announcement(said(status)).post() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -66,92 +57,115 @@ struct NewFirstMessage: View {
     }
 }
 
-/// 新建对话的结果 (web #newJobSheet): where a first message stands and what can be done: 核对结果, 继续发送 (the same
-/// request, made once), 打开对话, 恢复草稿 (only one that did not go out), 移除 (the phone stops following it).
-struct NewJobSheet: View {
+/// A first message that did not go out: under it what is wrong and what can be done about it right here, in the colours of every
+/// other question. Taking it away takes the words with it, so that asks for a second tap.
+struct NewTroubleCard: View {
     let model: AppModel
-    let request: String
-    @State private var removing = false
-    @Environment(\.dismiss) private var dismiss
+    let job: NewJob
+    @Environment(Chrome.self) private var chrome
+    @Environment(\.colorScheme) private var scheme
+    @State private var sure = false
+    /// The computer may need a moment to say what became of it, and may say the same again.
+    @State private var asking = false
 
     var body: some View {
-        let job = model.jobs.current(request)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let job {
-                        let place = job.projectless ? L("无项目") : (job.label.isEmpty ? lastPart(job.folder) : job.label)
-                        let words = oneLine(job.text, limit: 40)
-                        Text([Labels.sourceName(job.app, catalog: model.catalog), place, words.isEmpty ? L("只有图片或引用") : words].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .noteFont()
-                            .foregroundStyle(Palette.muted)
-                        Text(newJobProgress(job))
-                            .bodyFont()
-                            .foregroundStyle(Palette.ink)
-                            .task(id: newJobProgress(job)) { AccessibilityNotification.Announcement(newJobProgress(job)).post() }
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { actions(job) }
-                            VStack(alignment: .leading, spacing: 8) { actions(job) }
-                        }
-                    } else {
-                        Text("这一条已经处理过了。")
-                            .bodyFont()
-                            .foregroundStyle(Palette.ink)
-                    }
+        if let trouble = job.trouble(plain: model.catalog.caps(job.app).newProjectless, catalog: model.catalog) {
+            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    StateSign(mark: trouble.failed ? .failed : .waiting).accessibilityHidden(true)
+                    Text(verbatim: said(trouble.title)).font(.body.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .navigationTitle("新建对话的结果")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .close) { dismiss() }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { answers(trouble, inRow: true) }
+                    VStack(spacing: 8) { answers(trouble, inRow: false) }
                 }
+                .padding(.top, 14)
+                drop
             }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Palette.sheet)
-        .alert("移除这一条？", isPresented: $removing) {
-            Button("取消", role: .cancel) {}
-            Button("移除", role: .destructive) { if let job { model.removeJob(job) } }
-        } message: {
-            Text(removeNote(job))
-        }
-    }
-
-    @ViewBuilder
-    private func actions(_ job: NewJob) -> some View {
-        if job.state != "accepted" {
-            Button("核对结果") { model.checkJob(job) }
-                .buttonStyle(PillStyle())
-        }
-        if job.retryable {
-            Button("继续发送") { model.retryJob(job) }
-                .buttonStyle(PillStyle(kind: .primary))
-        }
-        if !job.createdID.isEmpty {
-            Button("打开对话") { model.openJobChat(job) }
-                .buttonStyle(PillStyle())
-        }
-        if job.state == "failed" {
-            Button("恢复草稿") { model.restoreJob(job) }
-                .buttonStyle(PillStyle())
-        }
-        Button("移除") { removing = true }
-            .buttonStyle(PillStyle(kind: .text))
-    }
-
-    private func removeNote(_ job: NewJob?) -> String {
-        switch job?.state {
-        case "failed": return "这条首条消息没发出去。移除后手机上不再留着它的内容。"
-        case "accepted": return "对话已经建好，在对话列表里能找到。移除的只是这条提示。"
-        default: return "移除只是手机不再跟踪这一条，不会重复发送。电脑上如果已经建好对话，会照常出现在对话列表里。"
+            .padding(EdgeInsets(top: 16, leading: 16, bottom: 6, trailing: 16))
+            .background(scheme == .light ? Color(white: 0.07) : Color(white: 0.94), in: shape)
+            .environment(\.colorScheme, scheme == .light ? .dark : .light)
+            .padding(.top, 18)
+            .buttonStyle(PressScaleStyle())
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("new.trouble")
+            .onChange(of: job) { sure = false; asking = false }
+            .task(id: trouble.title) { AccessibilityNotification.Announcement(said(trouble.title)).post() }
         }
     }
 
-    private func lastPart(_ path: String) -> String {
-        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
+    private func answers(_ trouble: NewTrouble, inRow: Bool) -> some View {
+        ForEach(trouble.answers, id: \.self) { answer in
+            let first = answer == trouble.answers.first
+            Button { act(answer) } label: {
+                Text(verbatim: answer.words).font(.body.weight(.semibold))
+                    .lineLimit(inRow ? 1 : 2)
+                    .fixedSize(horizontal: inRow, vertical: false)
+                    .opacity(answer == .check && asking ? 0 : 1)
+                    .overlay { if answer == .check && asking { ProgressView() } }
+                    .animation(nil, value: asking)
+                    .foregroundStyle(first ? Color(uiColor: .systemBackground) : Color.primary)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(first ? Color.primary : Color.primary.opacity(0.13), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .accessibilityIdentifier("new.answer." + answer.rawValue)
+        }
+    }
+
+    private var drop: some View {
+        let words = job.state == "failed" ? Labels.pick("不发了", english: "Discard") : L("移除")
+        return Button {
+            if sure { model.removeJob(job) } else { sure = true }
+        } label: {
+            Text(verbatim: sure ? LF("再点一次，%@", words) : words)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .padding(.top, 3)
+        .accessibilityIdentifier("new.answer.drop")
+        .task(id: sure) {
+            guard sure else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            sure = false
+        }
+    }
+
+    private func act(_ answer: NewAnswer) {
+        guard model.jobs.current(job.request) == job else { return }
+        sure = false
+        switch answer {
+        case .make: model.sendJob(job, into: folderTail(job.folder))
+        case .plain: model.sendJob(job, into: "")
+        case .folder: restore(.folders)
+        case .rename: restore(.rename)
+        case .edit: restore(.write)
+        case .again: model.sendJobAgain(job)
+        case .check: check()
+        case .open: model.openJobChat(job)
+        }
+    }
+
+    /// Back into the panel, which opens where the message has to be changed.
+    private func restore(_ entry: NewEntry) {
+        chrome.newFromBox = false
+        chrome.newEntry = entry
+        Task { if !(await model.restoreJob(job)) { chrome.newEntry = nil } }
+    }
+
+    private func check() {
+        guard !asking else { return }
+        asking = true
+        model.checkJob(job)
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            asking = false
+        }
     }
 }

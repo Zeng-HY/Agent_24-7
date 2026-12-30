@@ -220,6 +220,15 @@ struct HomeTests {
         #expect(board([], [running("codex:a", 1)], jobs: [job]).going.isEmpty)
     }
 
+    @Test func thingIsNamedOnce() {
+        let own = DeskItem(key: "codex:a", title: "Lease · What to check")
+        #expect(SayTarget.chat(own, quote: "").name(under: "Lease") == "Lease · What to check")
+        #expect(SayTarget.chat(own, quote: "").name(under: "Flat") == "Flat · Lease · What to check")
+        #expect(SayTarget.answer(own, qid: "q").name(under: "") == "Lease · What to check")
+        #expect(SayTarget.chat(DeskItem(key: "codex:b"), quote: "").name(under: "Lease") == "Lease")
+        #expect(SayTarget.fresh(app: "codex", folder: "", projectless: true).name(under: "") == "")
+    }
+
     @Test func counts() {
         for (line, value, unit) in [
             ("有 3 处要问房东：押金、提前搬走、空调。", "3", "处"),

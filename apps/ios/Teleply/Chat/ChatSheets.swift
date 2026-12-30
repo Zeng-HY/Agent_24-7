@@ -6,12 +6,15 @@ import TeleplyState
 /// conversation around it. A full, opaque sheet: it is read closely (spec 2.5).
 struct SearchSheet: View {
     let model: AppModel
+    /// Called with the message that is gone to: the page under everything shows it.
+    let found: () -> Void
     @State private var query: String
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel) {
+    init(model: AppModel, found: @escaping () -> Void = {}) {
         self.model = model
+        self.found = found
         _query = State(initialValue: model.searchQuery)
     }
 
@@ -45,6 +48,7 @@ struct SearchSheet: View {
                                     if index > 0 { Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 16) }
                                     Button {
                                         dismiss()
+                                        found()
                                         model.jump(to: hit)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 2) {
@@ -278,6 +282,8 @@ private struct Prompt: Codable, Equatable {
 /// this phone only.
 struct PromptLibrarySheet: View {
     let model: AppModel
+    /// Called once the words stand in the box on the page under everything.
+    var used: () -> Void = {}
     @State private var items: [Prompt] = PromptLibrarySheet.load()
     @State private var editing: Int?
     @State private var name = ""
@@ -323,6 +329,7 @@ struct PromptLibrarySheet: View {
                                         let trimmed = current.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
                                         model.conversation.replaceDraft(current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? item.text : trimmed + "\n" + item.text)
                                         dismiss()
+                                        used()
                                     }
                                     .buttonStyle(PillStyle(kind: .primary))
                                     Button("编辑") {

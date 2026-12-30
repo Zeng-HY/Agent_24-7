@@ -1,0 +1,110 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "打开${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Open ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "在${applicationName}新建对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Start a new chat in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "用${applicationName}语音提问": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Ask a question by voice in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "用${applicationName}拍照提问": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Take a photo to ask a question in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "用${applicationName}发图提问": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Ask a question with photos in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "在${applicationName}继续对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Resume my chat in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "查看${applicationName}待处理对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Show pending chats in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "查看${applicationName}进行中的对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Show running chats in ${applicationName}"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

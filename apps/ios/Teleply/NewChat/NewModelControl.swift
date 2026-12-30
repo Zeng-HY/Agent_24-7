@@ -5,13 +5,15 @@ import TeleplyState
 struct NewModelControl: View {
     let workspace: WorkspaceModel
     @Binding var showing: Bool
+    /// There is no room left between the model and its level (NewPaper.squeeze).
+    var tight = false
     @State private var tracking: Int?
     private var options: NewChatOptions { workspace.newOptions }
 
     var body: some View {
         let pick = workspace.newPick
         let level = pick.level(at: tracking)
-        VStack(spacing: 8) {
+        VStack(spacing: tight ? 0 : 8) {
             if !pick.title.isEmpty {
                 HStack(spacing: 8) {
                     Button { showing = true } label: {
@@ -33,8 +35,8 @@ struct NewModelControl: View {
                         NewModelTable(workspace: workspace, showing: $showing)
                             .presentationCompactAdaptation(.popover)
                     }
-                    if pick.offersFast {
-                        RailFastButton(label: "Fast", active: pick.fast) { workspace.toggleNewFast() }
+                    if pick.offersFast || pick.expectsFast || workspace.needsFastInfo {
+                        NewFastButton(available: pick.offersFast || pick.expectsFast, active: pick.fast) { workspace.toggleNewFast() }
                             .padding(.trailing, -4)
                             .accessibilityIdentifier("new.fast")
                     }
@@ -94,13 +96,17 @@ private struct NewModelTable: View {
     }
 
     var body: some View {
+        let families = families
+        // 自动, one line for each, and the way back to the model's own level when another is chosen.
+        let lines = 1 + (typeSize.isAccessibilitySize ? workspace.newOptions.models.count : families.count)
+            + (workspace.newOptions.changedEffort ? 1 : 0)
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                pick([:], label: L("自动"))
+                pick([:], label: L("自动"), alone: true)
                 ForEach(Array(families.enumerated()), id: \.offset) { _, family in
                     if family.versions.count == 1 || typeSize.isAccessibilitySize {
                         ForEach(Array(family.versions.enumerated()), id: \.offset) { _, row in
-                            pick(row, label: title(row))
+                            pick(row, label: title(row), alone: true)
                         }
                     } else {
                         HStack(spacing: 6) {
@@ -115,19 +121,27 @@ private struct NewModelTable: View {
                     }
                 }
                 if workspace.newOptions.changedEffort {
-                    Button(L("默认") + " · " + L("推理强度")) {
+                    Button {
                         workspace.resetNewEffort()
                         showing = false
-                    }.frame(minHeight: 44)
+                    } label: {
+                        Text(verbatim: L("默认") + " · " + L("推理强度")).foregroundStyle(.secondary)
+                            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 300, height: min(380, CGFloat(families.count + 2) * 48 + 24))
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 300, height: min(380, CGFloat(lines) * 46 + 22))
         .font(.body)
     }
 
-    private func pick(_ row: JSONValue, label: String) -> some View {
+    /// [alone]: the only one in its line, which then belongs to it as a whole.
+    private func pick(_ row: JSONValue, label: String, alone: Bool = false) -> some View {
         let on = row["id"].string() == workspace.saved["new_model"].string()
         return Button {
             if !on || !row.isObject { workspace.selectNewModel(row) }
@@ -136,6 +150,8 @@ private struct NewModelTable: View {
             Text(label).fontWeight(on ? .semibold : .regular)
                 .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
                 .background(Color.secondary.opacity(on ? 0.13 : 0), in: Capsule())
+                .frame(maxWidth: alone ? .infinity : nil, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(row.isObject && !row["id"].string().isEmpty ? title(row) : label))
@@ -148,15 +164,37 @@ struct NewPermissionControl: View {
     @Binding var confirming: JSONValue?
     @State private var tracking: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private func title(_ row: JSONValue) -> String {
         row["name"].string(or: row["label"].string(or: row["value"].string()))
     }
 
+    /// The warning stands beside the rail. A line under it would lift the rail away from the finger that has to tap it once more; only the
+    /// largest type has the rail in a line of its own.
+    private func words(_ label: String) -> some View {
+        let asked: Bool = confirming != nil
+        let fade: Animation? = still ? nil : .easeOut(duration: 0.16)
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+            if let choice = confirming, !typeSize.isAccessibilitySize { warning(choice, label).transition(.opacity) }
+        }
+        .foregroundStyle(asked ? Color.red : Color.primary)
+        .animation(fade, value: asked)
+    }
+
+    /// What the permission asked about allows.
+    private func warning(_ choice: JSONValue, _ label: String) -> some View {
+        Text(verbatim: choice["description"].string(or: L("确认选择此权限")))
+            .font(.footnote)
+            .onAppear { AccessibilityNotification.Announcement(label + "，" + L("确认选择此权限")).post() }
+    }
+
     var body: some View {
         let options = workspace.newOptions
         let rows = options.permissionRows
-        let picked = confirming?["value"].string() ?? workspace.saved["new_permission"].string()
+        let kept = workspace.saved["new_permission"].string()
+        let picked = confirming?["value"].string() ?? kept
         let current = picked.isEmpty ? options.permissions["effective_value"].string() : picked
         let index = rows.firstIndex { $0["value"].string() == current }
         let live = tracking.flatMap { rows.indices.contains($0) ? $0 : nil } ?? index
@@ -170,7 +208,8 @@ struct NewPermissionControl: View {
                 } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "shield").foregroundStyle(.secondary).frame(width: 21)
-                        Text(label).foregroundStyle(confirming == nil ? Color.primary : Color.red)
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        words(label)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .multilineTextAlignment(.leading)
@@ -186,18 +225,67 @@ struct NewPermissionControl: View {
                     confirming = nil
                 }) { i in
                     guard rows.indices.contains(i) else { return }
-                    if NewChatOptions.dangerous(rows[i]) { confirming = rows[i] }
-                    else { confirming = nil; workspace.setNewPermission(rows[i]) }
+                    let row = rows[i]
+                    if !NewChatOptions.dangerous(row) {
+                        confirming = nil
+                        workspace.setNewPermission(row)
+                    } else if row["value"].string() != kept {
+                        confirming = row
+                    } else {
+                        // It was settled already. Not `c ? nil : row`: that nil is JSONValue.null, which asks about nothing.
+                        confirming = nil
+                    }
                 }
                 .frame(width: typeSize.isAccessibilitySize ? nil : min(164, CGFloat(rows.count) * 26 + 6))
-                .accessibilityIdentifier("new.permission")
             }
-            if let choice = confirming {
-                Text(label + " · " + choice["description"].string(or: L("确认选择此权限")))
-                    .font(.footnote).foregroundStyle(.red)
-                    .onTapGesture { confirming = nil }
-                    .onAppear { AccessibilityNotification.Announcement(label + "，" + L("确认选择此权限")).post() }
+            if let choice = confirming, typeSize.isAccessibilitySize {
+                warning(choice, label).foregroundStyle(.red).onTapGesture { confirming = nil }
             }
+        }
+    }
+}
+
+extension WorkspaceModel {
+    /// Older desktops advertise a model but no new-chat speed contract.
+    var needsFastInfo: Bool {
+        let data = newOptions
+        return newOptionsCurrent && data.app == "codex" && data.model.isObject
+            && data.options.object["teleply_new"] == nil
+    }
+}
+
+struct NewFastButton: View {
+    let available: Bool
+    let active: Bool
+    let action: () -> Void
+    @State private var explaining = false
+
+    var body: some View {
+        let on = available && active
+        Button {
+            if available { action() } else { explaining = true }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.fill")
+                    .foregroundStyle(on ? Gilt.gold : Color.secondary)
+                Text(verbatim: "Fast")
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .frame(height: 34)
+            .background(on ? Gilt.gold.opacity(0.16) : Color.clear, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "Fast"))
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .alert("Fast", isPresented: $explaining) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(Labels.pick("电脑端更新以后，新对话才有 Fast", english: "Update Teleply on the computer to use Fast here"))
         }
     }
 }

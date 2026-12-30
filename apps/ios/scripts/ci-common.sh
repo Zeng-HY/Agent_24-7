@@ -12,7 +12,9 @@ generate_project() {
   binary=$(find "$tools" -type f -name xcodegen 2>/dev/null | head -n 1 || true)
   if [ -z "$binary" ]; then
     mkdir -p "$tools"
-    curl -fsSL -o "$tools/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+    # GitHub could not be reached for over a minute once, and a whole run was lost for it (12-30).
+    curl -fsSL --connect-timeout 20 --max-time 120 --retry 8 --retry-all-errors --retry-delay 5 \
+      -o "$tools/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
     echo "$XCODEGEN_SHA256  $tools/xcodegen.zip" | shasum -a 256 -c -
     unzip -q -o "$tools/xcodegen.zip" -d "$tools"
     binary=$(find "$tools" -type f -name xcodegen | head -n 1)

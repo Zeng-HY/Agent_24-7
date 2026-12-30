@@ -86,7 +86,7 @@ public enum CloudVoiceMessage: Equatable, Sendable {
     }
 }
 
-private struct SpeechGate: Sendable {
+struct SpeechGate: Sendable {
     private(set) var floor: Float = -51
 
     mutating func observe(_ db: Float) -> (speech: Bool, quiet: Bool, sound: Bool) {

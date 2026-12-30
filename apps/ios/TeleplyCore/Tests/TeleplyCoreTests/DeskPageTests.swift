@@ -209,7 +209,7 @@ struct DeskPageTests {
     @Test func theMenusSayFromWhenAChoiceCounts() throws {
         let have = DeskChoices(try JSONValue.parse(Data(#"{"model":{"options":[]},"permission":{"options":[{"value":"ask","label":"重要的先问我","hint":"改文件前问"},{"value":"all","label":"都可以做","danger":true,"when":"next"},{"value":"plan","label":"只出计划","when":"now"}]},"when":{"model":"step","permission":"now"}}"#.utf8)))
         #expect(have.heading("model") == "模型（从下一步开始用）" && have.heading("permission") == "哪些事要先问我")
-        #expect(have.permissions.map { have.note($0, current: false) } == ["改文件前问", "下一条起", ""] && have.note(have.permissions[1], current: true).isEmpty)
+        #expect(have.permissions.map { have.note($0, current: false) } == ["改文件前问", "", "下一条起"] && have.note(have.permissions[2], current: true).isEmpty)
         var rec = DeskRecord(key: "codex:a")
         rec.have = ["model": DeskPick("a", "Astra 6.2"), "effort": DeskPick("high", "高")]
         #expect(deskModelWords(rec, saved: [:]) == "Astra 6.2 · 高" && deskModelWords(rec, saved: ["settings": ["effort": "persistent"]]) == "Astra 6.2 · ∞")

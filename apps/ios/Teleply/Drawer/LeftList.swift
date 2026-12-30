@@ -22,6 +22,8 @@ struct LeftList: View {
     @State private var loading: Set<String> = []
     @State private var archive = false
     @State private var placed = false
+    /// The pencil was tapped, and what is written in the open conversation is still being kept.
+    @State private var leaving = false
 
     private var open: Bool { column || chrome.drawer }
     private var foot: CGFloat { edges.bottom == 0 ? 14 : 5 }
@@ -55,7 +57,7 @@ struct LeftList: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    if !page.searching { fog }
+                    if !page.searching { HomeFog(foot: foot) }
                     if page.quick == .usage && open {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture(perform: stage.tap { show(nil) })
@@ -258,7 +260,8 @@ struct LeftList: View {
                 .allowsHitTesting(false)
             }
         }
-        .onScrollPhaseChange { _, phase in page.scrolling = phase != .idle }
+        // No finger moves the closed list, only `settle`.
+        .onScrollPhaseChange { _, phase in page.scrolling = open && phase != .idle }
         .onDisappear { page.scrolling = false }
     }
 
@@ -283,18 +286,51 @@ struct LeftList: View {
         }) {
             if shown { OpenedFolderIcon() } else { Image(systemName: "folder") }
         }
-        .contextMenu {
-            let sources = Set(section.topics.map { $0.item.app })
-            ForEach(page.sources(model).filter { sources.contains($0) && model.freshApps.contains($0) }, id: \.self) { app in
-                Button(action: stage.tap {
-                    chrome.closeDrawer()
-                    model.startNew(app: app, folder: section.id, projectless: section.id.isEmpty)
-                }) {
-                    Label(L("新建对话") + " · " + model.catalog.name(app), systemImage: "plus")
-                }
-            }
-        }
+        .holdToRun(Labels.pick("在这里新建对话", english: "New conversation here")) { begin(in: section.id) }
         .padding(.top, 8)
+    }
+
+    /// A project was held: a new conversation in its folder, with whoever worked there last, unless the list leaves that one out
+    /// or it cannot begin one like that.
+    private func begin(in project: String) {
+        guard !model.expired, model.pendingNew == nil, model.workspace.pane == nil else { return }
+        let own = (page.directory.folders.first { $0.id == project }?.topics ?? []).sorted { $0.at > $1.at }
+        let app = own.map(\.item.app).first { app in
+            model.sideChatApps.contains(app) && page.allows(app) && (!project.isEmpty || model.catalog.caps(app).newProjectless)
+        }
+        let known = own + own.flatMap { page.directory.children[$0.id] ?? [] }
+        let places = known.compactMap { $0.record?.cwd }.filter { !$0.isEmpty }
+        chrome.newFromBox = false
+        chrome.newEntry = .write
+        chrome.closeDrawer()
+        if !behind({ model.startIn(.project(project, places: places), app: app ?? model.app) }) { chrome.newEntry = nil }
+    }
+
+    /// Under the list the page is changed at once; only the list itself slides away.
+    private func behind<Result>(_ change: () -> Result) -> Result {
+        var quiet = Transaction()
+        quiet.disablesAnimations = !column
+        return withTransaction(quiet, change)
+    }
+
+    /// The pencil: to the main page, whose draft then belongs to the same assistant.
+    private func beginNew() {
+        guard !leaving, !stage.dictating, !model.expired, model.workspace.pane == nil else { return }
+        show(nil)
+        guard model.screen == .reading else { return chrome.closeDrawer() }
+        let chat = model.chat?.id
+        leaving = true
+        dismissHomeKeyboard()
+        page.rest()
+        Task { @MainActor in
+            defer { leaving = false }
+            // Let the IME commit any marked text before the workspace goes back to the new draft.
+            await Task.yield()
+            await model.conversation.flushDraft()
+            guard model.screen == .reading, model.chat?.id == chat else { return }
+            chrome.closeDrawer()
+            behind { model.back() }
+        }
     }
 
     // Copies in recent, pins and projects unfold independently.
@@ -388,15 +424,13 @@ struct LeftList: View {
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Group {
-                    if let active, active.status == .running {
-                        TopicRing(topic: active)
-                    } else if let active, active.status == .waiting || (!child && active.status == .checking) {
-                        HomeIndicator(topic: active, compact: true)
+                    if let mark = active?.mark {
+                        StateSign(mark: mark, part: active?.record?.part)
                     } else if child {
                         Text(verbatim: DeskWords.clock(topic.at, now: model.desk.clock))
                             .scaledFont(13.5).monospacedDigit().foregroundStyle(HomeInk.dim).fixedSize()
                     } else if topic.unread {
-                        Circle().frame(width: 6, height: 6)
+                        StateSign(mark: .unread)
                     }
                 }
                 .padding(.leading, 2)
@@ -418,19 +452,6 @@ struct LeftList: View {
         return name
     }
 
-    private var fog: some View {
-        VStack(spacing: 0) {
-            LinearGradient(stops: [
-                .init(color: HomeInk.under.opacity(0), location: 0),
-                .init(color: HomeInk.under.opacity(0.4), location: 22.0 / 62),
-                .init(color: HomeInk.under.opacity(0.9), location: 46.0 / 62),
-                .init(color: HomeInk.under, location: 1)
-            ], startPoint: .top, endPoint: .bottom).frame(height: 62)
-            HomeInk.under.ignoresSafeArea(edges: .bottom).frame(height: foot + 66)
-        }
-        .allowsHitTesting(false)
-    }
-
     private var bottom: some View {
         VStack(spacing: 0) {
             SpokenBar(model: model, place: .list)
@@ -447,6 +468,12 @@ struct LeftList: View {
                     })
                     .accessibilityIdentifier("directory.archive")
                     Spacer()
+                    // Beside the main page of an iPad there is nothing to go back from.
+                    if !column || model.screen != .chats {
+                        GiltDisc(symbol: "square.and.pencil", label: L("新建对话"), size: 50, action: stage.tap(beginNew))
+                            .disabled(leaving || model.expired)
+                            .accessibilityIdentifier("directory.new")
+                    }
                     GiltDisc(symbol: "gearshape", label: L("设置"), size: 50, action: stage.tap { show(.settings) })
                         .accessibilityIdentifier("directory.settings")
                 }

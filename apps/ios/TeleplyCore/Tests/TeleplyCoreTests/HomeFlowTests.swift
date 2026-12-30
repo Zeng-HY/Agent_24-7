@@ -348,6 +348,12 @@ struct HomeFlowTests {
         model.device = nil
         model.live()
         await time.advance(3_000)
+        // Advancing the fake send clock doesn't drain the independent LocalStore write.
+        // Wait for that write, then check the exact stored content and absence of a send.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await store.draft(key) == "half", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(await store.draft(key) == "half\n\nmore")
         #expect(bodies("codex/send").isEmpty && model.drafts.isEmpty)
     }

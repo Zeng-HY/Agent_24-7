@@ -13,6 +13,16 @@ import WidgetKit
 struct IslandWidgets: WidgetBundle {
     var body: some Widget {
         IslandLiveActivity()
+        VoiceIsland()
+        // The system keys. A bundle takes ten at most.
+        VoiceControl()
+        NewChatControl()
+        CameraControl()
+        PhotosControl()
+        ResumeControl()
+        PendingControl()
+        RunningControl()
+        OpenControl()
     }
 }
 
