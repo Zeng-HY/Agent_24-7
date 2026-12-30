@@ -1,6 +1,5 @@
 #if DEBUG
 import Foundation
-import UIKit
 
 /// For the walks (-TeleplyStalls <file>): where the main thread stands whenever it has not answered for two seconds, where the app ended if
 /// it did, and what SwiftUI left out (Following), as lines in that file. The tools of the machine give no stacks of an app in the simulator
@@ -17,29 +16,6 @@ nonisolated enum Stalls {
         guard let path = UserDefaults.standard.string(forKey: "TeleplyStalls"), !path.isEmpty else { return }
         file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         guard file >= 0 else { return }
-        MainActor.assumeIsolated {
-            UIWindow.noteTouches()
-            UITextView.noteLeaving()
-            let center = NotificationCenter.default
-            for (name, words) in [(UIResponder.keyboardWillShowNotification, "keyboard: will show"),
-                                  (UIResponder.keyboardDidShowNotification, "keyboard: did show"),
-                                  (UIResponder.keyboardWillHideNotification, "keyboard: will hide"),
-                                  (UIApplication.willResignActiveNotification, "app: goes inactive"),
-                                  (UIApplication.didBecomeActiveNotification, "app: active")] {
-                center.addObserver(forName: name, object: nil, queue: nil) { _ in Stalls.tell(words) }
-            }
-            // Holds the app up once, right while the keyboard is being put in place.
-            let hiccup = UserDefaults.standard.double(forKey: "TeleplyHiccup")
-            if hiccup > 0 {
-                center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: nil) { _ in
-                    guard !Stalls.held else { return }
-                    Stalls.held = true
-                    Stalls.tell("held up for \(hiccup) s")
-                    Thread.sleep(forTimeInterval: hiccup)
-                    Stalls.tell("goes on")
-                }
-            }
-        }
         main = pthread_self()
         _ = frames
         signal(SIGUSR1) { _ in Stalls.stand() }
@@ -74,50 +50,6 @@ nonisolated enum Stalls {
         guard file >= 0 else { return }
         let bytes = Array((line + "\n").utf8)
         _ = write(file, bytes, bytes.count)
-    }
-
-    static func tell(_ line: String) { note("SEEN \(Date().timeIntervalSince1970) " + line) }
-
-    nonisolated(unsafe) fileprivate static var held = false
-
-    static func tellFrom(_ line: String) {
-        tell(line)
-        stand()
-        note("SEEN-END")
-    }
-}
-
-/// An experiment: who takes the keyboard from the box.
-extension UITextView {
-    static func noteLeaving() {
-        guard let old = class_getInstanceMethod(UITextView.self, #selector(UITextView.resignFirstResponder)),
-              let new = class_getInstanceMethod(UITextView.self, #selector(UITextView.notedResign)) else { return }
-        method_exchangeImplementations(old, new)
-    }
-
-    @objc func notedResign() -> Bool {
-        Stalls.tellFrom("box: is asked to let the keyboard go, has it \(isFirstResponder)")
-        return notedResign()
-    }
-}
-
-/// An experiment: every touch that reaches the app.
-extension UIWindow {
-    static func noteTouches() {
-        guard let old = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:))),
-              let new = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.notedSendEvent(_:))) else { return }
-        method_exchangeImplementations(old, new)
-    }
-
-    @objc func notedSendEvent(_ event: UIEvent) {
-        if event.type == .touches {
-            for touch in event.allTouches ?? [] where touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
-                let at = touch.location(in: nil)
-                let what = touch.phase == .began ? "down" : touch.phase == .ended ? "up" : "cancelled"
-                Stalls.tell("touch \(what) \(Int(at.x)),\(Int(at.y)) after \(Int((ProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000)) ms")
-            }
-        }
-        notedSendEvent(event)
     }
 }
 #endif

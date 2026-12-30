@@ -5,7 +5,6 @@ import TeleplyState
 
 @MainActor
 func dismissHomeKeyboard() {
-    Stalls.tell("the app puts the keyboard away")
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
