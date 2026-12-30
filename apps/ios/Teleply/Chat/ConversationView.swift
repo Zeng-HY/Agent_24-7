@@ -275,6 +275,7 @@ struct ConversationView: View {
         .modifier(PageLook(model: model, typing: $typing, details: $details))
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { confirmation.touched($0.location) })
         .onChange(of: details, initial: true) {
+            Stalls.tell("window: stands \(details)")
             confirmation.clear()
             chrome.conversationDetails = details
         }
@@ -417,6 +418,7 @@ struct ConversationView: View {
     }
 
     private func showDetails() {
+        Stalls.tell("window: asked, busy \(holdStage?.busy == true) drawer \(chrome.drawer) pane \(model.workspace.pane ?? "-") open \(details)")
         guard holdStage?.busy != true, !chrome.drawer, model.workspace.pane == nil else { return }
         dismissHomeKeyboard()
         withAnimation(motion) { details = true }

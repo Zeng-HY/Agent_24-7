@@ -49,6 +49,66 @@ final class WindowTour: WalkCase {
         w.gone("page.details.open", "The window stayed over the main conversation")
     }
 
+    @MainActor private func note(_ line: String) { print("ROUND \(Date().timeIntervalSince1970) \(line)") }
+
+    /// An experiment: to a subtask and back, over and over, and the window each time.
+    @MainActor func testWindowRounds() {
+        continueAfterFailure = true
+        let w = launch(unhurried: true, family: true, levels: true)
+        window("claude:paper", "毕业论文", in: w)
+        var lost = 0
+        for round in 1...14 {
+            for (row, title, sign) in [("page.child.claude:figures", "第二章图表编号", "page.parent"), ("page.parent", "参考文献", "page.child.claude:figures")] {
+                note("\(round) row \(row)")
+                w.tap(row)
+                guard let head = w.ready("page.title", timeout: 30) else { continue }
+                there(head, title, "Another conversation")
+                w.gone("page.details.open", "The window stayed")
+                // Now sooner, now later after the page has come.
+                Thread.sleep(forTimeInterval: [0.0, 0.3, 0.6, 1.2][round % 4])
+                note("\(round) window")
+                w.tap("page.window")
+                if !w.element(sign).waitForExistence(timeout: 12) {
+                    lost += 1
+                    note("\(round) LOST")
+                    w.snap("lost-\(lost)")
+                    w.tap("page.window")
+                    _ = w.element(sign).waitForExistence(timeout: 12)
+                }
+                note("\(round) there \(w.element(sign).exists)")
+            }
+        }
+        note("lost \(lost)")
+    }
+
+    /// An experiment: conversations out of the list, and the window of each.
+    @MainActor func testWindowFromTheList() {
+        continueAfterFailure = true
+        let w = launch(unhurried: true, family: true, levels: true)
+        var lost = 0
+        for round in 1...14 {
+            let (key, title) = [("claude:paper", "毕业论文"), ("codex:cust", "客户表"), ("claude:trip", "日本行程")][round % 3]
+            note("\(round) list \(key)")
+            w.tapElement(w.row(key), key)
+            guard let head = w.ready("page.title", timeout: 30) else { continue }
+            there(head, title, "Another conversation")
+            Thread.sleep(forTimeInterval: [0.0, 0.3, 0.6, 1.2][round % 4])
+            note("\(round) window")
+            w.tap("page.window")
+            if !w.element("page.details.open").waitForExistence(timeout: 12) {
+                lost += 1
+                note("\(round) LOST")
+                w.snap("lost-list-\(lost)")
+                w.tap("page.window")
+                _ = w.element("page.details.open").waitForExistence(timeout: 12)
+            }
+            note("\(round) there \(w.element("page.details.open").exists)")
+            w.tap("page.details.dismiss")
+            w.gone("page.details.open", "The window stayed")
+        }
+        note("lost \(lost)")
+    }
+
     /// More than fit: the whole list, a search in it, and a conversation from there. The window goes away with the sheet.
     @MainActor func testAllSubtasks() {
         let w = launch(unhurried: true, family: true)

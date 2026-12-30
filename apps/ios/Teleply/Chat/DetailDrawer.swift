@@ -87,20 +87,23 @@ struct DetailDrawer: ViewModifier {
             .onChange(of: open) { _, showing in if showing { dismissHomeKeyboard() } }
             // Another conversation under it: gone at once. One that is closing already slides on until the page covers it.
             .onChange(of: model.conversation.key) {
+                Stalls.tell("window: the conversation changed, open \(open) closing \(closing)")
                 travel = nil
                 if open { open = false; closing = false }
             }
-            .onDisappear { travel = nil; closing = false; picture = nil }
+            .onDisappear { Stalls.tell("window: the page went"); travel = nil; closing = false; picture = nil }
     }
 
     private func settle(_ next: Bool) {
         // Leave the inspector mounted until the reader covers it, including a cancelled pan.
+        Stalls.tell("window: settle \(next) from \(open) shift \(Int(shift))")
         closing = !still && !next && shift > 0
         if next { picture = nil }
         withAnimation(still ? nil : Gilt.motion, completionCriteria: .removed) {
             open = next
             travel = nil
         } completion: {
+            Stalls.tell("window: settled, open \(open)")
             if !open && travel == nil { closing = false; picture = nil }
         }
     }
