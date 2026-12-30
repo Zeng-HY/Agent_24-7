@@ -271,7 +271,8 @@ struct ConversationView: View {
 
     // Keep the presenter independent of timeline updates and keyboard/toolbar replacement.
     private var presentedPage: some View {
-        transcript
+        let _ = drawn("page", model.conversation.key)
+        return transcript
         .modifier(PageLook(model: model, typing: $typing, details: $details))
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { confirmation.touched($0.location) })
         .onChange(of: details, initial: true) {
@@ -280,8 +281,9 @@ struct ConversationView: View {
         }
         .onDisappear { confirmation.clear(); chrome.conversationDetails = false }
         // The window at the right puts itself away (DetailDrawer), so that one already on its way out is not cut off.
-        .onChange(of: model.conversation.key) { confirmation.clear(); attachments.cancel() }
-        .onChange(of: model.screen) {
+        .onChange(of: model.conversation.key) { old, new in told("page", old, new); confirmation.clear(); attachments.leaveIfGone(model) }
+        .onChange(of: model.screen) { old, new in
+            told("page's screen \(old) \(new)", nil, nil)
             confirmation.clear()
             if model.screen != .reading { attachments.cancel() }
         }
@@ -703,12 +705,13 @@ private struct PageLook: ViewModifier {
     @Environment(HoldStage.self) private var stage: HoldStage?
 
     func body(content: Content) -> some View {
+        let _ = drawn("look", model.conversation.key)
         if newLook {
             content
                 .modifier(DetailDrawer(model: model, open: $details))
                 .environment(\.phoneScheme, scheme)
                 .toolbar(.hidden, for: .navigationBar)
-                .onChange(of: model.conversation.key) { old, next in if !model.grew(from: old, to: next) { typing = false } }
+                .onChange(of: model.conversation.key) { old, next in told("look", old, next); if !model.grew(from: old, to: next) { typing = false } }
                 .onChange(of: stage?.typed?.id, initial: true) { takeWords() }
                 .onChange(of: model.conversation.ready) { takeWords() }
         } else {

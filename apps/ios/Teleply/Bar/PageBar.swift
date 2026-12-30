@@ -58,7 +58,8 @@ struct PageBar<Plus: View>: View {
         .onChange(of: model.openItem?.key) {
             leaveOther()
         }
-        .onChange(of: model.conversation.key) {
+        .onChange(of: model.conversation.key) { old, new in
+            told("bar", old, new)
             leaveOther()
         }
         .onChange(of: voice.active) { if !voice.active, !model.conversation.draft.isEmpty { typing = true } }

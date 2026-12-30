@@ -1,4 +1,18 @@
 import SwiftUI
+import TeleplyModel
+
+/// An experiment: which part of a page is drawn with which conversation, and when it is told of another one.
+@MainActor @discardableResult func drawn(_ who: String, _ key: ChatKey?) -> Int {
+    #if DEBUG
+    Stalls.note("PAGE \(Date().timeIntervalSince1970) \(who) drawn with \(key.map { $0.app + ":" + $0.chat } ?? "none")")
+    #endif
+    return 0
+}
+@MainActor func told(_ who: String, _ old: ChatKey?, _ new: ChatKey?, _ more: String = "") {
+    #if DEBUG
+    Stalls.note("PAGE \(Date().timeIntervalSince1970) \(who) TOLD \(old.map { $0.app + ":" + $0.chat } ?? "none") -> \(new.map { $0.app + ":" + $0.chat } ?? "none") \(more)")
+    #endif
+}
 
 extension View {
     /// `onChange(of:initial:)` for a value put together from many that change one right after the other. From one frame to the next SwiftUI

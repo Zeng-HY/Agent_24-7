@@ -24,6 +24,7 @@ struct DetailDrawer: ViewModifier {
     private var shift: CGFloat { still ? (open ? span : 0) : travel ?? (open ? span : 0) }
 
     func body(content: Content) -> some View {
+        let _ = drawn("drawer", model.conversation.key)
         content
             .overlay {
                 // Only while the window is out. Clear or not, a veil over the page is what VoiceOver finds there instead of the page.
@@ -86,7 +87,8 @@ struct DetailDrawer: ViewModifier {
             }))
             .onChange(of: open) { _, showing in if showing { dismissHomeKeyboard() } }
             // Another conversation under it: gone at once. One that is closing already slides on until the page covers it.
-            .onChange(of: model.conversation.key) {
+            .onChange(of: model.conversation.key) { old, new in
+                told("drawer", old, new, "open \(open)")
                 travel = nil
                 if open { open = false; closing = false }
             }

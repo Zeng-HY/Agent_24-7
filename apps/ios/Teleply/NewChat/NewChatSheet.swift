@@ -223,7 +223,7 @@ struct NewChatSheet: View {
                 if ready && workspace.newPick.choosable { choosing = true }
             case .add:
                 if available, !attachments.busy, let key = workspace.key {
-                    attachments.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: true)
+                    attachments.offer(key, app: app, onNew: true, model: model)
                 }
             case .camera, .photos:
                 try await picture(entry == .camera ? .camera : .images)

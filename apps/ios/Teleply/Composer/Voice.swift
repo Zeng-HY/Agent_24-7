@@ -582,6 +582,9 @@ final class VoiceInput {
         if let key { latest?.chat = key }
     }
 
+    /// What is being said is for another conversation than [key].
+    func speaksPast(_ key: ChatKey?) -> Bool { active && latest?.chat != key }
+
     func leaveDraft() {
         cancel()
         pill = nil
@@ -1861,6 +1864,7 @@ struct MicButton: View {
 
     var body: some View {
         let enabled = (target.map { $0.key != nil } ?? model.conversation.ready) && voice.route != nil
+        let _ = drawn("mic", target.map { $0.key } ?? model.conversation.key)
         ZStack {
             Circle().fill(fill)
             switch voice.mode {
@@ -1910,7 +1914,10 @@ struct MicButton: View {
             if scenePhase == .active && voice.route != nil { voice.refresh(model) }
         }
         .onChange(of: target.map { $0.key } ?? model.conversation.key) { old, next in
-            if model.grew(from: old, to: next) { voice.follow(next) } else if voice.active { voice.cancel() }
+            told("mic", old, next, "active \(voice.active)")
+            // A page that has just been made may hear of this only when it is drawn again, for instance because somebody begins to
+            // speak on it. Those words are for the right conversation (12-30).
+            if model.grew(from: old, to: next) { voice.follow(next) } else if voice.speaksPast(next) { voice.cancel() }
         }
         .onDisappear { if voice.active { voice.cancel() } }
         // Asked for from the main page: as if tapped, once the computer or the phone can listen.

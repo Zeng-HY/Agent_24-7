@@ -33,6 +33,7 @@ struct InputArea: View {
         let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
         content(chat, rec, lost)
             .onChange(of: chat.key) { old, next in
+                told("input", old, next)
                 folded = false
                 if !model.grew(from: old, to: next) { quiet = false }
             }

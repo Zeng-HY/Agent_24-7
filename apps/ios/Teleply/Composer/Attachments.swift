@@ -107,7 +107,15 @@ final class AttachmentSession {
     var shown: Batch?
     private var importing: UUID?
     private var work: Task<Void, Never>?
+    /// The page, and the binding to its computer, that all of this was asked for on.
+    @ObservationIgnored private var place: (key: ChatKey, binding: Int)?
     var busy: Bool { menu != nil || shown != nil || importing != nil }
+
+    /// What the plus of this page offers.
+    func offer(_ key: ChatKey, app: String, onNew: Bool, model: AppModel) {
+        place = (key, model.desk.bindingID)
+        menu = MenuTarget(key: key, app: app, onNew: onNew)
+    }
 
     func open(_ source: Source, for key: ChatKey?, model: AppModel) {
         let workspace = model.workspace
@@ -137,7 +145,17 @@ final class AttachmentSession {
         }
         // The image shortcut must not fall back to a video-only picker at the image limit.
         let limit = source == .images ? min(left, workspace.remainingAttachments) : workspace.remainingAttachments
+        place = (key, model.desk.bindingID)
+        drawn("asked for", key)
         shown = Batch(key: key, source: source, limit: limit, videosOnly: left <= 0)
+    }
+
+    /// Another page may stand here now: what was asked for on the one before goes. The page is asked, not the message that brings
+    /// this. SwiftUI may tell a page only the next time it is drawn that its conversation is another one than when it was made.
+    /// Asking for the photos drew it, and that put them away again before they had come (12-30).
+    func leaveIfGone(_ model: AppModel) {
+        guard let place, place.key != model.workspace.key || place.binding != model.desk.bindingID else { return }
+        cancel()
     }
 
     func cancel() {
@@ -239,6 +257,7 @@ private struct PhotoSelection: UIViewControllerRepresentable {
         options.selection = .ordered
         options.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: options)
+        drawn("picker made", nil)
         picker.delegate = context.coordinator
         return picker
     }
@@ -258,6 +277,7 @@ struct AttachmentPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         let batch = session.shown
+        drawn("photos", model.workspace.key)
         return content
             .environment(session)
             .fullScreenCover(item: Binding(get: { session.shown }, set: { next in
@@ -279,8 +299,8 @@ struct AttachmentPresenter: ViewModifier {
                     }.ignoresSafeArea()
                 }
             }
-            .onChange(of: model.workspace.key) { session.cancel() }
-            .onChange(of: model.desk.bindingID) { session.cancel() }
+            .onChange(of: model.workspace.key) { old, new in told("photos", old, new, "shown \(session.shown != nil)"); session.leaveIfGone(model) }
+            .onChange(of: model.desk.bindingID) { old, new in told("photos' binding \(old) \(new)", nil, nil, "shown \(session.shown != nil)"); session.leaveIfGone(model) }
     }
 }
 
@@ -359,7 +379,7 @@ struct AttachButton: View {
         if !generic || !onNew || model.catalog.caps(app).newAttachments {
             Button {
                 guard let key, key == workspace.key, !session.busy else { return }
-                session.menu = AttachmentSession.MenuTarget(key: key, app: app, onNew: onNew)
+                session.offer(key, app: app, onNew: onNew, model: model)
             } label: {
                 Image(systemName: "plus")
                     // As large as the microphone beside it, which does not grow with the type.
