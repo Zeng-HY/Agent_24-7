@@ -67,9 +67,23 @@ final class PhoneParts: KeyParts {
     var cards: Bool { shelf.allowed }
     func show(_ session: String, _ state: VoiceCardState, swiped: @escaping @MainActor () -> Void) throws {
         try shelf.show(session, state, swiped: swiped)
+        trace(state)
     }
-    func update(_ session: String, _ state: VoiceCardState, aloud: Bool) { shelf.update(session, state, aloud: aloud) }
-    func end(_ session: String, _ state: VoiceCardState?) { shelf.end(session, state) }
+    func update(_ session: String, _ state: VoiceCardState, aloud: Bool) {
+        shelf.update(session, state, aloud: aloud)
+        trace(state)
+    }
+    func end(_ session: String, _ state: VoiceCardState?) {
+        shelf.end(session, state)
+        trace(state)
+    }
+
+    /// For the walk that presses the key behind another app: there nothing on screen tells it where the question stands.
+    private func trace(_ state: VoiceCardState?) {
+        #if DEBUG
+        Stalls.note("VOICE \(Date().timeIntervalSince1970) \(state?.phase.rawValue ?? "gone")")
+        #endif
+    }
 
     func feel() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
 
