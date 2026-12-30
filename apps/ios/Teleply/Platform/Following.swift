@@ -5,6 +5,7 @@ import TeleplyModel
 @MainActor @discardableResult func drawn(_ who: String, _ key: ChatKey?) -> Int {
     #if DEBUG
     Stalls.note("PAGE \(Date().timeIntervalSince1970) \(who) drawn with \(key.map { $0.app + ":" + $0.chat } ?? "none")")
+    if who == "photos", key?.chat == "@new" { Stalls.deep("the photos of another conversation") }
     #endif
     return 0
 }

@@ -46,6 +46,16 @@ nonisolated enum Stalls {
 
     private static func stand() { backtrace_symbols_fd(frames, backtrace(frames, depth), file) }
 
+    /// An experiment: the whole way that led here, from the outside.
+    static func deep(_ why: String) {
+        guard file >= 0 else { return }
+        var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 2048)
+        let n = backtrace(&frames, 2048), from = max(0, n - 170)
+        note("DEEP \(Date().timeIntervalSince1970) \(why) frames \(n) main \(Thread.isMainThread)")
+        frames.withUnsafeMutableBufferPointer { backtrace_symbols_fd($0.baseAddress! + Int(from), n - from, file) }
+        note("DEEP end")
+    }
+
     static func note(_ line: String) {
         guard file >= 0 else { return }
         let bytes = Array((line + "\n").utf8)
