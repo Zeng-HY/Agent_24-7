@@ -22,6 +22,9 @@ struct SharePage: View {
     /// The height between the head and the foot, below zero until it is known, and the foot's own.
     @State private var room: CGFloat = -1
     @State private var footing: CGFloat = 70
+    /// How tall the box of the words is, and one line of them.
+    @State private var written: CGFloat = 0
+    @ScaledMetric(relativeTo: .title3) private var line: CGFloat = 25
     @FocusState private var typing: Bool
     @Environment(\.plainPaper) private var plain
     @Environment(\.verticalSizeClass) private var height
@@ -73,13 +76,13 @@ struct SharePage: View {
     }
 
     private var rows: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: low ? 4 : 12) {
+        VStack(alignment: .leading, spacing: crowded ? 0 : 6) {
+            VStack(alignment: .leading, spacing: gap) {
                 if share.barrier == nil {
                     NewSourceRow(apps: share.apps, app: share.app, catalog: share.catalog) { share.choose($0) }
                         .disabled(!ready || resting)
                 }
-                message
+                message.padding(.top, crowded ? 12 : 0)
                 notices.disabled(resting).fixedSize(horizontal: false, vertical: true)
                 // The free room lies between the words and what stands near the thumb, as in the app's panel. It gets what the others
                 // leave, not an equal share.
@@ -104,6 +107,12 @@ struct SharePage: View {
     }
 
     private var permits: Bool { share.barrier == nil && ready && !(share.app == "claude" && workspace.newOptions.mode == "plan") }
+    /// The rows under long words stand close together, as in the app's panel (NewChatSheet).
+    private var crowded: Bool {
+        !low && permits && !workspace.newOptions.permissionRows.isEmpty
+            && NewPaper.lines(in: written, of: line) > (share.items.isEmpty ? 4.5 : 2.5)
+    }
+    private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
 
     private var page: some View {
         ScrollView {
@@ -282,7 +291,7 @@ struct SharePage: View {
     }
 
     private var words: Binding<String> { Binding(get: { share.words }, set: { share.write($0) }) }
-    private var lines: ClosedRange<Int> { low ? 1...6 : 2...6 }
+    private var lines: ClosedRange<Int> { low ? 1...6 : share.items.isEmpty ? 2...6 : 2...5 }
 
     private var field: some View {
         TextField("", text: words, prompt: Text("想做什么？"), axis: .vertical)
@@ -295,6 +304,7 @@ struct SharePage: View {
             .accessibilityLabel(Text("首条消息"))
             .accessibilityIdentifier("share.words")
             .frame(maxWidth: .infinity, minHeight: share.items.isEmpty ? 92 : 0, alignment: .topLeading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { written = $0 }
             .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
     }
 

@@ -374,6 +374,22 @@ class WalkCase: XCTestCase {
         XCTFail("\(what): the foot of the panel stands \(Int(gap)) points over the keyboard")
     }
 
+    /// Every row of a new conversation can be seen over the button that sends: long words push none of them under it. In the largest type
+    /// they may.
+    func inSight(_ what: String) {
+        guard !UIScreen.main.traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return }
+        let send = element("new.send").frame.minY
+        var over: CGFloat = 0
+        for id in ["new.project", "new.model", "new.effort", "new.permission"] {
+            let row = element(id)
+            guard row.exists else { continue }
+            let frame = row.frame
+            if frame.maxY > send + 1 { XCTFail("\(what): \(id) ends at \(Int(frame.maxY)), the button that sends begins at \(Int(send))") }
+            if frame.minY < over - 8 { XCTFail("\(what): \(id) begins at \(Int(frame.minY)), over the end of the one before at \(Int(over))") }
+            over = frame.maxY
+        }
+    }
+
     // MARK: The pages
 
     /// From an open conversation back to the main page: the list, and the pencil at its foot.

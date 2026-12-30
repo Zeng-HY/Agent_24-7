@@ -65,6 +65,11 @@ final class MotionTour: WalkCase {
         w.slow(false)
         w.film("more and more lines", 4) { w.labelled("首条消息").typeText("Draft-33\nDraft-34\nDraft-35\nDraft-36\nDraft-37\nDraft-38") }
         w.film("another one with its words") { w.touch("new.source.deepseek") }
+        // Four lines are left. With the fifth the rows under them stand closer together.
+        let back = XCUIKeyboardKey.delete.rawValue
+        w.labelled("首条消息").typeText(String(repeating: back, count: 9 * 2))
+        w.film("a fifth line", 3) { w.labelled("首条消息").typeText("\nDraft-39") }
+        w.film("four lines again", 3) { w.labelled("首条消息").typeText(String(repeating: back, count: 9)) }
     }
 
     /// The window at the right, by its button and by a finger, and the list on the left.

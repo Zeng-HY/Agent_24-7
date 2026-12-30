@@ -36,6 +36,9 @@ struct NewChatSheet: View {
     @State private var touched = false
     @State private var confirming: JSONValue?
     @State private var retainedBy = ""
+    /// How tall the box of the words is, and one line of them.
+    @State private var written: CGFloat = 0
+    @ScaledMetric(relativeTo: .title3) private var line: CGFloat = 25
     @FocusState private var typing: Bool
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var still
@@ -69,6 +72,15 @@ struct NewChatSheet: View {
     private var creating: String { saved["new_folder"].string() }
     private var text: String { saved["first_message"].string() }
     private var projectless: Bool { model.catalog.caps(app).newProjectless }
+    private var attached: Bool { !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty }
+    private var permits: Bool { ready && !(app == "claude" && options.mode == "plan") }
+    /// Over the keyboard there is no room for five lines, or for three and files, and for a permission and wide gaps: the permission lay half
+    /// under the button that sends (12-30). The rows under the words stand close together then. Without the keyboard, too, or they would
+    /// move whenever it comes or goes.
+    private var crowded: Bool {
+        !low && permits && !options.permissionRows.isEmpty && NewPaper.lines(in: written, of: line) > (attached ? 2.5 : 4.5)
+    }
+    private var gap: CGFloat { crowded ? 0 : low ? 4 : 12 }
     /// Wanted, and not found among the computer's folders yet.
     private var wish: FolderWish? { ready ? workspace.wish : nil }
     private var folders: [NewFolder] {
@@ -86,16 +98,17 @@ struct NewChatSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: low ? 4 : 12) {
+            VStack(alignment: .leading, spacing: crowded ? 0 : 6) {
+                VStack(alignment: .leading, spacing: gap) {
                     sources.disabled(resting)
-                    message
+                    // The words stay where they are.
+                    message.padding(.top, crowded ? 12 : 0)
                     notices.disabled(resting)
                     folderRow.disabled(resting)
                     NewModelControl(workspace: workspace, showing: $choosing).disabled(resting)
                 }
                 .overlay { cancelSurface }
-                if ready && !(app == "claude" && options.mode == "plan") {
+                if permits {
                     NewPermissionControl(workspace: workspace, confirming: $confirming)
                         .disabled(!available)
                 }
@@ -286,7 +299,6 @@ struct NewChatSheet: View {
     private var sources: some View {
         NewSourceRow(apps: model.sideChatApps, app: app, catalog: model.catalog) { source in
             guard ready, !voice.active, workspace.picker == nil else { return }
-            let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
             retainedBy = attached ? model.catalog.name(app) : ""
             stand?.turns()
             model.switchNewSource(to: source)
@@ -305,8 +317,7 @@ struct NewChatSheet: View {
 
     private var message: some View {
         let key = workspace.key
-        let attached = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
-        let lines: ClosedRange<Int> = low ? 1...6 : 2...6
+        let lines: ClosedRange<Int> = low ? 1...6 : attached ? 2...5 : 2...6
         let least: CGFloat = attached ? 0 : low ? 36 : 92
         return VStack(alignment: .leading, spacing: 4) {
             TextField("", text: draft, prompt: Text("想做什么？"), axis: .vertical)
@@ -318,6 +329,7 @@ struct NewChatSheet: View {
                 .disabled(!ready || voice.active)
                 .accessibilityLabel(Text("首条消息"))
                 .frame(maxWidth: .infinity, minHeight: least, alignment: .topLeading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { written = $0 }
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture { typing = true } }
             if ready {
                 AttachmentTiles(workspace: workspace, saved: saved, wide: true).disabled(resting)

@@ -21,6 +21,9 @@ struct NewPaper: View {
     static let side: CGFloat = 20
     static let indent: CGFloat = 4
 
+    /// How many lines of the message are in sight in a box [tall] high, one line being [line] high and six points between two of them.
+    static func lines(in tall: CGFloat, of line: CGFloat) -> CGFloat { (tall + 6) / (line + 6) }
+
     @Environment(\.plainPaper) private var plain
     @Environment(\.colorScheme) private var scheme
 

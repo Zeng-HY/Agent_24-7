@@ -151,6 +151,39 @@ final class PanelTour: WalkCase {
         w.closePanel()
     }
 
+    /// Long words, the keyboard and a permission: every row stays in sight over the panel's foot, and the words stay where they are.
+    @MainActor func testManyLines() {
+        let w = launch(unhurried: true, folders: true)
+        w.tap("main.box")
+        w.onTheKeyboard("from the box")
+        let field = w.labelled("首条消息")
+        w.tap("new.source.deepseek")
+        for line in 1...7 {
+            field.typeText(line == 1 ? "Draft-51" : "\nDraft-5\(line)")
+            w.settle()
+            w.onTheKeyboard("\(line) lines")
+            w.inSight("\(line) lines")
+            if line == 1 || line == 4 || line == 5 { w.snap("panel-lines-\(line)") }
+        }
+        for app in ["antigravity", "codex", "claude", "deepseek"] {
+            w.tap("new.source." + app)
+            w.settle()
+            w.onTheKeyboard("seven lines at " + app)
+            w.inSight("seven lines at " + app)
+            w.snap("panel-lines-" + app)
+        }
+        // Two of them are taken back.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9 * 4))
+        w.settle()
+        w.inSight("three lines")
+        w.snap("panel-lines-less")
+        w.closePanel()
+        w.tap("main.box")
+        w.onTheKeyboard("once more")
+        w.inSight("once more")
+        w.closePanel()
+    }
+
     /// The gold bar belongs to the finger on it, and the panel has room for long words.
     @MainActor func testStaysInItsPlace() {
         let w = launch(unhurried: true)

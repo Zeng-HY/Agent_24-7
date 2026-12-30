@@ -155,6 +155,19 @@ final class ShareTour: WalkCase {
             }
             XCTAssertTrue(w.labelled("权限：全自动").exists, "The second tap did not settle it")
         }
+        // Long words push no row under the arrow either.
+        w.tapElement(w.element("share.words"), "the words")
+        for line in 3...6 {
+            w.element("share.words").typeText("\nDraft-3\(line)")
+            w.settle()
+            apart(w, "\(line - 1) lines")
+            w.inSight("\(line - 1) lines")
+        }
+        w.snap("share-lines")
+        w.tap("new.source.codex")
+        w.settle()
+        w.inSight("five lines at codex")
+        w.snap("share-lines-codex")
         w.tap("share.close")
         w.gone("share.words", "✕ did not close the page")
     }
