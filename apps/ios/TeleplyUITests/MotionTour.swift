@@ -51,6 +51,22 @@ final class MotionTour: WalkCase {
         w.film("panel out of the list", 12) { home.press(forDuration: 0.8) }
     }
 
+    /// From one assistant to the next in the panel, and a message that grows: first as fast as on a phone, then slowly.
+    @MainActor func testPanelChanges() {
+        let w = launch(unhurried: true, folders: true)
+        w.tap("main.box")
+        w.onTheKeyboard("from the box")
+        for slowly in [false, true] {
+            w.slow(slowly)
+            for app in ["claude", "deepseek", "antigravity", "codex"] {
+                w.film("to " + app + (slowly ? " slowly" : ""), slowly ? 7 : 2.5) { w.touch("new.source." + app) }
+            }
+        }
+        w.slow(false)
+        w.film("more and more lines", 4) { w.labelled("首条消息").typeText("Draft-33\nDraft-34\nDraft-35\nDraft-36\nDraft-37\nDraft-38") }
+        w.film("another one with its words") { w.touch("new.source.deepseek") }
+    }
+
     /// The window at the right, by its button and by a finger, and the list on the left.
     @MainActor func testWindow() {
         let w = launch(unhurried: true, family: true, levels: true)

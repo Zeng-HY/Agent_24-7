@@ -350,12 +350,13 @@ class WalkCase: XCTestCase {
         settle()
     }
 
-    /// The panel stands at the foot of the screen, without a keyboard.
-    func onTheGround(_ what: String) {
+    /// The panel stands at the foot of the screen, without a keyboard. [covered]: under the list of folders its head is not to be found.
+    func onTheGround(_ what: String, covered: Bool = false) {
         noKeyboard(what)
-        guard let foot = ready("new.send")?.frame, let head = ready("new.source.codex")?.frame else { return }
+        guard let foot = ready("new.send")?.frame else { return }
         let below = app.frame.maxY - foot.maxY
         if below < 14 || below > 60 { XCTFail("\(what): the panel's foot ends \(Int(below)) points over the edge of the screen") }
+        guard !covered, let head = ready("new.source.codex")?.frame else { return }
         if head.minY < app.frame.height * 0.3 { XCTFail("\(what): the panel reaches up to \(Int(head.minY))") }
     }
 

@@ -122,7 +122,7 @@ final class PanelTour: WalkCase {
             _ = w.ready("folder.card")
             _ = w.app.keyboards.firstMatch.waitForNonExistence(timeout: 15)
             w.settle()
-            w.onTheGround("unheard, under the folders, round \(round)")
+            w.onTheGround("unheard, under the folders, round \(round)", covered: true)
             w.tap("folder.veil")
             w.gone("folder.card", "The card stayed")
             w.onTheKeyboard("unheard, after the folders, round \(round)")

@@ -266,6 +266,7 @@ public final class WorkspaceModel {
             guard let self else { return }
             var stored: JSONValue
             if synthetic {
+                try? await Task.sleep(for: .milliseconds(20))
                 stored = self.demo[next] ?? [:]
             } else {
                 let text = await self.store?.detail(scope: next.scope, device: next.device, app: next.app, chat: next.chat, kind: "workspace")
